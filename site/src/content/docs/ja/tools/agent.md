@@ -18,6 +18,8 @@ Windows にはまだサービスがありません: コマンドの横で `bonsa
 
 道具は 4 つ (read、edit、write、bash) で、システムプロンプトも短いので、1.7B のモデルでも動かせるコーディングエージェントです。OpenCode の最初のリクエストが約 7.4K トークンなのに対して約 630 トークンなので、文脈のほとんどを作業に使えます。bonsaiai-chat と同じエンジンの上で、間に HTTP を挟まずに動きます。
 
+モデルは用途 `agent` で選びます。Apple、AMD、Qualcomm の 16 GB からは FrogNano-4B (Microsoft が Qwen3.5-4B をコーディングエージェント向けに鍛えたもの。英語と Python が中心) で、agentbench の Exercism の 130 問のうち 121 問を解きます。コードを書く速さは M2 で毎秒 21.6〜25.9 トークン、Ryzen AI 9 365 で 20.5 (プロンプトからの下書きが効く編集では 62)、Snapdragon X2 Plus で 22〜26。8 GB と Intel では LFM3-1.7B です。`-m` でほかのモデルも選べます。
+
 ## ターミナルで
 
 ```sh

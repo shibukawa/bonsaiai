@@ -9,7 +9,7 @@ Every NPU is different: what it computes in, which compressed weights it reads a
 |---|---|---|---|---|
 | Computes in | fp16 | int8, int16, bf16; BFP16 on XDNA2 | fp16 (int8 for quantized models) | fp16; int8 weights on 16 bit activations |
 | Weights Bonsai AI Engine uses | 4, 6, 8 bit lookup tables; int8 | 4, 6, 8 bit; MXFP4; BFP16 | int4, int8 | int8; fp16 |
-| What Bonsai AI Engine hands it | Core AI programs, written in Go | Kernels built with AMD's IRON | OpenVINO IR, written in Go | QNN graphs, lowered in Go |
+| What Bonsai AI Engine hands it | Core AI programs, written in Go | Kernels built with AMD's IRON; AMD FastFlowLM's overlays for Qwen4-35B-A3B (from 48 GB) and FrogNano-4B | OpenVINO IR, written in Go | QNN graphs, lowered in Go |
 | Compiled | on the Mac, at first load | ahead, on the exporting machine | by the driver, at first load | by the driver at first load; chat models ahead |
 
 ## Apple (M1 and later)
@@ -45,6 +45,7 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 **Tips**
 - Buffers are pinned and cannot be swapped out. The chat commands and the server give them back after `--idle` (5 minutes) without a request; the next one loads again in 1–2 s.
 - MoE models keep only some experts on the NPU (`--expert-places`) and read the others from the disk when chosen: gpt-oss-20b in 6.9 GiB instead of 12.2; Qwen4-35B-A3B keeps 48 of each layer's 256 on 16 GB.
+- Qwen4-35B-A3B from 48 GB and FrogNano-4B run on AMD FastFlowLM's overlays (Powered by [FastFlowLM](https://github.com/ROCm/FastFlowLM)), which keep the array as it is between steps: Qwen4-35B-A3B 6.4 → 12.7 tokens/s and a prompt of 1024 tokens 12.7 → 2.0 s; FrogNano-4B 20.5 tokens/s (62 on a code edit with drafts), a prompt of 2048 tokens in 1.24 s (Ryzen AI 9 365).
 - Switching between operations is costly on this NPU, so tiny models are faster on the CPU: face detection, small object detection, OCR, pitch and notes run there. ONNX Runtime, if installed (`BONSAIAI_ONNXRUNTIME`), makes them faster.
 
 **Not good yet**
@@ -72,7 +73,7 @@ XDNA1 runs programs of another kind on its NPU (no full ELF: an xclbin per opera
 
 **Tips**
 - The chat models come as packages compiled ahead for each HTP (`qnn-v81`, `qnn-v73`): with one in a source, no compile on the machine. Other models compile at their first load, and the compiled contexts are kept.
-- Fast for chat: on a Snapdragon X2 Plus LFM3-1.7B answers at about 46 tokens/s, Gemma 4 E2B at 31 and PLaMo 3 Translate 0.8B at 57–66, ahead of an M1.
+- Fast for chat: on a Snapdragon X2 Plus LFM3-1.7B answers at about 46 tokens/s, Gemma 4 E2B at 31 and PLaMo 3 Translate 0.8B at 57–66, ahead of an M1; FrogNano-4B at 22–26 on code.
 - The HTP shares no weights between graphs: each image size set, each edit set and the sound effects' 60-second window is a program of its own, so the exports are larger than on a Mac.
 
 **Not good yet**

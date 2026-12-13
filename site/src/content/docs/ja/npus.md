@@ -9,7 +9,7 @@ NPU はそれぞれ違います。何で計算するか、どの圧縮した重�
 |---|---|---|---|---|
 | 計算の型 | fp16 | int8、int16、bf16。XDNA2 は BFP16 も | fp16 (量子化モデルは int8) | fp16。16 ビットの活性化に int8 の重み |
 | Bonsai AI Engine が使う重み | 4・6・8 ビットの表、int8 | 4・6・8 ビット、MXFP4、BFP16 | int4、int8 | int8、fp16 |
-| Bonsai AI Engine が渡すもの | Go で書いた Core AI のプログラム | AMD の IRON で作ったカーネル | Go で書いた OpenVINO IR | Go で下ろした QNN のグラフ |
+| Bonsai AI Engine が渡すもの | Go で書いた Core AI のプログラム | AMD の IRON で作ったカーネル。Qwen4-35B-A3B (48 GB から) と FrogNano-4B は AMD FastFlowLM のオーバーレイ | Go で書いた OpenVINO IR | Go で下ろした QNN のグラフ |
 | コンパイル | Mac の上で、初回の読み込み時 | 前もって、変換する機械で | ドライバーが、初回の読み込み時 | ドライバーが初回の読み込み時。チャットのモデルは前もって |
 
 ## Apple (M1 以降)
@@ -45,6 +45,7 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 **ヒント**
 - バッファーは固定され、スワップできません。チャットのコマンドとサーバーは、リクエストが `--idle` (5 分) 来ないと NPU のメモリを返し、次のリクエストで 1〜2 秒かけて読み直します。
 - MoE のモデルは専門家の一部だけを NPU に置き (`--expert-places`)、選ばれたほかの専門家はディスクから読みます。gpt-oss-20b は 12.2 GiB のところ 6.9 GiB で動き、Qwen4-35B-A3B は 16 GB では各層 256 のうち 48 を置きます。
+- 48 GB からの Qwen4-35B-A3B と FrogNano-4B は AMD FastFlowLM のオーバーレイで動きます (Powered by [FastFlowLM](https://github.com/ROCm/FastFlowLM))。ステップの間でアレイを組み替えないので、Qwen4-35B-A3B は毎秒 6.4 → 12.7 トークン、1024 トークンのプロンプトは 12.7 → 2.0 秒。FrogNano-4B は毎秒 20.5 トークン (下書きつきのコードの編集で 62)、2048 トークンのプロンプトが 1.24 秒 (Ryzen AI 9 365)。
 - この NPU は演算の切り替えが重いので、ごく小さなモデルは CPU の方が速く、顔検出、小さな物体検出、OCR、音高、音符は CPU で動かします。ONNX Runtime があれば (`BONSAIAI_ONNXRUNTIME`) さらに速くなります。
 
 **まだうまくいかないこと**
@@ -72,7 +73,7 @@ XDNA1 は NPU で動くプログラムの形が違います (full ELF がなく�
 
 **ヒント**
 - チャットのモデルは HTP ごとに前もってコンパイルしたパッケージ (`qnn-v81`、`qnn-v73`) で来ます。取得元にあれば、その機械ではコンパイルしません。ほかのモデルは初回の読み込みでコンパイルし、結果を残します。
-- チャットが速い: Snapdragon X2 Plus で LFM3-1.7B は毎秒約 46 トークン、Gemma 4 E2B は 31、PLaMo 3 Translate 0.8B は 57〜66 で、M1 より速く答えます。
+- チャットが速い: Snapdragon X2 Plus で LFM3-1.7B は毎秒約 46 トークン、Gemma 4 E2B は 31、PLaMo 3 Translate 0.8B は 57〜66 で、M1 より速く答えます。FrogNano-4B はコードで 22〜26。
 - HTP はグラフどうしで重みを分け合えません: 画像の大きさの組、編集の組、効果音の 60 秒の窓がそれぞれ別のプログラムになり、書き出しは Mac より大きくなります。
 
 **まだうまくいかないこと**

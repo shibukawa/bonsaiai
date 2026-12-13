@@ -34,7 +34,7 @@ go run ./cmd/bonsaiai-chat models
 | `vision` | ユーザーのメッセージの画像 (`image_url`) を読む。対話では `/image FILE` |
 | `audio` | ユーザーのメッセージの音声 (`input_audio`、WAV) を読む。対話では `/audio FILE.wav` |
 
-- ターミナルで動かすのは `-m` に指定した 1 つのモデルです。チャットのモデルは `chat` (と `bonsaiai-agent`)、埋め込みモデルは `search` で使います。`bonsaiai-server` はいくつでも動かせ (例 `-m LFM3-1.7B,plamo-embedding-1b`)、ほかのモデルも一覧に出します ([SERVER.ja.md](SERVER.ja.md))
+- ターミナルで動かすのは `-m` に指定した 1 つのモデルです。チャットのモデルは `chat` と `bonsaiai-agent` (既定は用途 `agent`。16 GB からの Apple、AMD、Qualcomm では FrogNano-4B、8 GB と Intel では LFM3-1.7B)、埋め込みモデルは `search` で使います。`bonsaiai-server` はいくつでも動かせ (例 `-m LFM3-1.7B,plamo-embedding-1b`)、ほかのモデルも一覧に出します ([SERVER.ja.md](SERVER.ja.md))
 - 用途かファミリーの名前を書くと、機械のメモリに合うモデルを [MODEL.ja.md](MODEL.ja.md) の表のとおりに選びます。`-m translate` は 8 GB と 16 GB の機械で PLaMo 3 Translate 0.8B、24 GB 以上で 8B です (M1 では 8B が遅すぎるので 2B)。`-m chat` は 8 GB で LFM3-1.7B、16 GB 以上で Gemma 4 E2B です。Docker のイメージのようにタグで決めることもできます。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m gemma4:e2b`、`-m chat:e2b`) か、機械のメモリ、つまり MODEL.ja.md の表の列 (`-m chat:24g` は 24 GB の機械で動かすもの、`-m plamo3translate:8g`) です。用途は `chat` (`code`、`agent`)、`vision`、`audio`、`translate`、`embedding` (`embed`、`search`) です。ファミリーとタグ、この機械でどれが選ばれるかは `bonsaiai-chat models list` に出ます。ダウンロードと変換は選ばれたモデルの分だけです。`BONSAIAI_MEMORY=24` で 24 GB の機械と同じに選びます。API のリクエストの `model` も同じ書き方ができます
 - モデル、用途、選ばれるモデルは、BonsaiAI に組み込まれた [models.yaml](models.yaml) から来ます。自分のファイル `~/.config/bonsaiai/models.yaml` (Windows は `%LOCALAPPDATA%\bonsaiai\models.yaml`。`BONSAIAI_MODELS` と `--models FILE` も) に差分だけを書くと、それに重ねて読みます。自分のモデル (`extends:` で別のモデルの欄を引き継ぐ、`from: hf:OWNER/NAME@REVISION`)、用途の列 (`categories: translate: picks: [{machine: 8, model: ...}]`)、あるモデルが選ばれるところで別のモデルを動かすエイリアス (`aliases: plamo-3-translate-0.8b: my-distill`) が書けます。読んだファイルとエイリアスは `bonsaiai-chat models list` に出ます (docs/model-table.md)
 - 取得元: Hugging Face より先に (または代わりに) 共有の場所からモデルを取れます。環境変数か `.env` (カレントディレクトリ、`~/.config/bonsaiai/`、`/etc/bonsaiai/`) に URL で書きます: `BONSAIAI_MODEL_SOURCE=file:///mnt/nas/bonsaiai?writeback=true` (マウントしたフォルダ)、`BONSAIAI_MODEL_SOURCE_1=https://USER:PASSWORD@nas:5006/bonsaiai` (WebDAV。読むだけならどの HTTP サーバーでも)、`BONSAIAI_MODEL_SOURCE_2=s3://models/bonsaiai?endpoint=http://rustfs.lab:9000&profile=rustfs`。番号の順に探します。`?writeback=true` を付けると、手元で落としたものと変換したものをそこへ置き、次の機械はどちらも要りません。`BONSAIAI_MODEL_HUGGING_FACE=false` で Hugging Face に出ません。取得元には `original/OWNER/NAME/` (コミットとファイルの sha256 を書いた `bonsaiai-lock.json` と一緒に) と `converted/` があり、`bonsaiai-dev sources update` で Hugging Face の新しいコミットに移します (docs/cache-sharing-design.md 7 節)。`sha256: {config.json: ...}` を書くと、どこから取ってもそのファイルを確かめます
@@ -349,7 +349,7 @@ go run ./cmd/bonsaiai-agent opencode
 
 ## 7. `bonsaiai-agent`: エンジンを直接呼ぶコーディングエージェント
 
-`bonsaiai-agent` は、read、edit、write、bash の 4 つの道具を持つコーディングエージェントです。[Pi](https://pi.dev) のループを Go で書き、bonsaiai-chat と同じエンジンを HTTP を挟まずに呼びます。OpenCode の最初の要求は system prompt と 10 個の道具で約 7.4K トークンですが、エージェントの system prompt と 4 つの宣言は約 630 トークンで、文脈 (LFM3-1.7B は 262144) のほぼ全部を課題に使えます。脇の要求 (OpenCode は最初に題名を頼みます) もないので、課題がすぐ始まります。
+`bonsaiai-agent` は、read、edit、write、bash の 4 つの道具を持つコーディングエージェントです。[Pi](https://pi.dev) のループを Go で書き、bonsaiai-chat と同じエンジンを HTTP を挟まずに呼びます。OpenCode の最初の要求は system prompt と 10 個の道具で約 7.4K トークンですが、エージェントの system prompt と 4 つの宣言は約 630 トークンで、文脈 (LFM3-1.7B は 262144、FrogNano-4B は AMD で 32768、16 GB の Mac で 114688) のほぼ全部を課題に使えます。脇の要求 (OpenCode は最初に題名を頼みます) もないので、課題がすぐ始まります。
 
 ```bash
 go run ./cmd/bonsaiai-agent "main.go の add 関数のバグを直して"
