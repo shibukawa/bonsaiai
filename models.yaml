@@ -521,25 +521,23 @@ models:
     # 2.72 GiB, 18.1-18.5 tokens/s, a prompt of 2080 tokens in 18.7 s and 8.1 tokens/s after
     # memory: the M2's 4.05 GiB on the Neural Engine and the process's peak footprint of 1.70 GB
     # (a prompt of 2041 tokens); the M1's its 2.72 GiB with the same process (not measured)
-    # Qualcomm (a Snapdragon X2 Plus 32 GB, 2026-12-13, the system's commit charge, what the
-    # HTP holds with it): 9.2 GB below 24 GB, the program that generates alone (model-recipes.yaml
-    # prefill_from); 15.3 GB from 24 GB with the one that reads prompts beside it
-    machine: 16
-    memory: {amd: 4.9, apple: 6.1, M1: 4.6, qualcomm: 9.2}
-    variants:
-      24: {memory: {qualcomm: 15.3}}
+    # Qualcomm (a Snapdragon X2 Plus 32 GB, 2026-12-14, the system's commit charge at its peak, a
+    # prompt of 2449 tokens): 5.7 GB on ggml's graphs (model-recipes.yaml qualcomm.ggml), the
+    # same below and from 24 GB; on QNN, where ggml's libraries are not found, 9.2 below 24 GB
+    # and 15.3 from 24 GB (2026-12-13)
+    memory: {amd: 4.9, apple: 6.1, M1: 4.6, qualcomm: 5.7}
     # bytes: a chip's export, its multi-token prediction layer's and the tables (the M1's rotated);
-    # Qualcomm's the package for its HTP (qnn-v73, qnn-v81, version 3): 10.70 GB from 24 GB (the
-    # programs of 4 and 128 tokens a call each with its weights, the multi-token prediction
-    # layer's, the tables), 5.14 GB below (the one that generates); the larger here
-    bytes: {amd: 4.42e9, apple: 5.64e9, M1: 4.15e9, qualcomm: 10.70e9}
+    # Qualcomm's the ggml-hexagon package (version 1: model.gguf in Q4_0 and tokenizer.json), 2.62
+    # GB for every HTP; the QNN packages (qnn-v73, qnn-v81, version 3) 10.70 GB from 24 GB, 5.14
+    # below
+    bytes: {amd: 4.42e9, apple: 5.64e9, M1: 4.15e9, qualcomm: 2.62e9}
     # the Macs' formats by chip (the M2's the recipe's lut8, written as the M1's is): not for
     # every NPU, whose recipes give theirs (Qualcomm's int8)
     chips:
       M2: {format: lut8}
       M1: {format: lut6, format_for: [mlp.gate_proj=lut4, mlp.up_proj=lut4, embed_tokens=lut6r], prefill: "off"}
     features: [tools, thinking]
-    about: "Microsoft's FrogNano-4B, Qwen3.5-4B trained further as a coding agent (English and Python first): on AMD's NPU through AMD FastFlowLM's Qwen3.5-4B overlays (Powered by FastFlowLM) in 4 bits, a context of 32768, with a DFlash2 drafter's drafts; on a Mac its text model in 8 bit tables (on an M1 in 6 and 4 bit ones), the multi-token prediction layer's drafts"
+    about: "Microsoft's FrogNano-4B, Qwen3.5-4B trained further as a coding agent (English and Python first): on AMD's NPU through AMD FastFlowLM's Qwen3.5-4B overlays (Powered by FastFlowLM) in 4 bits, a context of 32768, with a DFlash2 drafter's drafts; on a Mac its text model in 8 bit tables (on an M1 in 6 and 4 bit ones), the multi-token prediction layer's drafts; on a Snapdragon its GGUF in 4 bits on ggml's graphs BonsaiAI builds (ggml's Hexagon backend)"
   plamo-3-translate-8b:
     # the 2B's structure in 8B (hidden 4096, 32 layers, 4 key and value heads). Apple: 4 bit
     # tables (the architecture's Format for the 8B), 3.81 GiB on the Neural Engine and the
