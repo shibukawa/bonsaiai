@@ -78,4 +78,20 @@ Each wave: A/B against QNN (speed, memory, then quality), then switch the recipe
 
 ## Results
 
-(P0 results go here.)
+### P0 (2026-12-13, Snapdragon X2 Plus, v81, GenieX v0.13.0 = llama.cpp 56354d9 / b13041)
+
+- **Signing:** with test-signing off, the bundle's `libggml-htp.cat` (signer: Microsoft Windows Hardware Compatibility Publisher) let the driver's `libcdsprpc.dll` open a v81 session from `libggml-htp-v81.so`, from a plain user folder (no catalog install). The `.so` files carry no signature of their own. The host DLLs (`ggml*.dll`, `llama.dll`) are unsigned.
+- **Speed** (`geniex-bench`, `--device npu`, burst, random prompt of 2048 tokens, 128 generated, 3 runs; prompts over `n_batch` = 2048 end silently in this bench):
+
+| Model | Prefill | Decode |
+|---|---|---|
+| Qwen3.5-4B Q4_0 (unsloth) | 4753–4807 tok/s | 33.5–33.8 tok/s |
+| FrogNano-4B Q4_0, converted at 56354d9 | 3627–3687 tok/s | 33.6–33.9 tok/s |
+| FrogNano-4B Q4_0, converted without the merges (below) | **4793 tok/s** | **33.7 tok/s** |
+| Qualcomm's figure (Qwen3.5-4B, X2 Elite) | 2122 tok/s | 30.6 tok/s |
+| FrogNano-4B on QNN (2512 tokens) | about 390 tok/s | 22–26 tok/s |
+
+- The whole graph is on HTP0 (`splits = 1`) for every file. FrogNano's MTP layer (`blk.32.nextn`) is in the file but not computed.
+- **The converter's merges cost 24 % of prefill.** At 56354d9, `convert_hf_to_gguf.py` writes Qwen3.5's `attn_qkv` + `attn_gate` as one `attn_qkv_gate` and `ssm_beta` + `ssm_alpha` as one `ssm_beta_alpha` (`_SHARED_INPUT_MERGES` in `conversion/qwen.py`). The loader still takes the separate tensors, and they are faster on the HTP. Setting `_SHARED_INPUT_MERGES = ()` before `main()` gives the separate form. Tensor types (Q8_0 `ssm_alpha`/`ssm_beta`, Q5_K `ssm_out`, Q6_K `token_embd`) made no difference.
+- Converting needs torch, which has no windows/arm64 wheel: an x64 Python (3.12) under emulation works.
+- Go criterion met: prefill about 12× and decode about 1.4× QNN's. Quality is not measured yet.

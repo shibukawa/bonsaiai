@@ -78,4 +78,20 @@ BonsaiAI のエンジン (Go)
 
 ## 結果
 
-(P0 の結果をここに書く。)
+### P0 (2026-12-13、Snapdragon X2 Plus、v81、GenieX v0.13.0 = llama.cpp 56354d9 / b13041)
+
+- **署名:** テスト署名を切ったまま、バンドルの `libggml-htp.cat` (署名者 Microsoft Windows Hardware Compatibility Publisher) で、ドライバの `libcdsprpc.dll` が `libggml-htp-v81.so` から v81 のセッションを開いた。ただのユーザーのフォルダーに置いたまま (カタログのインストールなし)。`.so` そのものには署名がない。ホストの DLL (`ggml*.dll`、`llama.dll`) は署名なし。
+- **速さ** (`geniex-bench`、`--device npu`、burst、乱数のプロンプト 2048 トークン、生成 128、3 回。`n_batch` = 2048 を超えるプロンプトはこのベンチでは黙って終わる):
+
+| モデル | プリフィル | 生成 |
+|---|---|---|
+| Qwen3.5-4B Q4_0 (unsloth) | 4753〜4807 tok/s | 33.5〜33.8 tok/s |
+| FrogNano-4B Q4_0、56354d9 で変換 | 3627〜3687 tok/s | 33.6〜33.9 tok/s |
+| FrogNano-4B Q4_0、結合なしで変換 (下) | **4793 tok/s** | **33.7 tok/s** |
+| Qualcomm の数字 (Qwen3.5-4B、X2 Elite) | 2122 tok/s | 30.6 tok/s |
+| QNN の FrogNano-4B (2512 トークン) | 約 390 tok/s | 22〜26 tok/s |
+
+- どのファイルもグラフ全体が HTP0 (`splits = 1`)。FrogNano の MTP の層 (`blk.32.nextn`) はファイルにあるが計算されない。
+- **変換器の結合でプリフィルが 24 % 落ちる。** 56354d9 の `convert_hf_to_gguf.py` は Qwen3.5 の `attn_qkv` + `attn_gate` を 1 つの `attn_qkv_gate` に、`ssm_beta` + `ssm_alpha` を 1 つの `ssm_beta_alpha` に書く (`conversion/qwen.py` の `_SHARED_INPUT_MERGES`)。読み込み側は分かれたままでも読め、HTP ではその方が速い。`main()` の前に `_SHARED_INPUT_MERGES = ()` にすると分かれた形になる。テンソルの型 (Q8_0 の `ssm_alpha`/`ssm_beta`、Q5_K の `ssm_out`、Q6_K の `token_embd`) は効かなかった。
+- 変換には torch が要るが windows/arm64 の wheel がない: x64 の Python (3.12) をエミュレーションで動かせばよい。
+- 進む条件は満たした: プリフィルは QNN の約 12 倍、生成は約 1.4 倍。品質はまだ測っていない。
