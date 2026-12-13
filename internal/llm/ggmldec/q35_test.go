@@ -220,3 +220,62 @@ func klDiv(p, q []float32) float64 {
 	}
 	return k
 }
+
+// TestQ35Check checks drafts: after a check of 4 rows kept in part, the sequence goes on as
+// if the kept tokens had been stepped; the check's rows agree with stepping.
+func TestQ35Check(t *testing.T) {
+	m, tok := openTest(t, 1024)
+	prompt := tok.Encode("The capital of Japan is Tokyo. The capital of France is")
+	if _, err := m.Forward(prompt, false); err != nil {
+		t.Fatal(err)
+	}
+	// the reference: the greedy tokens stepped one by one
+	var ref [][]float32
+	var toks []int32
+	m.Reset()
+	if lg, err := m.Forward(prompt, false); err != nil {
+		t.Fatal(err)
+	} else {
+		next := argmax(lg)
+		for range 5 {
+			toks = append(toks, next)
+			l, err := m.Forward([]int32{next}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref = append(ref, l)
+			next = argmax(l)
+		}
+	}
+	m.Reset()
+	if _, err := m.Forward(prompt, false); err != nil {
+		t.Fatal(err)
+	}
+	// a check of the first token and three drafts, the second of them wrong
+	drafts := []int32{toks[0], toks[1], 0, toks[3]}
+	if err := m.Check(nil, drafts); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		k := klDiv(ref[i], m.CheckRow(i))
+		t.Logf("check row %d: KL against stepping %.5f, argmax %d / %d", i, k, argmax(m.CheckRow(i)), argmax(ref[i]))
+		if argmax(m.CheckRow(i)) != argmax(ref[i]) || k > 0.05 {
+			t.Errorf("check row %d differs from stepping (KL %.4f)", i, k)
+		}
+	}
+	if err := m.Commit(2); err != nil {
+		t.Fatal(err)
+	}
+	if m.Pos() != len(prompt)+2 {
+		t.Fatalf("position %d after keeping 2", m.Pos())
+	}
+	l, err := m.Forward([]int32{toks[2]}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := klDiv(ref[2], l)
+	t.Logf("the step after the commit: KL against stepping %.6f", k)
+	if argmax(l) != argmax(ref[2]) || k > 1e-3 {
+		t.Errorf("the step after a commit of 2 differs (KL %.5f)", k)
+	}
+}

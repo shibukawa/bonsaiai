@@ -131,13 +131,68 @@ func (m *Q35) SetState(pos int, st []byte) error {
 	return nil
 }
 
-var errNoCheck = errors.New("ggmldec: no check of drafts yet")
+// CheckRowsN is the tokens a check of drafts reads: the next token and 3 drafts (the QNN path's
+// draft 4).
+const CheckRowsN = 4
 
-// The check of drafts (M2c) and a drafter: none yet.
-func (m *Q35) CanCheck() bool                                { return false }
-func (m *Q35) CheckRows() int                                { return 1 }
-func (m *Q35) Check(context.Context, []int32) error          { return errNoCheck }
-func (m *Q35) CheckRow(int) []float32                        { return nil }
-func (m *Q35) Commit(int) error                              { return errNoCheck }
+// checked is a check of drafts in flight: where it started, its tokens and every row's logits.
+type checked struct {
+	pos    int
+	toks   []int32
+	logits []float32
+}
+
+var errNoDrafter = errors.New("ggmldec: no drafter")
+
+// CanCheck: drafts are checked in one call of up to CheckRowsN rows.
+func (m *Q35) CanCheck() bool { return true }
+
+// CheckRows is the most tokens a check reads.
+func (m *Q35) CheckRows() int { return CheckRowsN }
+
+// Check reads toks (the next token, then drafts) in one call and keeps every row's logits; the
+// windows and states before them are copied aside on the device for Commit.
+func (m *Q35) Check(_ context.Context, toks []int32) error {
+	for _, il := range m.recurrentLayers() {
+		m.l.Copy(m.conv[il], m.bconv[il])
+		m.l.Copy(m.ssm[il], m.bssm[il])
+	}
+	pos := m.pos
+	lg, err := m.Forward(toks, true)
+	if err != nil {
+		return err
+	}
+	m.check = checked{pos: pos, toks: append([]int32(nil), toks...), logits: lg}
+	return nil
+}
+
+// CheckRow is the logits after the check's token i.
+func (m *Q35) CheckRow(i int) []float32 {
+	v := m.Cfg.Vocab
+	return m.check.logits[i*v : (i+1)*v]
+}
+
+// Commit keeps the check's first n tokens: all, as they are; fewer, the windows and states put
+// back and the n read again (the keys and values past them are never read: masked, then
+// overwritten).
+func (m *Q35) Commit(n int) error {
+	c := m.check
+	m.check = checked{}
+	if n < 1 || n > len(c.toks) {
+		return fmt.Errorf("ggmldec: %d of %d checked rows kept", n, len(c.toks))
+	}
+	if n == len(c.toks) {
+		return nil
+	}
+	for _, il := range m.recurrentLayers() {
+		m.l.Copy(m.bconv[il], m.conv[il])
+		m.l.Copy(m.bssm[il], m.ssm[il])
+	}
+	m.pos = c.pos
+	_, err := m.Forward(c.toks[:n], false)
+	return err
+}
+
+// The block drafter: none (the multi-token prediction layer's drafts come in M2c).
 func (m *Q35) CanDraft() bool                                { return false }
-func (m *Q35) Draft(context.Context, int32) ([]int32, error) { return nil, errNoCheck }
+func (m *Q35) Draft(context.Context, int32) ([]int32, error) { return nil, errNoDrafter }

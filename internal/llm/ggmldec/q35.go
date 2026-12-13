@@ -81,18 +81,21 @@ type Q35 struct {
 	ctx int // positions the cache holds
 	pos int
 
-	file  *gguf.File
-	wctx  *ggml.Ctx
-	wbuf  ggml.Buffer
-	w     map[string]ggml.Tensor
-	sctx  *ggml.Ctx
-	sbuf  ggml.Buffer
-	kc    map[int]ggml.Tensor // [HeadDim*KVHeads, ctx] f16
-	vc    map[int]ggml.Tensor
-	conv  map[int]ggml.Tensor // [(ConvK-1)*ConvChannels] f32
-	ssm   map[int]ggml.Tensor // [State*State*VHeads] f32
-	cpu   ggml.Backend        // the scheduler's last backend
-	sched *ggml.Scheduler
+	file *gguf.File
+	wctx *ggml.Ctx
+	wbuf ggml.Buffer
+	w    map[string]ggml.Tensor
+	sctx *ggml.Ctx
+	sbuf ggml.Buffer
+	kc   map[int]ggml.Tensor // [HeadDim*KVHeads, ctx] f16
+	vc   map[int]ggml.Tensor
+	conv map[int]ggml.Tensor // [(ConvK-1)*ConvChannels] f32
+	ssm  map[int]ggml.Tensor // [State*State*VHeads] f32
+	// the windows and states before a check of drafts, to go back to (Check, Commit)
+	bconv, bssm map[int]ggml.Tensor
+	check       checked
+	cpu         ggml.Backend // the scheduler's last backend
+	sched       *ggml.Scheduler
 	// last is the graph the scheduler allocated last, reused while the shape repeats (a graph
 	// once allocated cannot be allocated again: its tensors keep their buffers)
 	last *graph
@@ -126,7 +129,8 @@ func OpenQ35(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Q35, error) {
 		return nil, err
 	}
 	m := &Q35{Cfg: cfg, l: l, be: be, ctx: ctx, file: f, w: map[string]ggml.Tensor{},
-		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, ssm: map[int]ggml.Tensor{}}
+		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, ssm: map[int]ggml.Tensor{},
+		bconv: map[int]ggml.Tensor{}, bssm: map[int]ggml.Tensor{}}
 	m.rope = ggml.Rope{Dims: cfg.RopeDims, Sections: cfg.Sections, Mode: ggml.RopeIMRoPE, CtxOrig: cfg.CtxTrain,
 		FreqBase: cfg.FreqBase, FreqScale: 1, ExtFactor: 0, AttnFactor: 1, BetaFast: 32, BetaSlow: 1}
 	if err := m.loadWeights(); err != nil {
@@ -228,7 +232,7 @@ func isMTP(name string, layers int) bool {
 }
 
 func (m *Q35) makeState() error {
-	c, err := m.l.NewCtx(4*m.Cfg.Layers, 1)
+	c, err := m.l.NewCtx(6*m.Cfg.Layers, 1)
 	if err != nil {
 		return err
 	}
@@ -238,6 +242,8 @@ func (m *Q35) makeState() error {
 		if cfg.Recurrent(il) {
 			m.conv[il] = c.New1D(ggml.F32, int64((cfg.ConvK-1)*cfg.ConvChannels()))
 			m.ssm[il] = c.New1D(ggml.F32, int64(cfg.State*cfg.State*cfg.VHeads))
+			m.bconv[il] = c.New1D(ggml.F32, m.conv[il].Ne[0])
+			m.bssm[il] = c.New1D(ggml.F32, m.ssm[il].Ne[0])
 		} else {
 			m.kc[il] = c.New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
 			m.vc[il] = c.New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))

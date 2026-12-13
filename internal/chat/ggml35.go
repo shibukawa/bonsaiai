@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/ggml"
@@ -115,6 +114,15 @@ func loadGGML35(ctx context.Context, c Config) (*Engine, error) {
 			logf("prompt store: %s, %d prompts kept", dir, len(e.store.entries))
 		}
 	}
-	logf("ready: context %d tokens, up to %d tokens per call (%s)", e.Context(), e.sess.Q(), strings.TrimSpace(device))
+	if d := e.Draft(); d > 0 && devenv.Value("ggml.drafts") != "0" {
+		// drafts from the prompt and the answer, only those that pay: a check of 4 rows costs
+		// about a step, a check that keeps fewer a step more (the kept rows read again)
+		e.drafter = LookupDraft
+		e.policy = newDraftPolicy()
+		e.policy.cost = e.sess.(*flmSession).checkCost
+		logf("ready: context %d tokens, up to %d tokens per call, drafts of %d checked per call (%s)", e.Context(), e.sess.Q(), d, device)
+	} else {
+		logf("ready: context %d tokens, up to %d tokens per call (%s)", e.Context(), e.sess.Q(), device)
+	}
 	return e, nil
 }

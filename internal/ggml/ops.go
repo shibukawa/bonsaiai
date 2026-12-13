@@ -70,6 +70,7 @@ type ops struct {
 	schedSplits  func(uintptr) int32
 	graphNodes   func(Graph) int32
 	bufferClear  func(Buffer, uint8)
+	tensorCopy   func(Tensor, Tensor)
 }
 
 func (o *ops) bind(base *dl.Library) error {
@@ -129,6 +130,7 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.schedSplits, "ggml_backend_sched_get_n_splits"},
 		{&o.graphNodes, "ggml_graph_n_nodes"},
 		{&o.bufferClear, "ggml_backend_buffer_clear"},
+		{&o.tensorCopy, "ggml_backend_tensor_copy"},
 	}
 	for _, b := range binds {
 		if err := base.Bind(b.fptr, b.name); err != nil {
@@ -354,3 +356,6 @@ func (s *Scheduler) Free() { s.l.schedFree(s.s) }
 
 // ClearBuffer sets every byte of a buffer to v.
 func (l *Lib) ClearBuffer(b Buffer, v uint8) { l.bufferClear(b, v) }
+
+// Copy copies a tensor's data into another of the same size (within or across buffers).
+func (l *Lib) Copy(src, dst Tensor) { l.tensorCopy(src, dst) }

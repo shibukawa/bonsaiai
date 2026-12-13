@@ -62,7 +62,7 @@ BonsaiAI のエンジン (Go)
 | M1d | 速さと電力 | 生成 32.1〜32.3 tok/s (同じ時間の GenieX は 34.7)、NPU のレールで 1 トークン 112〜116 mJ、機械全体 740 mJ (GenieX は 734): グラフは `ggml_backend_sched` を通す (Hexagon の graph_optimize: 詰め直しと融合)、最後のグラフを使い回す (注意は 256 行に揃え、KV のバッファは 0 に)。プリフィルは 2048 で 3450〜3900 tok/s (GenieX は 4793): HTP0 で 1024 行のグラフが 244 ms、行列積 133 ms、`ssm_conv` 34 ms (1 層 1.4 ms)、Gated DeltaNet 24 ms。GenieX 自身のプロファイルは出ず、差はまだ見つからない |
 | M2a | `chat.hexSession` (session、tokenSession、rowSource)、`loadFLM35` のような `chat.Load` の分岐、Qualcomm の実行系をレシピで選ぶ | 開発用は済み: Snapdragon で `BONSAIAI_DEV=ggml=DIR` (model.gguf と tokenizer.json のフォルダー) が QNN のプログラムの代わりに読まれる。`ggmldec.Q35` は `flmLM` で、FastFlowLM の `flmSession` がそのまま回す。bonsaiai-chat で下書きなし 34.1 tok/s (QNN は MTP の下書きつきで 25.0)、8.4 秒で準備完了。残り: レシピでの選択とパッケージ (P2) |
 | M2b | 印 (位置 + 畳み込み/再帰の状態)、`Save`/`Resume`、プロンプトの保存 | 戻したプロンプトで同じトークンが出る |
-| M2c | セッションが出す MTP の下書き (`graph_mtp`)、4 行の確かめ、状態のやり直し | 下書きの採用率が QNN の経路と同じくらいで、生成が下書きなしより速い |
+| M2c | セッションが出す MTP の下書き (`graph_mtp`)、4 行の確かめ、状態のやり直し | 4 行の確かめは済み (`Q35.Check`/`Commit`: 状態はデバイスの上で脇に写し、一部だけ残すときは戻して残す行を読み直す)。プロンプトの下書きでコードの編集が 49.4 tok/s (なしで 33.2)、369 のうち 328 を採用、出力は同じ。残り: MTP の層の下書き (`graph_mtp`)、残す行の読み直しの代わりに状態のやり直し (`gated_delta_net_ext`) |
 | M2d | QNN との A/B (速さ、電力、品質: KL、agentbench) | レシピを切り替える |
 
 ### P2: パッケージ
