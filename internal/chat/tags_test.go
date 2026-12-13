@@ -223,8 +223,8 @@ func TestPerVendor(t *testing.T) {
 }
 
 // TestPickOn: a use's pick for some NPUs' vendors alone (on) is skipped on the others: the agent
-// use's column of 16 GB is FrogNano-4B on Apple's and AMD's NPUs and Gemma 4 E2B on Qualcomm's,
-// and Intel's, with none there, takes the column of 8 GB. A file of your own replaces a vendor's
+// use's column of 16 GB is FrogNano-4B on Apple's, AMD's and Qualcomm's NPUs, and Intel's, with
+// none there, takes the column of 8 GB. A file of your own replaces a vendor's
 // pick, or the column with one for every vendor, over which a vendor's own pick wins.
 func TestPickOn(t *testing.T) {
 	defer func(f func() string) { HereVendor = f }(HereVendor)
@@ -237,7 +237,8 @@ func TestPickOn(t *testing.T) {
 		{"apple", 32, "FrogNano-4B"},
 		{"apple", 8, "LFM3-1.7B"},
 		{"amd", 16, "FrogNano-4B"},
-		{"qualcomm", 16, "gemma-4-E2B-it"},
+		{"qualcomm", 16, "FrogNano-4B"},
+		{"qualcomm", 32, "FrogNano-4B"},
 		{"qualcomm", 8, "LFM3-1.7B"},
 		{"intel", 16, "LFM3-1.7B"},
 		{"", 16, "LFM3-1.7B"},

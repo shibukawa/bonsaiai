@@ -92,6 +92,11 @@ M1 との比較 (同じプロンプトと seed。`BONSAIAI_PROFILE=1` の 1 歩�
 | ずらしたタップの和 (LFM3 の短い畳み込み: 切り出し 7、積 7、和 6) を DepthWiseConv2d 1 つに (`qnnlower.findConvTaps`) | 128 行のパート 9.54 → 9.10 ms。全体で短い答え 46.1〜46.7 トークン/秒、5.5K トークンの後 51.5、5508 トークンのプロンプト 5.0〜5.2 s | | |
 | `blocks.SiLU` を x · `Sigmoid` で下ろす | Qwen3-0.6B が正しくなる (HTP の `exp` は e^7 より上で 5 % ずれ、4 層で NaN) | | [architecture.ja.md](architecture.ja.md) |
 | MIL の RMSNorm を `RmsNorm` で下ろす | ヘッドの norm の二乗平均 (6e-6、fp16 の正規数より下) 1 % → fp16 の範囲 | | [architecture.ja.md](architecture.ja.md) |
+| 下書きが少ないときは生成のプログラムを 1 回 8 行でなく 4 行に (`qualcomm.convert` の `draft: 4`。MTP の層の下書き 2) | FrogNano-4B: 1 ステップの 9 部品 92 → 65 ms、12.5 → 15.7 トークン/秒 (3 行は 15.3) | | [qualcomm.ja.md](qualcomm.ja.md) 18 節 |
+| MTP の層の出力層をホストに、隠れ状態を `DraftScan` で採点 (`chat.mtpHostHead`、Mac と同じ) | FrogNano-4B: 下書き 1 つ 31 → 11 ms (fp16 の 248320 行の出力層がそのうち 26) | CPU が下書きごとに int8 の索引の一部を読む | [qualcomm.ja.md](qualcomm.ja.md) 18 節 |
+| Gated DeltaNet の状態のホストでの再生を NEON に (`vecops.DecaySub`、`AddScaled`)、全層を同時に (`decode.replay`) | FrogNano-4B: 生成 1 分あたり CPU 12 → 5 秒 | | |
+| プロンプトのプログラムの Gated DeltaNet のデルタ則を 64 行のチャンクで (`qwen35.deltaRuleWide`。Qualcomm AI Hub の形: チャンクをバッチの軸に、帯の三角解法、状態との積はチャンクに 1 回) | FrogNano-4B: 2512 トークンのプロンプト 7.75 → 6.4 秒 (パッケージの A/B、4 回ずつ)。部品のコンパイルは 5 分でなく 1 分 | | [qualcomm.ja.md](qualcomm.ja.md) 18 節 |
+| ディスクから写像した表を 1 ページずつ先読みし、ワーキングセットに固定 (Windows の `safetensors`。メモリの 1/8 まで) | FrogNano-4B: 15.4 → 18.6〜19.6 トークン/秒、文章 15.9 → 19.0 (Windows がワーキングセットを削った後、トークンの行が毎回ページフォールトだった) | 表がメモリに残る | [qualcomm.ja.md](qualcomm.ja.md) 18 節 |
 
 今の位置: bonsaiai-chat の LFM3-1.7B (int8 と 16 ビットの活性化、burst): 短い答えで 40〜45 トークン/秒 (8 行の 1 歩: パート 21.7 ms、注意の呼び出し 6 回 2.1 ms、呼び出しの間のホスト 2.5 ms。`BONSAIAI_DEV=timing`)、burst なしで 21。以前 (fp16、注意で分ける、512 からの塊、下書き 7、burst): 短い答えで 23〜27 トークン/秒、7758 トークンのプロンプトのあとで 23.6。プロンプトは 19.3 s で読んだ (402 トークン/秒、1 回 128)。3.4 GB の読みの下限ぐらい (95 GB/s で 1 トークン 36 ms)。コンパイラの最適化の段階 (2、3) と下書きの有無は、実行ごとのばらつき (±3 トークン/秒) の中だった。Qwen3-0.6B を分けずに fp16、キャッシュ 128 / 512 / 2048: burst なしで 50.4 / 39〜41 / 16.2 トークン/秒。キャッシュは呼び出しのたびに client buffer で出し入れされる (15 / 59 / 235 MB)。
 

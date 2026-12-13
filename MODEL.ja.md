@@ -41,7 +41,7 @@ bonsaiai-chat と bonsaiai-agent は、この表から自分でモデルを選�
 <tr>
 <th>コーディングエージェント<br><sub>bonsaiai-agent (既定、<code>-m agent</code>)</sub></th>
 <td><b>LFM3-1.7B</b> (Apple 1.7 GB、AMD 2.2 GB)</td>
-<td colspan="5"><b>FrogNano-4B</b> (Apple と AMD。M2 で 6.1 GB、M1 で約 4.6 GB)<br>agentbench: Exercism の 130 問中 121 問 (Python の polyglot 5/5、Go は 0/5)、M2 で 21.6〜25.9 トークン/秒<br>Qualcomm は <b>Gemma 4 E2B</b>、Intel は LFM3-1.7B</td>
+<td colspan="5"><b>FrogNano-4B</b> (Apple、AMD、Qualcomm。M2 で 6.1 GB、M1 で約 4.6 GB)<br>agentbench: Exercism の 130 問中 121 問 (Python の polyglot 5/5、Go は 0/5)、M2 で 21.6〜25.9 トークン/秒<br>Qualcomm でも FrogNano-4B (24 GB 未満 9.2 GB、24 GB から 15.3 GB。Snapdragon X2 Plus でコード 22〜26 トークン/秒)、Intel は LFM3-1.7B</td>
 </tr>
 <tr>
 <th>画像を読む<br><sub>bonsaiai-chat <code>-m vision</code> (<code>image_url</code>、<code>/image</code>)</sub></th>

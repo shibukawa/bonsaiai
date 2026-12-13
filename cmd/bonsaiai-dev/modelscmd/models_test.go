@@ -114,14 +114,14 @@ func TestForms(t *testing.T) {
 }
 
 // TestFormsOfChip: the forms made as on a chip are its own (models.yaml's chips), whatever the
-// machine package runs on: FrogNano-4B's M1 form in lut6 with its format rules, the M2's (and
-// another target's, of no chip) in the recipe's lut8.
+// machine package runs on: FrogNano-4B's M1 form in lut6 with its format rules, the M2's in the
+// recipe's lut8, and another target's (of no chip: Qualcomm's) none, its recipe's.
 func TestFormsOfChip(t *testing.T) {
 	m, ok := chat.Lookup("FrogNano-4B")
 	if !ok {
 		t.Fatal("no FrogNano-4B")
 	}
-	for _, c := range []struct{ chip, format string }{{"M1", "lut6"}, {"M2", "lut8"}, {"", "lut8"}} {
+	for _, c := range []struct{ chip, format string }{{"M1", "lut6"}, {"M2", "lut8"}, {"", ""}} {
 		for _, actAs := range []string{"M1", "M2"} {
 			undo := chat.ActAsChip(actAs)
 			fs := forms(m, nil, c.chip)

@@ -41,7 +41,7 @@ bonsaiai-chat and bonsaiai-agent pick from this table themselves: the name under
 <tr>
 <th>Coding agent<br><sub>bonsaiai-agent (its default, <code>-m agent</code>)</sub></th>
 <td><b>LFM3-1.7B</b> (1.7 GB on Apple, 2.2 GB on AMD)</td>
-<td colspan="5"><b>FrogNano-4B</b> on Apple and AMD (6.1 GB on an M2, about 4.6 GB on an M1)<br>agentbench: 121 of 130 Exercism exercises (Python's polyglot 5/5, Go's 0/5), 21.6–25.9 tokens/s on an M2<br><b>Gemma 4 E2B</b> on Qualcomm; Intel: LFM3-1.7B</td>
+<td colspan="5"><b>FrogNano-4B</b> on Apple, AMD and Qualcomm (6.1 GB on an M2, about 4.6 GB on an M1; on Qualcomm 9.2 GB below 24 GB, 15.3 GB from 24 GB)<br>agentbench: 121 of 130 Exercism exercises (Python's polyglot 5/5, Go's 0/5), 21.6–25.9 tokens/s on an M2, 22–26 on a Snapdragon X2 Plus<br>Intel: LFM3-1.7B</td>
 </tr>
 <tr>
 <th>Reading images<br><sub>bonsaiai-chat <code>-m vision</code> (<code>image_url</code>, <code>/image</code>)</sub></th>
