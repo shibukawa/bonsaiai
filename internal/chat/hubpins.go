@@ -117,6 +117,10 @@ var hubRefused sync.Map
 
 func hubAuthOnce(ctx context.Context, repo string, status int, sent string) (string, error) {
 	if isGated(ctx, repo) {
+		// HF_TOKEN or hf auth login's first, as for a private one: its account may have agreed
+		if t := hfToken(); t != "" && t != sent {
+			return t, nil
+		}
 		if err := gate(ctx, repo, status, sent, os.Stderr); err != nil {
 			return "", err
 		}
