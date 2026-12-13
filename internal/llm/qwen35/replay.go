@@ -7,6 +7,7 @@ import (
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/syncx"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 type replayScratch struct {
@@ -49,7 +50,9 @@ func getReplayScratch(sLen, rLen, dLen int) *replayScratch {
 //
 // The heads are independent and run in parallel. The scale (S *= decay) and dot-product
 // accumulation (delta -= k * S) are fused into one pass over S so S is streamed twice per row
-// instead of three times, with pooled per-head scratch buffers.
+// instead of three times, with pooled per-head scratch buffers; each pass a NEON kernel a row of
+// S (vecops.DecaySub, AddScaled: in scalar Go it was 12 of a minute's CPU seconds of FrogNano-4B's
+// generation on a Snapdragon X2 Plus, the host's largest part between the NPU's calls).
 func (c *Config) ReplayState(name string, before, rows []byte, rowShape []int, n int, after []byte) error {
 	hv, dk, dv := c.LinearValueHeads, c.LinearKeyDim, c.LinearValueDim
 	w := dk + dv + 2
@@ -78,24 +81,14 @@ func (c *Config) ReplayState(name string, before, rows []byte, rowShape []int, n
 				copy(delta, v)
 				// Pass 1 (fused): S *= decay and delta -= k * S
 				for a := 0; a < dk; a++ {
-					ka := k[a]
-					sa := s[a*dv : (a+1)*dv]
-					for e := 0; e < dv; e++ {
-						vse := sa[e] * decay
-						sa[e] = vse
-						delta[e] -= ka * vse
-					}
+					vecops.DecaySub(s[a*dv:(a+1)*dv], delta, decay, k[a])
 				}
 				for e := 0; e < dv; e++ {
 					delta[e] *= beta
 				}
 				// Pass 2: S += k^T * delta
 				for a := 0; a < dk; a++ {
-					ka := k[a]
-					sa := s[a*dv : (a+1)*dv]
-					for e := 0; e < dv; e++ {
-						sa[e] += ka * delta[e]
-					}
+					vecops.AddScaled(s[a*dv:(a+1)*dv], delta, k[a])
 				}
 			}
 			bonsaiai.EncodeF16(after[2*h*dk*dv:2*(h+1)*dk*dv], s)
