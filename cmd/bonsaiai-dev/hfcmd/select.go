@@ -56,6 +56,14 @@ func qnnArchs() []string {
 // entries, and of models.yaml's hub.
 func qnnGroup(g string) bool { return strings.HasPrefix(g, cache.QNNTarget+"-") }
 
+// ggmlGroup reports whether a group is the package for ggml's graphs on any HTP (ggml-hexagon):
+// like an HTP's, the target of its hub pin, its version the model's targets.ggml-hexagon.
+func ggmlGroup(g string) bool { return g == cache.GGMLHexagonTarget }
+
+// qualcommGroup reports whether a group is a package for Qualcomm's Hexagon NPU (qnnGroup,
+// ggmlGroup).
+func qualcommGroup(g string) bool { return qnnGroup(g) || ggmlGroup(g) }
+
 // found is an entry of the sources that a model's conversions have now.
 type found struct {
 	want  shared.Entry // as the commands look for it now
@@ -354,10 +362,35 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 			out = append(out, r)
 		}
 	}
+	// ggml's graphs on the HTP: one package for every generation, of a model whose recipe runs it
+	// there (models.NAME.qualcomm.ggml)
+	var ggml *row
+	if m.Targets[cache.GGMLHexagonTarget] > 0 {
+		ggml = &row{model: m, group: cache.GGMLHexagonTarget, why: slices.Clone(common)}
+		out = append(out, ggml)
+	}
 	if len(common) > 0 && !loose {
 		return out // the keys need the commit: no lookups
 	}
 	held := listed(ctx, ls, only, m)
+	if ggml != nil {
+		at := fmt.Sprintf("v%d", m.Targets[cache.GGMLHexagonTarget])
+		for _, dir := range slices.Sorted(mapKeys(held[ggml.group])) {
+			if path.Base(dir) != at {
+				continue
+			}
+			raw, e, err := readEntry(ctx, ls[held[ggml.group][dir]], dir)
+			if err != nil || e.Kind != chat.GGMLPackKind || e.Develop {
+				continue
+			}
+			want := e
+			want.Path = dir
+			ggml.entries = append(ggml.entries, found{want: want, got: e, raw: raw, layer: held[ggml.group][dir], from: dir})
+		}
+		if len(ggml.entries) == 0 {
+			ggml.why = append(ggml.why, fmt.Sprintf("bonsaiai-dev models package %s/%s: its package goes in the sources as %s", m.Name, ggml.group, at))
+		}
+	}
 
 	// the packages for an HTP at the model's version (vN): what the commands take now, since
 	// a change of what makes them raises it (TestQualcommVersions). Each holds what a run reads

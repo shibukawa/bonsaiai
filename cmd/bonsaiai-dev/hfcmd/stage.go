@@ -252,6 +252,9 @@ func platforms(targets map[string]bool) []platform {
 		slices.Sort(qnn)
 		out = append(out, platform{"Qualcomm Hexagon NPU (qnn-v73: Snapdragon X, qnn-v81: Snapdragon X2)", "Windows on Arm", strings.Join(qnn, ", "), "qualcomm"})
 	}
+	if targets[cache.GGMLHexagonTarget] {
+		out = append(out, platform{"Qualcomm Hexagon NPU through ggml (every HTP: a GGUF file)", "Windows on Arm", "`" + cache.GGMLHexagonTarget + "`", "qualcomm"})
+	}
 	if targets["coreml"] {
 		out = append(out, platform{"the CPU (where no NPU runs the model)", "every OS bonsaiai runs on", "`coreml`", ""})
 	}
@@ -365,6 +368,12 @@ func card(m chat.Model, commit string, man manifest, gated, keep string) string 
 	}
 	if qnn {
 		tags = append(tags, "qnn", "qualcomm-hexagon")
+	}
+	if targets[cache.GGMLHexagonTarget] {
+		if !qnn {
+			tags = append(tags, "qualcomm-hexagon")
+		}
+		tags = append(tags, "gguf", "ggml")
 	}
 	if slices.Contains(m.Content, "nsfw") {
 		tags = append(tags, "not-for-all-audiences")

@@ -87,6 +87,10 @@ type Config struct {
 	// place of Packages: its manifest, ELFs and arena. Tokenizer defaults to the
 	// tokenizer.json in it.
 	IRON string
+	// GGML is a model for ggml's graphs BonsaiAI builds (internal/llm/ggmldec, Snapdragon's HTP
+	// through ggml's Hexagon backend), in place of Packages: a folder of model.gguf and
+	// tokenizer.json (docs/design/qualcomm-hexagon.md).
+	GGML string
 	// Experts says which of a mixture of experts' experts the host keeps wired when they do not
 	// all fit: Model.ExpertsCore and this application's counts (ExpertsUsage).
 	Experts experts.Placement
@@ -182,6 +186,8 @@ type Engine struct {
 	// flm is a dense Qwen3.5's export for AMD FastFlowLM's overlays (Config.IRON holding
 	// flmdec.Q35File, loadFLM35); nil for none
 	flm *flmModel
+	// hx is a model on ggml's graphs (Config.GGML, loadGGML35); nil for none
+	hx *ggmlModel
 	// irUsage counts the experts an IRON mixture of experts runs, added to the files irUsageTo
 	// (Config.Experts.Usage, BONSAIAI_DEV's moe.usage=FILE) when the engine closes
 	irUsage   *experts.Usage
@@ -326,6 +332,9 @@ func (q *seq) reach(prompt []int32) (int, *mark) {
 
 // Load loads the model.
 func Load(ctx context.Context, c Config) (*Engine, error) {
+	if c.GGML != "" {
+		return loadGGML35(ctx, c)
+	}
 	if c.IRON != "" {
 		if ex, ok, err := flmdec.ReadF35Export(c.IRON); err != nil {
 			return nil, err
@@ -687,7 +696,7 @@ func compileNote(dev *bonsaiai.Device) string {
 // chains of each cache tier (an IRON export runs on AMD's NPU as a whole). The encoders of
 // images and audio are not counted.
 func (e *Engine) OnNPU() bool {
-	if e.ir != nil || e.flm != nil {
+	if e.ir != nil || e.flm != nil || e.hx != nil {
 		return true
 	}
 	if len(e.tiers) == 0 {
@@ -935,6 +944,10 @@ func (e *Engine) Close() error {
 	if e.flm != nil {
 		e.flm.Close()
 		e.flm = nil
+	}
+	if e.hx != nil {
+		e.hx.Close()
+		e.hx = nil
 	}
 	if e.dev != nil {
 		e.dev.Close()

@@ -1,0 +1,163 @@
+package chat
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	"github.com/shibukawa/bonsaiai/internal/ggml"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/ggmldec"
+	"github.com/shibukawa/bonsaiai/internal/tokenizer"
+)
+
+// A dense Qwen3.5 on ggml's graphs BonsaiAI builds (internal/llm/ggmldec) runs as an flmSession:
+// the sequence's keys and values by position and its Gated DeltaNet states, as AMD FastFlowLM's
+// overlays hold them.
+var _ flmLM = (*ggmldec.Q35)(nil)
+
+// GGMLFile is the model's file in a Config.GGML folder.
+const GGMLFile = "model.gguf"
+
+// ggmlContext is the positions the cache holds (BONSAIAI_DEV=ggml.context=N): 32 KB a position
+// for FrogNano-4B's 8 attention layers, 1 GiB at 32768.
+const ggmlContext = 32768
+
+type ggmlModel struct {
+	m  *ggmldec.Q35
+	l  *ggml.Lib
+	be ggml.Backend
+}
+
+func (g *ggmlModel) Close() {
+	g.m.Close()
+	g.l.Close(g.be)
+}
+
+// loadGGML35 loads a dense Qwen3.5's GGUF (converted with the merges off) at c.GGML onto the HTP.
+func loadGGML35(ctx context.Context, c Config) (*Engine, error) {
+	logf := func(format string, args ...any) {
+		if c.Log != nil {
+			fmt.Fprintf(c.Log, format+"\n", args...)
+		}
+	}
+	path := filepath.Join(c.GGML, GGMLFile)
+	name := cmp.Or(c.Name, filepath.Base(c.GGML))
+	n := ggmlContext
+	if v, err := strconv.Atoi(devenv.Value("ggml.context")); err == nil && v > 0 {
+		n = v
+	}
+	device := cmp.Or(devenv.Value("ggml.device"), "HTP0")
+	logf("loading %s onto %s (ggml's Hexagon backend, BonsaiAI's graphs)", shortPath(path), device)
+	if err := llm.LockNPU(ctx); err != nil {
+		return nil, err
+	}
+	l, err := ggml.Load("")
+	if err != nil {
+		return nil, err
+	}
+	d, err := l.DeviceByName(device)
+	if err != nil {
+		return nil, err
+	}
+	be, err := l.Open(d)
+	if err != nil {
+		return nil, err
+	}
+	m, err := ggmldec.OpenQ35(l, be, path, n)
+	if err != nil {
+		l.Close(be)
+		return nil, err
+	}
+	hx := &ggmlModel{m: m, l: l, be: be}
+	e := &Engine{Stops: map[int32]bool{}, emb: map[int32][]float32{}, nextID: -1, log: c.Log,
+		idle: c.Idle, devName: device, hx: hx}
+	e.Name = name
+	if e.Template, err = TemplateFor("qwen35"); err != nil {
+		e.Close()
+		return nil, err
+	}
+	tok := cmp.Or(c.Tokenizer, filepath.Join(c.GGML, "tokenizer.json"))
+	if e.Tok, err = tokenizer.Load(tok); err != nil {
+		e.Close()
+		return nil, err
+	}
+	for _, t := range e.Template.Stops() {
+		if id, ok := e.Tok.ID(t); ok {
+			e.Stops[id] = true
+		}
+	}
+	e.turnStart = -1
+	if id, ok := e.Tok.ID("<|im_start|>"); ok {
+		e.turnStart = id
+	}
+	e.turnEnd = -1
+	if ids := e.Tok.Encode("\n"); len(ids) == 1 {
+		e.turnEnd = ids[0]
+	}
+	e.markTurns = true // its recurrent states go back only to marks
+	e.sess = &flmSession{m: m, context: n}
+	if c.PromptDir != "" {
+		var sizes []int64
+		if fi, err := os.Stat(path); err == nil {
+			sizes = append(sizes, fi.Size())
+		}
+		dir := filepath.Join(c.PromptDir, storeKey(name, []string{path, "ggml:" + strconv.Itoa(n)}, sizes))
+		if e.store, err = openStore(dir); err != nil {
+			logf("prompt store: %v (prompts will not be kept)", err)
+			e.store = nil
+		} else {
+			logf("prompt store: %s, %d prompts kept", dir, len(e.store.entries))
+		}
+	}
+	if d := e.Draft(); d > 0 && devenv.Value("ggml.drafts") != "0" {
+		fs := e.sess.(*flmSession)
+		how := "the prompt's"
+		// the multi-token prediction layer's drafts only when asked (BONSAIAI_DEV=ggml.mtp=1): on
+		// HTP0 a check of 2 rows costs 1.4 steps, of 4 rows 2, and the layer's head reads the whole
+		// output layer a draft, so they do not pay yet (docs/design/qualcomm-hexagon.md, M2c)
+		if m.HasMTP() && devenv.Value("ggml.mtp") == "1" {
+			if v, err := strconv.Atoi(devenv.Value("ggml.mtp.drafts")); err == nil {
+				m.SetMTPDrafts(v)
+			}
+			if err := m.UseMTP(); err != nil {
+				logf("no multi-token prediction drafts: %v", err)
+			} else {
+				// the prompt's drafts where they match, else the layer's (flmSession.draft, its gate)
+				fs.drafter = true
+				e.drafter = fs.draft
+				how = "the multi-token prediction layer's, or the prompt's"
+			}
+		}
+		if !fs.drafter {
+			// drafts from the prompt and the answer, only those that pay: a check of 4 rows costs
+			// about a step, a check that keeps fewer a step more (the kept rows read again)
+			e.drafter = LookupDraft
+			e.policy = newDraftPolicy()
+			e.policy.cost = fs.checkCost
+		}
+		logf("ready: context %d tokens, up to %d tokens per call, drafts of %d checked per call (%s; %s)", e.Context(), e.sess.Q(), d, how, device)
+	} else {
+		logf("ready: context %d tokens, up to %d tokens per call (%s)", e.Context(), e.sess.Q(), device)
+	}
+	return e, nil
+}
+
+// GGMLHere reports whether ggml's graphs can run here: ggml's libraries are found (ggml.EnvDir in
+// development) and BONSAIAI_DEV does not say ggml=off. A model whose recipe runs it on them
+// (qualcomm.ggml) runs on QNN where they cannot.
+func GGMLHere() bool {
+	if devenv.Value("ggml") == "off" {
+		return false
+	}
+	dir := os.Getenv(ggml.EnvDir)
+	if dir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, "libggml-htp.cat"))
+	return err == nil
+}

@@ -83,17 +83,94 @@ func (f *File) QualcommPrebuildOf(arch string) (QualcommPrebuild, bool) {
 //   - Convert: the values its programs for the Hexagon NPU are converted with, by the same names
 //     as apple.convert (format: int8 takes the HTP's integer path)
 //   - Code: the Go packages that write its programs, after its apple.code and qualcomm's code
+//   - GGML: the model runs on ggml's graphs BonsaiAI builds (internal/llm/ggmldec through ggml's
+//     Hexagon backend) from a package of a GGUF file for every HTP, in place of the QNN packages
+//     (which stay its fallback); docs/design/qualcomm-hexagon.md
 type Qualcomm struct {
-	Version int     `yaml:"version"`
-	Convert Convert `yaml:"convert"`
-	Code    Strings `yaml:"code"`
+	Version int           `yaml:"version"`
+	Convert Convert       `yaml:"convert"`
+	Code    Strings       `yaml:"code"`
+	GGML    *QualcommGGML `yaml:"ggml"`
+}
+
+// QualcommGGML is how a model's package for ggml's graphs (target ggml-hexagon) is made: its
+// checkpoint converted by llama.cpp's convert_hf_to_gguf.py at Commit (Qwen3.5's merges off,
+// tools/ggml), then quantized by the llama-quantize of the release Release (the same commit).
+//   - Version: the package's (converted/MODEL/ggml-hexagon/chat/vN); raise it whenever the rest
+//     changes what it holds (testdata/ggml-versions.txt)
+//   - Quant: llama-quantize's type (q4_0: what ggml-hexagon's matmuls take on the HTP, with q8_0
+//     and mxfp4)
+//   - Embedding: the token embedding's type (--token-embedding-type), llama-quantize's own when
+//     empty (q6_k for q4_0)
+//   - Tensors: the types of tensors by name (--tensor-type NAME=TYPE)
+type QualcommGGML struct {
+	Version   int               `yaml:"version"`
+	Release   string            `yaml:"release"`
+	Commit    string            `yaml:"commit"`
+	Quant     string            `yaml:"quant"`
+	Embedding string            `yaml:"embedding,omitempty"`
+	Tensors   map[string]string `yaml:"tensors,omitempty"`
+}
+
+var (
+	ggmlRelease = regexp.MustCompile(`^b[0-9]+$`)
+	ggmlCommit  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	ggmlType    = regexp.MustCompile(`^[a-z0-9_]+$`)
+)
+
+func (g QualcommGGML) check(at string) error {
+	switch {
+	case g.Version < 1:
+		return fmt.Errorf("%s.version: %d (1 or more)", at, g.Version)
+	case !ggmlRelease.MatchString(g.Release):
+		return fmt.Errorf("%s.release: %q is not a llama.cpp release (bNNNN)", at, g.Release)
+	case !ggmlCommit.MatchString(g.Commit):
+		return fmt.Errorf("%s.commit: %q is not a full commit", at, g.Commit)
+	case !ggmlType.MatchString(g.Quant):
+		return fmt.Errorf("%s.quant: %q", at, g.Quant)
+	case g.Embedding != "" && !ggmlType.MatchString(g.Embedding):
+		return fmt.Errorf("%s.embedding: %q", at, g.Embedding)
+	}
+	for n, t := range g.Tensors {
+		if n == "" || !ggmlType.MatchString(t) {
+			return fmt.Errorf("%s.tensors: %q: %q", at, n, t)
+		}
+	}
+	return nil
 }
 
 func (q Qualcomm) check(at string) error {
 	if q.Version < 0 {
 		return fmt.Errorf("%s.version: %d", at, q.Version)
 	}
+	if q.GGML != nil {
+		if err := q.GGML.check(at + ".ggml"); err != nil {
+			return err
+		}
+	}
 	return q.Convert.check(at + ".convert")
+}
+
+// QualcommGGMLOf is model's qualcomm.ggml: nil when it runs on QNN alone.
+func (f *File) QualcommGGMLOf(model string) *QualcommGGML {
+	if m, ok := f.Models[model]; ok && m.Qualcomm != nil {
+		return m.Qualcomm.GGML
+	}
+	return nil
+}
+
+// GGMLFingerprint is the SHA-256 (hex) of how model's ggml-hexagon package is made, its version
+// left out: what changes the package beside tools/ggml's scripts (ggmltools.Hash).
+func (f *File) GGMLFingerprint(model string) string {
+	g := f.QualcommGGMLOf(model)
+	if g == nil {
+		return ""
+	}
+	c := *g
+	c.Version = 0
+	b, _ := json.Marshal(c)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 // QualcommVersion is model's qualcomm.version, 0 when it has none.

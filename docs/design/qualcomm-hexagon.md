@@ -1,0 +1,124 @@
+# Qualcomm: the Hexagon backend (GenieX / llama.cpp)
+
+[日本語](qualcomm-hexagon.ja.md)
+
+Plan for running some models on llama.cpp's ggml-hexagon backend with the Microsoft-signed DSP bundle from Qualcomm's GenieX, alongside QNN ([Qualcomm](qualcomm.md)). Written 2026-12-13. "Hexagon backend" below means this path.
+
+## Goal and principles
+
+- **Reach Qualcomm's own speed first.** Qualcomm's Qwen3.5-4B on GenieX gets 2122 tok/s prefill and 30.6 tok/s generation on the Snapdragon X2 Elite. BonsaiAI's FrogNano-4B on QNN gets 390 and 22–26. Quality checks (KL, agentbench) come after the speed is reached.
+- **Nothing extra for users to install.** Everything ships in BonsaiAI, except `libcdsprpc.dll`, which is in the NPU driver.
+- **QNN stays.** The runtime is chosen per model in model-recipes.yaml, the same as AMD's IRON vs FastFlowLM. QNN is the fallback whenever the Hexagon backend can't be used.
+- **No switch without measurements.** Each model moves only after an A/B against QNN.
+
+## Why a signed bundle
+
+Windows loads DSP code only through a Microsoft-signed catalog (Code Integrity, checked through FastRPC). QNN needs none of this, because its DSP code is in the signed NPU driver and QNN contexts are data. Our own DSP kernels would need Hardware Dev Center attestation signing with an EV certificate. SignPath and Artifact Signing don't cover it. So BonsaiAI takes GenieX's signed files unchanged. Linux needs no signing (unsigned PD).
+
+## Layers
+
+```
+BonsaiAI's engine (Go)
+  └ model graph builder for ggml (new: ports of the existing per-architecture code)
+      └ ggml + ggml-hexagon host DLLs (built by us from the llama.cpp commit GenieX pins, called via purego)
+          └ libcdsprpc.dll (FastRPC, in the user's NPU driver)
+              └ the 6 DSP files: libggml-htp-v73/75/79/81/85.so + libggml-htp.cat (unchanged from GenieX's signed bundle)
+model: GGUF, one package for all NPU generations (BonsaiAI's own conversions, on the NAS/HF)
+```
+
+## Phases
+
+### P0: feasibility
+
+1. Extract the GenieX v0.13.0 SDK zip into a new, empty folder. Confirm the signed bundle loads without test-signing. Then confirm that a tampered `.so` is refused, which shows where the check happens.
+2. Reproduce Qualcomm's number with a public Qwen3.5-4B GGUF and GenieX's own tools on this machine (v81).
+3. Convert FrogNano-4B to GGUF Q4_0 ourselves and measure prefill and generation against QNN (6.4 s and 22–26 tok/s), plus memory. Also measure Q8_0.
+4. Check which ops run on the DSP. As far as we know, the matrix kernels take Q4_0, Q8_0 and MXFP4 (plus F16/F32), and other types fall back to the CPU. FrogNano's delta-rule layers and the MTP head must not fall back to the CPU either, or the prefill gain is lost.
+5. Licenses: GenieX (BSD-3), llama.cpp (MIT), the Hexagon SDK needed to build the host side (conditions for its generated stubs and headers), NOTICE contents.
+
+**Go if:** the bundle loads without test-signing, and FrogNano is at least 2× faster at prefill or at least 20 % faster at generation than on QNN. Quality is measured later, before any model ships.
+
+### P1: runtime integration
+
+- Path ② (our own ggml graphs) keeps BonsaiAI's MTP drafting, prompt store and long-context handling. Path ① (llama.cpp's high-level API) ships sooner but replaces them. One middle path: FrogNano on ① first, then ②. To be decided after P0.
+- Build the host DLLs (windows/arm64) in CI, pinned to the GenieX release's llama.cpp SHA.
+- **Shipping the native files (decided 2026-12-13):** release binaries carry a zip appended after the image (the PE overlay or the ELF tail, never mapped into memory). It holds the host DLLs, the 6 DSP files unchanged, and possibly QnnHtp.dll in place of the bao translation. GitHub Actions appends it before Authenticode signing; the reader finds the zip's end from the PE certificate table, since the signature comes after it. At first use the files are extracted by SHA-256 to `%LOCALAPPDATA%\bonsaiai\native\<sha256>\` (temporary file, then rename), the DLLs are loaded with purego, and the folder becomes `ADSP_LIBRARY_PATH`.
+- **Development:** go gettable is no longer a requirement: it mattered only before GitHub Actions built the releases. A script beside `go install` fetches the same files by SHA-256 (the 6 DSP files out of GenieX's SDK zip by HTTP Range, the way `internal/qnn/qairt` takes QAIRT), or a folder is named in an environment variable.
+- Not for macOS: codesign refuses Mach-O files with data after them. Unsigned DLLs may be blocked by Smart App Control in enforce mode, so CI signs the host DLLs it builds.
+- Go bindings (purego), NPU generation detection (choosing v73…v85), buffer management, CPU fallback for missing ops.
+
+#### P1 steps for FrogNano (path ②, decided 2026-12-13)
+
+Where it plugs in (origin/main 3dae1a1f): the chat loop (`internal/chat`, `Engine.Generate`, `prefill`, `step`, `speculate`) only needs full-vocabulary logits from a session. The model is `chat.flmSession` over `flmdec.F35` (AMD FastFlowLM, `internal/chat/flm35.go`), which implements `session` + `tokenSession` + `rowSource` (`internal/chat/session.go`, `store.go`). Its state: KV rows by position; a mark is the position plus every Gated DeltaNet conv window and recurrent state; `Commit(n)` after a draft check keeps n rows and rebuilds the recurrent state. `markTurns = true` (the recurrent state only goes back to marks). The existing MTP drafter (`chat/mtp.go`) requires a `*decode.Session`, so drafts come from the session itself, as `ironSession.mtpDraft` does.
+
+The graph is llama.cpp's own `qwen35` graph at the pinned commit (`src/models/qwen35.cpp`, `delta-net-base.cpp`), ported to Go op for op. Its ops all run on the HTP (`splits = 1` in P0): `get_rows`, `rms_norm` + `mul`, `mul_mat`, views and reshapes, `concat`, `ssm_conv`, `silu`, `sigmoid`, `softplus`, `gated_delta_net_ext`, `rope_multi` (interleaved M-RoPE, positions laid out `[p, p, p, 0]` section-major), `flash_attn_ext` (f16 K and V, f32 accumulation), `swiglu_split`, `set_rows`/`cpy` into the caches. The l2 norm of q and k is `scale(rms_norm(x, eps/n), 1/sqrt(n))`. `gated_delta_net_ext` with pending rows and `keep` replays a kept prefix of the recurrent state after a draft check (llama.cpp's `rs_replay`).
+
+| Step | What | Done when |
+|---|---|---|
+| M0 | `internal/ggml`: purego bindings, Q4_0 matmul on HTP0 | done (aaace62d): error 0.5–1.2 %, 58.8 GB/s weight reads |
+| M1a | the ops above in `internal/ggml`, `ggml_tensor` fields (ne, nb at offsets 16 and 48) | done: each op on HTP0 against the CPU device, relative error 0 to 0.4 % (`TestOpsHexagon`) |
+| M1b | `internal/llm/ggmldec.Q35`: the GGUF (converted without the merges) into HTP buffers (token embedding on the host buffer), f16 KV cache and conv/recurrent state tensors, the graph for N rows, logits of the last row or of every row (draft checks) | done: FrogNano on HTP0 from our own graphs, prompts in micro-batches of 1024 (2048 rows fail `htp_kparams_solve` in ggml-hexagon), a warm-up at load (the first 1024-row graph takes 2.4 s) |
+| M1c | numerics | greedy tokens equal to llama.cpp b13041's on the CPU (24 of 24); HTP0 against the CPU device (the same graph, 75 rows): mean KL 0.040 (0.023 before the scheduler's fusions), top-1 72/75; still to do: KL against `qwen35`'s fp64 reference |
+| M1d | speed and power | decode 32.1–32.3 tok/s (GenieX 34.7 the same hour), 112–116 mJ a token on the NPU rail, 740 mJ the machine (GenieX's 734): graphs through `ggml_backend_sched` (Hexagon's graph_optimize: repacking, fusions) and the last graph reused (the attention padded to 256 rows, the KV buffer zeroed). Prefill 3450–3900 tok/s at 2048 (GenieX 4793): on HTP0 244 ms of a 1024-row graph, matmuls 133 ms, `ssm_conv` 34 ms (1.4 ms a layer), the Gated DeltaNet 24 ms; GenieX's own profile does not print, the gap is not found |
+| M2a | `chat.hexSession` (session, tokenSession, rowSource), a `chat.Load` branch like `loadFLM35`, the recipe's choice of runtime for Qualcomm | done for development: `BONSAIAI_DEV=ggml=DIR` (a folder of model.gguf and tokenizer.json) on a Snapdragon loads it in place of the QNN programs; `ggmldec.Q35` is an `flmLM`, run by FastFlowLM's `flmSession`. bonsaiai-chat: 34.1 tok/s without drafts (QNN with MTP drafts 25.0), ready in 8.4 s. Still to do: the recipe's choice and the package (P2) |
+| M2b | marks (position + conv/recurrent state), `Save`/`Resume`, the prompt store | a resumed prompt gives the same tokens |
+| M2c | MTP drafts from the session (`graph_mtp`), checks of 4 rows, the state replay | checks of 4 rows done (`Q35.Check`/`Commit`: the states copied aside on the device; a partial keep puts them back and reads the kept rows again); with the prompt's drafts a code edit 49.4 tok/s against 33.2 without, 328 of 369 accepted, the same output. A partial keep replays the kept rows' recurrences from the check's saved inputs (a graph of the Gated DeltaNet ops alone): the code edit 53.7 tok/s. The multi-token prediction layer (`graph_mtp`, its own cache, fed every call) guesses well (greedy, code: the first draft right 90 %, 2.18 accepted a step) but does not pay yet: on HTP0 a call of 2 rows costs 41 ms, of 4 rows 53 ms, of 8 rows 59 ms against 29 for 1 (matmuls of up to 4 rows on HVX), a draft 5.4 ms (the 521 MB output layer each); chat 28.5–33.4 tok/s with it against 33.5 without, so off by default (`ggml.mtp=1`). GenieX's own MTP on the same file: 34.8 → 38.9 tok/s with 2 drafts (acceptance 85 %). To do: a check without the layer's feed inside it, a head over a draft vocabulary, a gate that takes 1 draft |
+| M2d | A/B against QNN on speed, power and quality (KL, agentbench) | speed and power done (2026-12-13, bonsaiai-chat through one bonsaiaid a backend, two rounds interleaved, energy from differences of runs: a 300-token answer less a 1-token one, a 2460-token prompt less a 33-token one). Decode: ggml 33.8–33.9 tok/s, 109–110 mJ a token on the NPU rail, 777–786 on the machine; QNN (MTP drafts) 24.9–25.6 tok/s, 58–60 and 712–716. Prefill: ggml 1895 tok/s, 2.0 and 8.5 mJ a token; QNN 328–347 tok/s, 4.6–4.7 and 48–49. Quality (2026-12-14): agentbench's 22 Go problems of the dev split, `check`: ggml 19 solved in 30.4 min (83 s an exercise; 2.24 kJ an exercise on the machine, the whole run with its load), QNN 20 in 38.4 min (105 s; 2.05 kJ), no false claims on either; they differ on go/word-count alone (ggml: 31 rounds, its check still failing), both fail go/pov and go/simple-linked-list (AMD FastFlowLM: 19). KL against the BF16 GGUF (llama.cpp's `llama-perplexity --kl-divergence` on the CPU, 8 chunks of 512 of these notes, Go and Japanese): Q4_0 0.079 (median 0.054, 99 % 0.41), perplexity +6.3 %; HTP0 against the CPU device on top 0.040. Then the recipe switched |
+
+### P2: packaging
+
+- `bonsaiai-dev models package MODEL/ggml-hexagon`: HF checkpoint → GGUF (llama.cpp's `convert_hf_to_gguf.py` at the pinned commit, Qwen3.5's merges off) → `llama-quantize` (b13041) → `converted/MODEL/ggml-hexagon/chat/vN` (model.gguf, tokenizer) → NAS → HF (`bonsaiai/MODEL` hub key `ggml-hexagon`). Run on a developer's machine, as AMD's `flm_prepare.py` is; users download the package. A Go GGUF writer can replace the Python later.
+- One package serves all NPU generations, with no QAIRT and no per-architecture compile.
+- The quantization is the recipe's (type, per-tensor types, importance matrix): a quality change is a recipe edit, a version bump and one conversion again; the rest of P2 stays.
+- Steps (decided 2026-12-14, the user: switch first, quality after):
+  1. Names: the target `ggml-hexagon` (`cache`, `npuspec`, `chat.HubTarget`; not `qnn-*`, which prefix matching takes for QNN architectures).
+  2. Recipe: `models.MODEL.qualcomm.ggml` (version, converter commit, quantization), read on Qualcomm at run time; its fingerprint and version file.
+  3. Build: `models package MODEL/ggml-hexagon` (the converter's Python found like `ironPython`, the pinned llama.cpp source and `llama-quantize` fetched by SHA-256), the entry's key and `entry.json`, writeback to the NAS.
+  4. Publish: `bonsaiai-dev models hf` rows, card, sizes; the hub pin in models.yaml.
+  5. Run: `prepareEngine` on Qualcomm takes the package when the recipe picks ggml (here, else from the sources and the hub), the QNN hook skipped; models.yaml's Qualcomm memory and bytes the package's.
+  6. Native files: the release binaries' appended zip (host DLLs, the 6 DSP files), a fetch script for development.
+
+### P3: moving models in waves
+
+Each wave: A/B against QNN (speed, memory, then quality), then switch the recipe.
+
+| Wave | Models | Notes |
+|---|---|---|
+| 1 | FrogNano-4B, LFM3-1.7B, Gemma 4 E2B, PLaMo 3 Translate (0.8B / 2B / 8B), d1-2B | llama.cpp knows the architectures and the kernels cover their ops |
+| 2 | gpt-oss-20b, PLaMo-Embedding-1B, SigLIP2, Whisper | check attention sinks (gpt-oss) and bidirectional attention (embedding) |
+| 3 | encoders of LFM3-VL / Audio / Omni and d1-Omni, Cohere Transcribe, RTMDet/RTMO, PP-OCR, image DiTs, depth models | missing ops (transposed convolution, GroupNorm, SIN/COS, HARDSWISH) need decomposing or the CPU |
+| none for now | Qwen4-35B-A3B (Qualcomm's own NPU numbers are no better), YuNet / swift-f0 / basic-pitch (too small to gain), bekko (CPU) | stay on QNN or the CPU |
+
+### P4: operation
+
+- Follow GenieX releases: update the SDK zip pin and the host DLLs to the same commit, then rerun the regression set (speed and quality of the models on the Hexagon backend).
+- Never update to a release whose bundle isn't Microsoft-signed (GenieX marks those `-selfsigned`).
+- Linux later: no signing is needed there, so the same bundle can be used freely.
+
+## Risks
+
+- **Version lock:** the host side has to match the signed DSP library's llama.cpp commit, and the message format between them is internal to llama.cpp.
+- **We can't change the kernels** without our own Microsoft signing.
+- **v73 (Snapdragon X) isn't checked:** there's no such machine here, and none of the current `qnn-v73` packages have been run either.
+- **Building the host needs the Hexagon SDK:** its terms are checked in P0.
+- **Benchmark noise on this machine:** restart, best-performance power mode, A/B interleaved.
+
+## Results
+
+### P0 (2026-12-13, Snapdragon X2 Plus, v81, GenieX v0.13.0 = llama.cpp 56354d9 / b13041)
+
+- **Signing:** with test-signing off, the bundle's `libggml-htp.cat` (signer: Microsoft Windows Hardware Compatibility Publisher) let the driver's `libcdsprpc.dll` open a v81 session from `libggml-htp-v81.so`, from a plain user folder (no catalog install). The `.so` files carry no signature of their own. The host DLLs (`ggml*.dll`, `llama.dll`) are unsigned.
+- **Speed** (`geniex-bench`, `--device npu`, burst, random prompt of 2048 tokens, 128 generated, 3 runs; prompts over `n_batch` = 2048 end silently in this bench):
+
+| Model | Prefill | Decode |
+|---|---|---|
+| Qwen3.5-4B Q4_0 (unsloth) | 4753–4807 tok/s | 33.5–33.8 tok/s |
+| FrogNano-4B Q4_0, converted at 56354d9 | 3627–3687 tok/s | 33.6–33.9 tok/s |
+| FrogNano-4B Q4_0, converted without the merges (below) | **4793 tok/s** | **33.7 tok/s** |
+| Qualcomm's figure (Qwen3.5-4B, X2 Elite) | 2122 tok/s | 30.6 tok/s |
+| FrogNano-4B on QNN (2512 tokens) | about 390 tok/s | 22–26 tok/s |
+
+- The whole graph is on HTP0 (`splits = 1`) for every file. FrogNano's MTP layer (`blk.32.nextn`) is in the file but not computed.
+- **The converter's merges cost 24 % of prefill.** At 56354d9, `convert_hf_to_gguf.py` writes Qwen3.5's `attn_qkv` + `attn_gate` as one `attn_qkv_gate` and `ssm_beta` + `ssm_alpha` as one `ssm_beta_alpha` (`_SHARED_INPUT_MERGES` in `conversion/qwen.py`). The loader still takes the separate tensors, and they are faster on the HTP. Setting `_SHARED_INPUT_MERGES = ()` before `main()` gives the separate form. Tensor types (Q8_0 `ssm_alpha`/`ssm_beta`, Q5_K `ssm_out`, Q6_K `token_embd`) made no difference.
+- Converting needs torch, which has no windows/arm64 wheel: an x64 Python (3.12) under emulation works.
+- Go criterion met: prefill about 12× and decode about 1.4× QNN's. Quality is not measured yet.

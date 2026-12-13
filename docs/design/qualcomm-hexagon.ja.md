@@ -1,0 +1,124 @@
+# Qualcomm: Hexagon バックエンド (GenieX / llama.cpp)
+
+[English](qualcomm-hexagon.md)
+
+Qualcomm の GenieX にある Microsoft 署名つきの DSP のバンドルを使い、一部のモデルを llama.cpp の ggml-hexagon バックエンドで動かす計画。QNN ([Qualcomm](qualcomm.ja.md)) と並べて使う。2026-12-13 に書いた。下の「Hexagon バックエンド」はこの経路のこと。
+
+## 目的と方針
+
+- **まず Qualcomm 自身の速さに届かせる。** Qualcomm の Qwen3.5-4B は GenieX で、Snapdragon X2 Elite でプリフィル 2122 tok/s、生成 30.6 tok/s。BonsaiAI の FrogNano-4B は QNN で 390 と 22〜26。品質の確認 (KL、agentbench) は速さに届いてから。
+- **利用者が追加で入れるものはなし。** NPU ドライバにある `libcdsprpc.dll` 以外は、すべて BonsaiAI に同梱する。
+- **QNN は残す。** 実行系はモデルごとに model-recipes.yaml で選ぶ (AMD の IRON と FastFlowLM と同じ)。Hexagon バックエンドが使えないときは QNN に戻る。
+- **測らずに切り替えない。** 各モデルは QNN との A/B のあとでだけ移す。
+
+## なぜ署名つきのバンドルか
+
+Windows は DSP のコードを Microsoft 署名のカタログを通してしか読み込まない (Code Integrity、FastRPC を通して確かめる)。QNN は DSP のコードが署名つきの NPU ドライバに入っていて、QNN のコンテキストはデータなので、これは要らない。自前の DSP カーネルには EV 証明書を使った Hardware Dev Center の attestation 署名が要る。SignPath や Artifact Signing では足りない。そこで BonsaiAI は GenieX の署名つきのファイルをそのまま使う。Linux では署名は要らない (unsigned PD)。
+
+## 層
+
+```
+BonsaiAI のエンジン (Go)
+  └ ggml のモデルグラフの組み立て (新規: 既存のアーキテクチャごとのコードを移す)
+      └ ggml + ggml-hexagon のホスト DLL (GenieX が固定している llama.cpp のコミットから自前でビルド、purego で呼ぶ)
+          └ libcdsprpc.dll (FastRPC、利用者の NPU ドライバにある)
+              └ DSP のファイル 6 つ: libggml-htp-v73/75/79/81/85.so + libggml-htp.cat (GenieX の署名つきバンドルからそのまま)
+モデル: GGUF、全 NPU 世代で 1 つのパッケージ (BonsaiAI 自身の変換、NAS/HF に置く)
+```
+
+## 段階
+
+### P0: 実現できるかの確認
+
+1. GenieX v0.13.0 の SDK の zip を新しい空のフォルダに展開する。署名つきのバンドルがテスト署名なしで読み込めるかを確かめる。次に、書き換えた `.so` が拒まれることを確かめ、どこで検査されるかを見る。
+2. 公開の Qwen3.5-4B の GGUF と GenieX 自身の道具で、この機械 (v81) で Qualcomm の数字を再現する。
+3. FrogNano-4B を自分で GGUF の Q4_0 に変換し、プリフィルと生成を QNN (6.4 秒と 22〜26 tok/s) と比べ、メモリも測る。Q8_0 も測る。
+4. どの演算が DSP で動くかを確かめる。知る限り行列のカーネルが取るのは Q4_0、Q8_0、MXFP4 (と F16/F32) で、ほかの型は CPU に落ちる。FrogNano のデルタ則の層と MTP の頭も CPU に落ちてはいけない。落ちるとプリフィルの得が消える。
+5. ライセンス: GenieX (BSD-3)、llama.cpp (MIT)、ホスト側のビルドに要る Hexagon SDK (生成されるスタブとヘッダの条件)、NOTICE の中身。
+
+**進む条件:** バンドルがテスト署名なしで読み込め、FrogNano が QNN よりプリフィルで 2 倍以上か、生成で 20 % 以上速いこと。品質はあとで、どのモデルも出す前に測る。
+
+### P1: 実行系への組み込み
+
+- 経路 ② (自前の ggml グラフ) は BonsaiAI の MTP の下書き、プロンプトの保存、長い文脈の扱いを残せる。経路 ① (llama.cpp の高水準 API) は早く出せるが、それらが置き換わる。間の道として、FrogNano をまず ① で出し、あとで ② に移す手もある。P0 のあとで決める。
+- ホスト DLL (windows/arm64) を CI でビルドし、GenieX のリリースの llama.cpp の SHA に固定する。
+- **ネイティブのファイルの同梱 (2026-12-13 に決定):** リリースのバイナリはイメージの後ろに zip を付ける (PE の overlay か ELF の末尾で、メモリにはマップされない)。中身はホストの DLL、DSP のファイル 6 つ (無変更)、bao の翻訳の代わりに QnnHtp.dll も入れるかもしれない。GitHub Actions が Authenticode 署名の前に付ける。署名がその後ろに付くので、読む側は PE の証明書テーブルから zip の終わりを知る。初めて使うときに SHA-256 ごとに `%LOCALAPPDATA%\bonsaiai\native\<sha256>\` へ取り出し (一時ファイルから rename)、DLL は purego で読み、そのフォルダーを `ADSP_LIBRARY_PATH` にする。
+- **開発:** go gettable はもう条件にしない (GitHub Actions がリリースをビルドする前にだけ意味があった)。`go install` と並べるスクリプトが同じファイルを SHA-256 で取ってくる (DSP のファイル 6 つは GenieX の SDK の zip から HTTP Range で。`internal/qnn/qairt` が QAIRT を取るのと同じ)。または環境変数でフォルダーを指す。
+- macOS には使わない: codesign は後ろにデータの付いた Mach-O を通さない。署名のない DLL は Smart App Control の強制モードで止められることがあるので、CI でビルドするホストの DLL には署名する。
+- Go のバインディング (purego)、NPU 世代の判別 (v73〜v85 の選択)、バッファの管理、足りない演算の CPU への退避。
+
+#### FrogNano の P1 の手順 (経路 ②、2026-12-13 に決定)
+
+つなぐ所 (origin/main 3dae1a1f): チャットのループ (`internal/chat` の `Engine.Generate`、`prefill`、`step`、`speculate`) がセッションに求めるのは語彙全体のロジットだけ。手本は `flmdec.F35` (AMD の FastFlowLM) の上の `chat.flmSession` (`internal/chat/flm35.go`) で、`session` + `tokenSession` + `rowSource` を持つ (`internal/chat/session.go`、`store.go`)。状態は位置ごとの KV の行。印は位置と Gated DeltaNet の畳み込みの窓と再帰の状態すべて。下書きの確かめのあとの `Commit(n)` は n 行を残して再帰の状態を作り直す。`markTurns = true` (再帰の状態は印にしか戻れない)。今の MTP の下書き (`chat/mtp.go`) は `*decode.Session` を要るので、下書きはセッション自身が出す (`ironSession.mtpDraft` と同じ)。
+
+グラフは固定したコミットの llama.cpp 自身の `qwen35` のグラフ (`src/models/qwen35.cpp`、`delta-net-base.cpp`) を Go に演算ごとに移す。演算はすべて HTP で動く (P0 で `splits = 1`): `get_rows`、`rms_norm` + `mul`、`mul_mat`、view と reshape、`concat`、`ssm_conv`、`silu`、`sigmoid`、`softplus`、`gated_delta_net_ext`、`rope_multi` (交互の M-RoPE、位置は区画ごとに `[p, p, p, 0]`)、`flash_attn_ext` (K と V は f16、累積は f32)、`swiglu_split`、キャッシュへの `set_rows`/`cpy`。q と k の l2 ノルムは `scale(rms_norm(x, eps/n), 1/sqrt(n))`。`gated_delta_net_ext` に保留の行と `keep` を渡すと、下書きの確かめのあと残した前半まで再帰の状態をやり直せる (llama.cpp の `rs_replay`)。
+
+| 段 | 中身 | 済みの条件 |
+|---|---|---|
+| M0 | `internal/ggml`: purego のバインディング、HTP0 で Q4_0 の行列積 | 済み (aaace62d): 誤差 0.5〜1.2 %、重みの読み 58.8 GB/s |
+| M1a | 上の演算を `internal/ggml` に、`ggml_tensor` の欄 (ne、nb はオフセット 16 と 48) | 済み: 各演算を HTP0 と CPU のデバイスで比べ、相対誤差 0〜0.4 % (`TestOpsHexagon`) |
+| M1b | `internal/llm/ggmldec.Q35`: GGUF (結合なしで変換) を HTP のバッファに (トークンの埋め込みはホストのバッファ)、f16 の KV キャッシュと畳み込み/再帰の状態のテンソル、N 行のグラフ、最後の行か全行 (下書きの確かめ) のロジット | 済み: 自前のグラフで FrogNano が HTP0 で動く。プロンプトは 1024 行ずつ (2048 行は ggml-hexagon の `htp_kparams_solve` で失敗)、読み込み時に予熱 (最初の 1024 行のグラフは 2.4 秒) |
+| M1c | 数値 | 貪欲のトークンが CPU の llama.cpp b13041 と同じ (24/24)。HTP0 と CPU のデバイス (同じグラフ、75 行): KL の平均 0.040 (スケジューラーの融合の前は 0.023)、1 位の一致 72/75。残り: `qwen35` の fp64 の参照との KL |
+| M1d | 速さと電力 | 生成 32.1〜32.3 tok/s (同じ時間の GenieX は 34.7)、NPU のレールで 1 トークン 112〜116 mJ、機械全体 740 mJ (GenieX は 734): グラフは `ggml_backend_sched` を通す (Hexagon の graph_optimize: 詰め直しと融合)、最後のグラフを使い回す (注意は 256 行に揃え、KV のバッファは 0 に)。プリフィルは 2048 で 3450〜3900 tok/s (GenieX は 4793): HTP0 で 1024 行のグラフが 244 ms、行列積 133 ms、`ssm_conv` 34 ms (1 層 1.4 ms)、Gated DeltaNet 24 ms。GenieX 自身のプロファイルは出ず、差はまだ見つからない |
+| M2a | `chat.hexSession` (session、tokenSession、rowSource)、`loadFLM35` のような `chat.Load` の分岐、Qualcomm の実行系をレシピで選ぶ | 開発用は済み: Snapdragon で `BONSAIAI_DEV=ggml=DIR` (model.gguf と tokenizer.json のフォルダー) が QNN のプログラムの代わりに読まれる。`ggmldec.Q35` は `flmLM` で、FastFlowLM の `flmSession` がそのまま回す。bonsaiai-chat で下書きなし 34.1 tok/s (QNN は MTP の下書きつきで 25.0)、8.4 秒で準備完了。残り: レシピでの選択とパッケージ (P2) |
+| M2b | 印 (位置 + 畳み込み/再帰の状態)、`Save`/`Resume`、プロンプトの保存 | 戻したプロンプトで同じトークンが出る |
+| M2c | セッションが出す MTP の下書き (`graph_mtp`)、4 行の確かめ、状態のやり直し | 4 行の確かめは済み (`Q35.Check`/`Commit`: 状態はデバイスの上で脇に写し、一部だけ残すときは戻して残す行を読み直す)。プロンプトの下書きでコードの編集が 49.4 tok/s (なしで 33.2)、369 のうち 328 を採用、出力は同じ。一部だけ残すときは、確かめで保存した入力から残す行の再帰だけをやり直す (Gated DeltaNet の演算だけのグラフ): コードの編集 53.7 tok/s。MTP の層 (`graph_mtp`、自分のキャッシュ、毎回読ませる) の当たりは良い (貪欲、コード: 最初の下書き 90 %、1 ステップ 2.18 個採用) が、まだ得にならない: HTP0 では 2 行の呼び出し 41 ms、4 行 53 ms、8 行 59 ms (1 行は 29 ms。4 行までの行列積は HVX)、下書き 1 つ 5.4 ms (521 MB の出力層を毎回読む)。チャットで MTP ありは 28.5〜33.4 tok/s、なしは 33.5 なので既定では切る (`ggml.mtp=1`)。同じファイルで GenieX 自身の MTP は下書き 2 つで 34.8 → 38.9 tok/s (採用率 85 %)。残り: 層への供給を確かめの外に、下書きの語彙だけの頭、下書き 1 つでも通すゲート |
+| M2d | QNN との A/B (速さ、電力、品質: KL、agentbench) | 速さと電力は済み (2026-12-13、実行系ごとに 1 つの bonsaiaid を通した bonsaiai-chat、2 巡を交互に、電力は実行の差: 300 トークンの答えから 1 トークンの答え、2460 トークンのプロンプトから 33 トークンのもの)。生成: ggml 33.8〜33.9 tok/s、NPU のレールで 1 トークン 109〜110 mJ、機械全体 777〜786 mJ。QNN (MTP の下書き) 24.9〜25.6 tok/s、58〜60 と 712〜716。プリフィル: ggml 1895 tok/s、2.0 と 8.5 mJ。QNN 328〜347 tok/s、4.6〜4.7 と 48〜49。品質 (2026-12-14): agentbench の dev の Go 22 問、`check`: ggml は 30.4 分で 19 問 (1 問 83 秒、機械全体で 1 問 2.24 kJ、読み込み込みの実行全体)、QNN は 38.4 分で 20 問 (105 秒、2.05 kJ)、どちらも偽りの完了なし。違うのは go/word-count だけ (ggml は 31 ラウンドで確かめが通らない)、go/pov と go/simple-linked-list は両方とも失敗 (AMD の FastFlowLM は 19)。BF16 の GGUF との KL (llama.cpp の `llama-perplexity --kl-divergence` を CPU で、この文書と Go と日本語の 512 トークン × 8): Q4_0 で 0.079 (中央値 0.054、99 % は 0.41)、パープレキシティ +6.3 %。その上に HTP0 と CPU のデバイスの差が 0.040。そのあとレシピを切り替える |
+
+### P2: パッケージ
+
+- `bonsaiai-dev models package MODEL/ggml-hexagon`: HF のチェックポイント → GGUF (固定したコミットの llama.cpp の `convert_hf_to_gguf.py`、Qwen3.5 の結合は切る) → `llama-quantize` (b13041) → `converted/MODEL/ggml-hexagon/chat/vN` (model.gguf とトークナイザー) → NAS → HF (`bonsaiai/MODEL` の hub のキー `ggml-hexagon`)。AMD の `flm_prepare.py` と同じく開発者の機械で動かし、利用者はパッケージを取ってくる。Python はあとで Go の GGUF の書き出しに置き換えられる。
+- 1 つのパッケージで全 NPU 世代に使え、QAIRT もアーキテクチャごとのコンパイルも要らない。
+- 量子化 (型、テンソルごとの型、importance matrix) はレシピが決める: 品質の改善はレシピの変更と版上げと変換 1 回で済み、P2 の残りはそのまま。
+- 段取り (2026-12-14 に決定、ユーザー: 先に切り替え、品質はあと):
+  1. 名前: 対象 `ggml-hexagon` (`cache`、`npuspec`、`chat.HubTarget`。`qnn-*` は前方一致で QNN のアーキテクチャに取られるので使わない)。
+  2. レシピ: `models.MODEL.qualcomm.ggml` (版、変換器のコミット、量子化)。Qualcomm では実行時に読む。その指紋と版のファイル。
+  3. 作る: `models package MODEL/ggml-hexagon` (変換器の Python は `ironPython` と同じように探し、固定した llama.cpp のソースと `llama-quantize` は SHA-256 で取る)、エントリーのキーと `entry.json`、NAS への書き戻し。
+  4. 出す: `bonsaiai-dev models hf` の行、カード、大きさ。models.yaml の hub の固定。
+  5. 動かす: Qualcomm の `prepareEngine` はレシピが ggml を選ぶときパッケージを取る (手元、なければ取得元と hub から)、QNN のフックは飛ばす。models.yaml の Qualcomm のメモリと大きさはパッケージのもの。
+  6. ネイティブのファイル: リリースのバイナリの後ろの zip (ホストの DLL、DSP のファイル 6 つ)、開発用の取得スクリプト。
+
+### P3: モデルを波に分けて移す
+
+各波で QNN と A/B (速さ、メモリ、そのあと品質) をしてから、レシピを切り替える。
+
+| 波 | モデル | メモ |
+|---|---|---|
+| 1 | FrogNano-4B、LFM3-1.7B、Gemma 4 E2B、PLaMo 3 Translate (0.8B / 2B / 8B)、d1-2B | llama.cpp がアーキテクチャを知っていて、カーネルが演算をまかなう |
+| 2 | gpt-oss-20b、PLaMo-Embedding-1B、SigLIP2、Whisper | attention sink (gpt-oss) と双方向の注意 (埋め込み) を確かめる |
+| 3 | LFM3-VL / Audio / Omni と d1-Omni のエンコーダ、Cohere Transcribe、RTMDet/RTMO、PP-OCR、画像の DiT、深度のモデル | 足りない演算 (転置畳み込み、GroupNorm、SIN/COS、HARDSWISH) は分解するか CPU で |
+| 当面なし | Qwen4-35B-A3B (Qualcomm 自身の NPU の数字が上回らない)、YuNet / swift-f0 / basic-pitch (小さすぎて得がない)、bekko (CPU) | QNN か CPU のまま |
+
+### P4: 運用
+
+- GenieX のリリースに追従する: SDK の zip の固定とホスト DLL を同じコミットに上げ、回帰のセット (Hexagon バックエンドのモデルの速さと品質) を流し直す。
+- バンドルが Microsoft 署名でないリリース (GenieX は `-selfsigned` と付ける) には上げない。
+- Linux はあとで: 署名が要らないので、同じバンドルをそのまま使える。
+
+## 危険
+
+- **版の固定:** ホスト側は署名つきの DSP ライブラリと同じ llama.cpp のコミットでなければならず、両者の間のメッセージの形式は llama.cpp の内部のもの。
+- **カーネルは変えられない。** 変えるには自前の Microsoft 署名が要る。
+- **v73 (Snapdragon X) は未確認:** ここにはその機械がなく、今の `qnn-v73` のパッケージもどれも動かしていない。
+- **ホストのビルドに Hexagon SDK が要る:** 条件は P0 で確かめる。
+- **この機械の測定の揺れ:** 再起動、最高のパフォーマンスの電源モード、A/B を交互に。
+
+## 結果
+
+### P0 (2026-12-13、Snapdragon X2 Plus、v81、GenieX v0.13.0 = llama.cpp 56354d9 / b13041)
+
+- **署名:** テスト署名を切ったまま、バンドルの `libggml-htp.cat` (署名者 Microsoft Windows Hardware Compatibility Publisher) で、ドライバの `libcdsprpc.dll` が `libggml-htp-v81.so` から v81 のセッションを開いた。ただのユーザーのフォルダーに置いたまま (カタログのインストールなし)。`.so` そのものには署名がない。ホストの DLL (`ggml*.dll`、`llama.dll`) は署名なし。
+- **速さ** (`geniex-bench`、`--device npu`、burst、乱数のプロンプト 2048 トークン、生成 128、3 回。`n_batch` = 2048 を超えるプロンプトはこのベンチでは黙って終わる):
+
+| モデル | プリフィル | 生成 |
+|---|---|---|
+| Qwen3.5-4B Q4_0 (unsloth) | 4753〜4807 tok/s | 33.5〜33.8 tok/s |
+| FrogNano-4B Q4_0、56354d9 で変換 | 3627〜3687 tok/s | 33.6〜33.9 tok/s |
+| FrogNano-4B Q4_0、結合なしで変換 (下) | **4793 tok/s** | **33.7 tok/s** |
+| Qualcomm の数字 (Qwen3.5-4B、X2 Elite) | 2122 tok/s | 30.6 tok/s |
+| QNN の FrogNano-4B (2512 トークン) | 約 390 tok/s | 22〜26 tok/s |
+
+- どのファイルもグラフ全体が HTP0 (`splits = 1`)。FrogNano の MTP の層 (`blk.32.nextn`) はファイルにあるが計算されない。
+- **変換器の結合でプリフィルが 24 % 落ちる。** 56354d9 の `convert_hf_to_gguf.py` は Qwen3.5 の `attn_qkv` + `attn_gate` を 1 つの `attn_qkv_gate` に、`ssm_beta` + `ssm_alpha` を 1 つの `ssm_beta_alpha` に書く (`conversion/qwen.py` の `_SHARED_INPUT_MERGES`)。読み込み側は分かれたままでも読め、HTP ではその方が速い。`main()` の前に `_SHARED_INPUT_MERGES = ()` にすると分かれた形になる。テンソルの型 (Q8_0 の `ssm_alpha`/`ssm_beta`、Q5_K の `ssm_out`、Q6_K の `token_embd`) は効かなかった。
+- 変換には torch が要るが windows/arm64 の wheel がない: x64 の Python (3.12) をエミュレーションで動かせばよい。
+- 進む条件は満たした: プリフィルは QNN の約 12 倍、生成は約 1.4 倍。品質はまだ測っていない。

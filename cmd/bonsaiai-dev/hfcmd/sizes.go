@@ -67,8 +67,11 @@ func (s SizesCmd) Run(d *devopt.Defs) error {
 		var lack []string
 		for _, r := range rows(ctx, ls, sel.layer, m, true) {
 			v := vendorOf[r.group]
-			if qnnGroup(r.group) {
+			if qualcommGroup(r.group) {
 				v = "qualcomm"
+			}
+			if qnnGroup(r.group) && m.Targets[cache.GGMLHexagonTarget] > 0 {
+				continue // a Snapdragon runs the ggml-hexagon package: its size is Qualcomm's
 			}
 			if v == "" {
 				continue // the CPU's Core ML packages: of no vendor's NPU (models.yaml's bytes is by vendor)

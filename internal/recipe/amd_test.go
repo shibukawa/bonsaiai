@@ -110,8 +110,8 @@ models:
     amd:
       version: 1
       script: iron_anima.py
-      args: ["{in}", "{out}", --dit, "{dit}", --dit-mlp, ` + mlp + `]
-` + key))
+      args: ["{in}", "{out}", --dit, "{dit}", --dit-mlp, `+mlp+`]
+`+key))
 		if err != nil {
 			t.Fatal(err)
 		}

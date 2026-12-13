@@ -21,6 +21,8 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/text/internal/bridge"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/mem"
@@ -370,6 +372,18 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.SetValue(chat.ValueGiven, "true") // not of the recipe: chat.CurrentRecipe leaves them
 		return f, nil
 	}
+	if e.NPU.Vendor == "qualcomm" && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
+		// a model its recipe runs on ggml's graphs on the HTP (qualcomm.ggml): its ggml-hexagon
+		// package, here or from the sources; else its QNN packages below
+		if dir, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
+			f.Set("ggml", dir)
+			f.SetValue("name", e.Base.Name)
+			f.SetValue("backend", llm.BackendQNN)
+			f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.CurrentRecipe
+			return f, nil
+		}
+		fmt.Fprintf(cmp.Or[io.Writer](e.Log, io.Discard), "%s: no package for ggml's graphs on the HTP here or in the sources: its QNN packages\n", e.Base.Name)
+	}
 	if e.NPU.AMD() {
 		// AMD's NPU runs an export of IRON instead of the programs of the other NPUs: that of
 		// the model it was made from, found by its name (the export of the memory it runs as)
@@ -457,12 +471,17 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 		}
 		idle = d
 	}
-	c := chat.Config{IRON: f.Path("iron"), Packages: f.Paths["packages"], MTP: f.Paths["mtp"],
+	c := chat.Config{IRON: f.Path("iron"), GGML: f.Path("ggml"), Packages: f.Paths["packages"], MTP: f.Paths["mtp"],
 		Vision: f.Paths["vision"], Audio: f.Paths["audio"], Rotated: f.Values["rotated"] == "true",
 		ModelConfig: f.Path("config"), Weights: f.Path("weights"), Tokenizer: f.Path("tokenizer"),
 		Name: f.Values["name"], Backend: f.Values["backend"], CacheDir: e.Cache, Log: e.Log,
 		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off", Boost: set["boost"] == "on",
 		ExpertsPack: f.Path("experts_pack"), Drafter: f.Path("drafter"), ContextDir: f.Path("context_dir")}
+	if dir := devenv.Value("ggml"); dir != "" && e.NPU.Vendor == "qualcomm" {
+		// in development, whatever was prepared: a folder of a GGUF for ggml's graphs on the HTP
+		// (chat.Config.GGML, docs/design/qualcomm-hexagon.md), BONSAIAI_DEV=ggml=DIR
+		c = chat.Config{GGML: dir, Name: c.Name, Log: c.Log, PromptDir: c.PromptDir, Idle: c.Idle, CacheDir: c.CacheDir}
+	}
 	kv, err := decode.ParseKVFormat(cmp.Or(set["kv"], f.Values["kv"]))
 	if err != nil {
 		return nil, fmt.Errorf("text: kv: %w", err)
