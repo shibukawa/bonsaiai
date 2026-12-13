@@ -89,6 +89,12 @@ const CoreMLTarget = "coreml"
 // tables, the configuration and the tokenizer.
 const QNNTarget = "qnn"
 
+// GGMLHexagonTarget is the target of the models for ggml's graphs BonsaiAI builds on Qualcomm's
+// Hexagon NPU (internal/llm/ggmldec through ggml's Hexagon backend): one package for every
+// generation of HTP, a GGUF file and the tokenizer (docs/design/qualcomm-hexagon.md). Not
+// qnn-*, which names QNN's architectures.
+const GGMLHexagonTarget = "ggml-hexagon"
+
 // Entries is where the exports for a target are kept: entries/TARGET under Root.
 func Entries(target string) string { return Sub("entries", target) }
 

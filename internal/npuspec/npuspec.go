@@ -107,6 +107,9 @@ var Targets = []Target{
 	{Name: "coreai", Vendor: VendorApple, Device: "coreai", Format: "coreai"},
 	{Name: "coreml", Format: "coreml"},
 	{Name: "qnn", Arch: true, Vendor: VendorQualcomm, Device: "qnn", Format: "qnn"},
+	// ggml's graphs on the HTP: one GGUF package for every generation, run by ggml's Hexagon
+	// backend, not by a device backend of BonsaiAI's (no format: as AMD's exports of IRON)
+	{Name: "ggml-hexagon", Vendor: VendorQualcomm},
 }
 
 // DeviceOf is the device backend name.
