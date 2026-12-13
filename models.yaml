@@ -490,7 +490,7 @@ models:
     hub:
       bonsaiai/FrogNano-4B:
         amd-xdna2: ba12c837734e57afacd805800f8f4e651f8fad23
-        apple: 5c72b9bd155312990206ae1c64829476a3229a10
+        apple: 00e3a1494c93167c057f029c01c97a947e1430b7
         qnn-v73: 413478ef48c5289d26012e0aae9656670de62e62
         qnn-v81: 413478ef48c5289d26012e0aae9656670de62e62
     exports:
