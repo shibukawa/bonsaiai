@@ -11,6 +11,7 @@
 package decode
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -1503,10 +1504,20 @@ func (s *Session) replay(p Program, n int) (bool, error) {
 			names = append(names, name)
 		}
 	}
-	for _, name := range names {
-		if err := r.ReplayState(name, p.In[name], p.Out[name+"_rows"], p.OutShape[name+"_rows"], n, p.Out[name+"_new"]); err != nil {
-			return false, err
-		}
+	// the layers' states at once: each is a few heads' work, too little alone to keep the cores
+	// busy (FrogNano-4B's 24 Gated DeltaNet layers, one after another, held its steps)
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = r.ReplayState(name, p.In[name], p.Out[name+"_rows"], p.OutShape[name+"_rows"], n, p.Out[name+"_new"])
+		}()
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return false, err
 	}
 	return true, nil
 }

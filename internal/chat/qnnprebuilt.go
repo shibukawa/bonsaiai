@@ -61,6 +61,10 @@ type qnnPackage struct {
 	// each, the program's metadata in it: runner.Open reads them as it reads a program)
 	Vision  []string `json:"vision,omitempty"`
 	Audio   []string `json:"audio,omitempty"`
+	// MTP is the manifest of the multi-token prediction layer's contexts (Config.MTP), the
+	// index of the output layer's rows that scores its hidden state beside it (draftScanFile,
+	// mtpDrafter), when the layer's programs leave the output layer out (mtpHostHead)
+	MTP []string `json:"mtp,omitempty"`
 	Name    string   `json:"name,omitempty"`
 	Rotated bool     `json:"rotated,omitempty"`
 	// Arch is the HTP's architecture the contexts were compiled for (v81), QAIRT the version of
@@ -354,7 +358,7 @@ func readQNNPackage(dir, arch string) (Config, error) {
 	for _, x := range []struct {
 		rels []string
 		to   *[]string
-	}{{pk.Vision, &c.Vision}, {pk.Audio, &c.Audio}} {
+	}{{pk.Vision, &c.Vision}, {pk.Audio, &c.Audio}, {pk.MTP, &c.MTP}} {
 		for _, rel := range x.rels {
 			p, err := at(rel)
 			if err != nil {
@@ -399,8 +403,8 @@ func packQNN(ctx context.Context, s Setup, c Config, arch string) error {
 	if _, routed := model.(llm.Routed); routed && !lowbitHere(ctx, s, c.Name) {
 		return fmt.Errorf("chat: %s is a mixture of experts whose experts are its checkpoint's (MXFP4): only those in a pack of their own (--memory of 16 or 24 to 47 GB: the experts in 2 or 3 bits) are packaged for the Hexagon NPU", c.Name)
 	}
-	if len(c.MTP) > 0 {
-		return fmt.Errorf("chat: %s has a multi-token prediction layer, which a package does not hold yet", c.Name)
+	if len(c.MTP) > 1 {
+		return fmt.Errorf("chat: %s has %d programs of its multi-token prediction layer: a package holds one", c.Name, len(c.MTP))
 	}
 	p, dir, ok := qnnPlace(ctx, s, arch)
 	if !ok {
@@ -490,6 +494,21 @@ func packQNN(ctx context.Context, s Setup, c Config, arch string) error {
 			*x.to = append(*x.to, man)
 		}
 	}
+	// the multi-token prediction layer's manifest (FrogNano-4B's), and the index that scores its
+	// hidden state (draftScanFile beside it, where mtpDrafter looks)
+	for _, man := range c.MTP {
+		progs, err := llm.RetargetManifest(man, filepath.Join(tmp, filepath.Base(man)), ctxOf)
+		if err != nil {
+			return err
+		}
+		for _, prog := range progs {
+			compile(prog, ctxOf(prog))
+		}
+		pk.MTP = append(pk.MTP, filepath.Base(man))
+		if err := packDraftScan(c, a, model, man, filepath.Join(tmp, draftScanFile), filepath.Join(tmp, pk.Weights)); err != nil {
+			return fmt.Errorf("chat: %s: %w", c.Name, err)
+		}
+	}
 	fmt.Fprintf(log, "compiling %d programs of %s for the HTP %s (QAIRT %s, VTCM %d MB)\n", len(req.Jobs), c.Name, arch, pb.QAIRT, pb.VTCM)
 	if err := qnnprep.Run(ctx, req, filepath.Join(cache.Root(), "tools"), log); err != nil {
 		return fmt.Errorf("chat: %s for the HTP %s: %w", c.Name, arch, err)
@@ -517,6 +536,46 @@ func packQNN(ctx context.Context, s Setup, c Config, arch string) error {
 	}
 	putConverted(p, dir, labelLog{log, filepath.Base(dir), c.Name + " (compiled for " + arch + ")"})
 	return nil
+}
+
+// packDraftScan writes to out the index of the output layer's rows (DraftScan) that scores the
+// hidden state of the multi-token prediction layer of the manifest man, when its last part outputs
+// that state and not logits (mtpHostHead): the one made beside the layer's programs, else made
+// from the tables, recorded with the size of the package's tables (tables) and no time
+// (LoadDraftScan). Nothing for a layer whose programs output their logits.
+func packDraftScan(c Config, a *llm.Arch, model llm.Model, man, out, tables string) error {
+	m, err := llm.ReadManifest(man)
+	if err != nil {
+		return err
+	}
+	parts := m.Tiered()[0].Parts
+	if len(parts) == 0 {
+		return fmt.Errorf("%s has no parts", filepath.Base(man))
+	}
+	shape := parts[len(parts)-1].Output.Shape
+	vocab, logits := model.Output()
+	d := model.Hidden()
+	if !logits || len(shape) == 0 || shape[len(shape)-1] != d || d >= vocab {
+		return nil
+	}
+	head := model.Embedding()
+	if hm, ok := model.(interface{ Head() string }); ok && hm.Head() != "" {
+		head = hm.Head()
+	}
+	w, err := llm.OpenWeights(c.Weights, a)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	ds, err := LoadOrBuildDraftScan(filepath.Join(filepath.Dir(man), draftScanFile), "", w, head, vocab, d)
+	if err != nil {
+		return err
+	}
+	fi, err := os.Stat(tables)
+	if err != nil {
+		return err
+	}
+	return ds.Save(out, fi.Size(), 0)
 }
 
 // replaceDir puts the folder tmp in place of dir. The package before it may not go: on Windows a

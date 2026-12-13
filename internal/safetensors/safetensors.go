@@ -43,6 +43,7 @@ type File struct {
 	Metadata   map[string]string // the "__metadata__" entry, if any
 	mapped     []byte            // the file mapped by Map / MapFile
 	prefetchWG sync.WaitGroup    // waits for any async MADV_WILLNEED before Munmap
+	locked     bool              // its mapping is locked in the working set (Windows: PrefetchAsync)
 }
 
 type header struct {

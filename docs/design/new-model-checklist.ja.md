@@ -252,6 +252,15 @@ Core ML のプログラム (MIL) を `qnnlower` で QNN のグラフに下ろす
    - fp16 の正規数より下の二乗平均 (ヘッドの norm で 6e-6) は 1 % ずれる (RMSNorm の並び → `RmsNorm`。beta の入力が要る)
    - あふれは最大値でなく inf になる (Neural Engine は飽和する)。`FP16_CLAMP_OVERFLOW` は HNRD 2.41 が拒む
 4. **速さと最初の起動。** ドライバのコンパイルは fp16 の 1.7B のモデルで約 1 分 (1 GiB までの 7 パート、`Targets` の "qnn"、仮定)。2 回目からはキャッシュのコンパイル済みの context を読む (12 s)。トークン/秒は `BONSAIAI_BACKEND=qnn` で bonsaiai-chat から測る。
+5. **HTP の速さ: これまでに分かった、時間のかかるもの** (詳細と数字: [qualcomm.ja.md](qualcomm.ja.md) 4、17、18 節、[performance.ja.md](performance.ja.md) の Qualcomm):
+   - **1 回の行数。** 8 行のプログラムは 4 行よりずっと重い (FrogNano-4B: 1 ステップの 9 部品 92 → 65 ms)。3 行は 4 行より遅かった。生成のプログラムの行は下書きに要るだけに (`qualcomm.convert` の `draft`: MTP の層の下書きは 2 なので 4)。1、4、8 を測る
+   - **1 行で大きな出力層。** 248K 行の fp16 の出力層が下書き 1 つの 31 ms のうち 26 ms。下書きの頭 (MTP) は出力層をホストに任せ、隠れ状態を `DraftScan` で採点する (`chat.mtpHostHead`)。モデル自身の出力層は int8
+   - **2 つの値の積** は呼び出しのたびに詰め直される (右辺 1M 値で約 0.7 ms)。右辺を小さく、そういう積の連鎖を短く。独立なチャンクはループでなくバッチの軸に置く (行の reshape。階数は 4 まで: HTP は 5 を拒む)
+   - **三角の連立方程式** (Gated DeltaNet のチャンク): 順の級数 (Horner) は安定、倍々は不安定 (冪が二項係数のように伸びて fp32 でも打ち消し合う)。64 行までのチャンクは Qualcomm の帯の種と積の形で正確 (`qwen35.solveBanded`)
+   - **呼び出しの間のホスト** もステップの時間。エンジンをプロファイルし (`BONSAIAI_DEV=engine.pprof=FILE`)、`cgocall` の外を見る。ステップの中の Go のスカラーのループ (FrogNano-4B の状態の再生) は NEON (`internal/vecops`) に、全層を同時に
+   - **Windows でディスクから写像した表** (埋め込み、層ごとの表): Windows は数秒ごとにワーキングセットを削り、トークンの行が毎回ページフォールトになる。`safetensors` はメモリの 1/8 以下なら全ページを先読みして固定する。プロセスの毎秒のページフォールト (`Win32_Process.PageFaults`) を見る。数万なら疑う
+   - **ほかが出している数字**: 同じモデルの Qualcomm AI Hub の数字 (`qai_hub_models/models/NAME/perf.yaml`) が目標。書き出しのコード (`model_adaptations.py`、BSD-3) は HTP の好むグラフの形。llama.cpp の `ggml-hexagon` (MIT、Qualcomm の GenieX の実行系) は QNN のグラフが遅いところを手書きの HVX/HMX のカーネルで持つ (Gated DeltaNet の再帰を状態ごと VTCM で)
+6. **Snapdragon での測り方。** 機械が空くのを待つ: Windows Update (`TiWorker`)、Defender (`MsMpEng`)、検索のインデクサで CPU が 46〜77 %、再起動待ちの更新の後は NPU の呼び出しがみな約 3 割遅かった。毎回 CPU が 15 % 未満かを確かめる。同じプロンプトを 2 回測ると 2 回目はプロンプトの保存から読まれる: 最初の行をそれぞれ変える。`TestCutTimes` はプログラムを切って演算の時間を測るが、実行時の電力の投票なしでコンパイルする (部品がそこで 73 ms、実行では 33 ms): 比べるのに使い、見積もりには使わない。
 
 ## 5. 量子化: 形式と校正
 
@@ -437,7 +446,7 @@ KL だけで決めない。用途での答えを bf16 / fp16 と並べる:
 | 欄 | 何 | どう測る | 落とし穴 |
 |---|---|---|---|
 | `bytes` | ダウンロード量で、動かすのにディスクに残る量 (HF は変換結果を展開して置くので同じ) | 取るファイルの HF の `lfs.size` の和。準備がチェックポイントでなく変換結果を取るもの (AMD の NPU、Apple の Core AI、Qualcomm のパッケージ) は、展開した変換結果と表の和を NPU の種類ごとに (`{amd: 16.00e9, apple: 7.87e9}`)。エントリの `files` の和。`bonsaiai-dev models hf sizes --write models.yaml` が取得元から書く (AMD はそのモデル自身の書き出しで、変種のものではない。Core AI はモデルの版のエントリだけなので、Mac で一度動かしたあと)。取得元に何もない種類やチップは今の値のまま | GB は 10⁹。`du -h` は GiB を出す。圧縮されたエントリ (`files.tar.zst`) の `pack.size` ではない (圧縮するのは取得元だけで、HF はしない)。変換結果を取るときのチェックポイントと、Mac で Core AI が作るコンパイル結果 (BonsaiAI のキャッシュの外) は入れない。ファイルのまま置かれた画像の書き出しは、大きさごとのプログラムが重みごと入り、チェックポイントの数倍になる (DA3MONO-LARGE は 1.4 GB に対して 6.59 GB)。表にない種類は一番大きい値になる |
-| `memory` | 動いている間の最大 | 1 回の実行の全体を 0.1 秒ごとに (`tools/memwatch`。AMD は accel の割り付け + RSS) | 読み込みの直後でなく実行の最大 (文の段、VAE) |
+| `memory` | 動いている間の最大 | 1 回の実行の全体を 0.1 秒ごとに (`tools/memwatch`。AMD は accel の割り付け + RSS。Qualcomm はシステムのコミット `\Memory\Committed Bytes` の増え。HTP がプロセスの外で持つ分も入る) | 読み込みの直後でなく実行の最大 (文の段、VAE)。Qualcomm はプログラムを別々に、重みより多く持つ: 2 つ目のプログラム (プロンプトを読むもの) で FrogNano-4B は 9.2 → 15.3 GB。持てない機械はプログラム 1 つに (`qualcomm.convert` の `prefill_from`)、メモリは variant に (`variants: {24: {memory: {qualcomm: …}}}`) |
 | `machine` | ファミリーがそのモデルを勧める最小の機械のメモリ | `memory` + OS とアプリの余裕 | 同じ大きさのモデルは揃える |
 | `file` | 1 つのリポジトリに何本もあるときのチェックポイントのファイル | ファイルの一覧 | テンソルの名前の頭が違うことがある |
 | `device` | 会社ごとの動く場所 | NPU と CPU で 1 回の電力量 | 小さなモデルは AMD の NPU で負ける (YuNet 137 mJ に対し 10 mJ) |
@@ -448,6 +457,8 @@ Apple の画像モデルの Core AI の `bytes` には、いちばん大きい�
 - **NPU で違う値**: 会社ごとの表 (`memory: {amd: 3.5, apple: 4.1}`)。チップの名前も書ける (`M1: 1.7`)。表にない会社は最大の値
 - **用途はファミリーと同じくメモリで選ぶ**: 用途の `picks` にファミリーと同じ段を
 - **確かめる**: `BONSAIAI_MEMORY=8`、`16`、`24` で `bonsaiai-image models list` / `bonsaiai-chat models list`。各 NPU で大きさ、メモリ、RUNS FROM が正しい
+- **Qualcomm のパッケージ** (`bonsaiai-dev models package MODEL/qnn`): 先に `qualcomm.convert` を決める (`prefill_from`、`draft`、形式)。その指紋はパッケージの鍵に入るので、パッケージの後に変えるとどの機械も取らないパッケージが残り、新しい `qualcomm.version` と HTP ごとにもう 1 時間のコンパイルが要る。パッケージは MTP の層と `DraftScan` の索引も持つ (`chat.packDraftScan`)。パッケージになる形は定義の `variants` で違うもの (その Run) で、`prefill_from` が小さい機械に選ぶプログラム 1 つの形は実行時に決まるので、そのメモリでも作る (`--memory=16`)。場所が要る: 4B のモデルでプログラム 2 つのパッケージは約 11 GB、ソースに置くほかここにも残る
+- **版がハッシュするコード** (`apple.code`、Qualcomm のコード: `internal/chat/model.go`、`internal/qnn/qnnlower`、アーキテクチャのパッケージ): ある NPU だけの変更はほかがハッシュしないファイルに (`internal/chat/backends.go`、`internal/llm/backends.go` の `GraphNPU`。`TestAppleCodeNamesNoOtherNPU`)。ハッシュされるファイルを変えるがほかのモデルのプログラムは変わらないときは、`go test ./internal/recipe -run 'TestAppleVersions|TestQualcommVersions' -update` でハッシュだけを書き直し、コミットにその理由を書く
 
 測る台本の例 (AMD):
 

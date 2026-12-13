@@ -29,6 +29,16 @@ func smallerForm(form, backend string) string {
 	return form
 }
 
+// mtpHostHead reports whether backend's programs of the multi-token prediction layer mtp (an
+// llm.Arch's name) leave out its output layer, the host scoring its hidden state (DraftScan) or
+// its rows of the draft vocabulary (planMTP): Core AI's, and the Hexagon NPU's of Qwen3.5's layer
+// (FrogNano-4B), whose fp16 output layer of 248320 rows took 26 of a draft's 31 ms on the HTP
+// (Snapdragon X2 Plus, 2026-12-12; with the host's 11 ms a draft, 2 drafts a step: 12.5 → 15.7
+// tokens/s with the 4-row programs). Kept out of model.go, as backendHook.
+func mtpHostHead(backend, mtp string) bool {
+	return backend == llm.BackendCoreAI || (backend == llm.BackendQNN && mtp == "qwen35-mtp")
+}
+
 // backendHooks are the hooks of the program formats (llm.NativeFormat) that have some.
 var backendHooks = map[string]backendHook{}
 

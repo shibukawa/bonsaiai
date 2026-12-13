@@ -618,3 +618,39 @@ What the HTP holds is no process's (the driver's shared memory): measured as the
 - A measurement on a real 16 GB machine (above: 16 GB locked on the 32 GB one)
 - `qnn-ARCH` packages (no version), the rest of a step (the experts' 1.3 ms a layer, the Gated DeltaNet layers' parts)
 - The download ahead takes no bf16 release (117 GB) for a model converted from a derived checkpoint (`chat.FetchConvertInputs`)
+
+## 18. FrogNano-4B (2026-12-12/13)
+
+Qwen3.5-4B's structure (`qwen35`: 24 Gated DeltaNet layers and 8 of full attention) on the HTP's integer path (model-recipes.yaml `qualcomm.convert`: int8, 633 linears calibrated in 11 min), split at its attention, with the multi-token prediction layer's drafts. `qnnlower.ExpFloor` takes `qwen35` (the decay's exp, as Qwen4's).
+
+### What made it faster (Snapdragon X2 Plus 32 GB, an answer of 600 tokens)
+
+| change | tokens/s |
+|---|---|
+| first run: programs of 8 rows, the MTP layer in fp16 with its output layer of 248320 rows on the HTP | 10.1–12.9 |
+| the MTP layer's output layer left to the CPU, its hidden state scored by `DraftScan` as on a Mac (`chat.mtpHostHead`): a draft 31 → 11 ms | 11.8 |
+| the host's replay of the Gated DeltaNet's state (`qwen35.ReplayState`) in NEON (`vecops.DecaySub`, `AddScaled`), every layer's at once (`decode.replay`): 12 → 5 CPU seconds a minute | 12.5 |
+| programs of 4 rows a call (`draft: 4`; the layer gives 2 drafts at most): a step's 9 parts 92 → 65 ms; 3 rows were slower | 15.4–15.7 |
+| the tables' file prefetched a page at a time and locked in the working set (`safetensors` on Windows): the working set was trimmed every few seconds and each token's row was a page fault, 4.7 s of 2 minutes | 18.6–19.6 |
+| packaged (qnn-v81), the machine idle | code 20.3–23.3, prose 17.5–18.7 |
+| the prompt program's delta rule in chunks of 64 (`qwen35.deltaRuleWide`, after Qualcomm AI Hub's Qwen3.5: the chunks in the batch axis, (I + N)^-1 solved once by a banded seed and products, one product with the state a chunk; `llm.GraphNPU.DeltaChunk`), packages A/B, 4 runs each, power mode at best performance | a prompt of 2512 tokens 7.75 → 6.4 s (a part 25–29 → 18–26 ms); generation the same, 22–26 tokens/s |
+
+A step of 4 rows: 9 parts of 4.9–5.4 ms and the head 10.3 ms, 8 attention calls of 0.8 ms, 2 drafts of 10.7 ms (the MTP layer's 3 programs), the host about a fifth of the time. A prompt of 2508 tokens: 5.9–6.0 s (128 rows a call, a call's 9 parts 32–36 ms).
+
+### Memory
+
+The system's commit charge: 15.3 GB with the two programs (the one that reads prompts beside it), 9.2 with the one that generates alone (it then reads prompts 4 tokens a call: 443 tokens in 7.7 s). The recipe's `prefill_from: 24` gives machines under 24 GB the one program, as Qwen4's. The second program's parts go into a second process domain of the HTP (section 17).
+
+### Tried, not taken
+
+- Programs of 3 rows (15.3 tokens/s against 15.7), the MTP layer in int8 uncalibrated (part1 2.3 → 5.3 ms), fewer clusters of `DraftScan` (drafts accepted 298 → 244 of about 600)
+- A prompt program of 256 rows: its graph memory was not set up (`Failed to map buffer`, PD 0 full) and its compile went past an hour
+- Other forms of the delta rule's chunks: its triangular system by plain doubling lost the values even in fp32 (the powers of N cancel; the band of Qualcomm's seed is what keeps it); the system for every chunk at once as one block diagonal matrix made a part 33 → 50 ms (8 times the products); chunks of 16 with the series in turn, no faster than 8. The wide form in the 4-row generating program made it slower (21.6 → 13.9 tokens/s): it keeps the chunks of 8. In fp16 the chunks of 64 with the banded solve are 0.21 % off (8 rows: 0.17 %), 0.32 % on a token repeated (0.31)
+- The cut graphs (`TestCutTimes`) put a part's time in its delta rule's chain, but they compile without the run's power vote: 73 ms against 33 in a run, so they do not say what the int8 part spends. The driver gives no time by operation (section 2)
+
+### Not yet
+
+- The prompt: about 390 tokens/s here (6.4 s for 2512 tokens), about 540 on an M2, about 1650 on AMD's NPU (FastFlowLM's kernels), 2122 for Qualcomm's own Qwen3.5-4B on a Snapdragon X2 Elite through llama.cpp's `ggml-hexagon` (GenieX, hand written HVX/HMX kernels). A time by operation (QNN's detailed profile, optrace) would say where a part's time goes; a backend on `ggml-hexagon` is the large step
+- Measurements wander: a restart with the power mode at best performance gave 22–26 tokens/s where the same package gave 13–14 hours after earlier force-stopped engines (and 20–23 before them). Restart before a series, and interleave A and B
+- The two programs sharing their weights (one context of several graphs), which would let 16 GB read prompts 128 rows a call
+- agentbench on the Snapdragon; the `qnn-v73` package run on a Snapdragon X

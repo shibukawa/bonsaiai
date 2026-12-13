@@ -191,3 +191,49 @@ func testShareRewindSpeculate(t *testing.T, stateRows bool) {
 	}
 	t.Logf("worst relative error %.2g", worst)
 }
+
+// The Hexagon NPU's delta rule (deltaRuleWide) stepped with a cache gives the program without one
+// too: steps of a chunk, of several chunks and of rows no chunk divides, from the state the step
+// before left.
+func TestCachedMatchesFullWide(t *testing.T) {
+	g, ok := llm.GraphNPUOf(llm.BackendQNN)
+	if !ok || g.DeltaChunk == 0 {
+		t.Skip("no chunk of the Hexagon NPU's")
+	}
+	cfg := tinyConfig(t)
+	w := llm.NewSynthetic(cfg)
+	n := 2*g.DeltaChunk + 37
+	tokens := make([]int32, n)
+	for i := range tokens {
+		tokens[i] = int32((i*7 + 3) % cfg.VocabSize)
+	}
+	emb := embed16(t, cfg, w, tokens)
+	full := runCPU(t, cfg, w, llm.Options{Seq: n, Format: "fp16"}, emb)
+	row := func(i int) []float32 { return emb[i*cfg.HiddenSize : (i+1)*cfg.HiddenSize] }
+	for _, q := range []int{4, 2 * g.DeltaChunk, 21, 2 * g.DeltaChunk + 2} {
+		t.Run(fmt.Sprintf("q%d", q), func(t *testing.T) {
+			s, err := decode.New(cpuProgram(t, cfg, w, llm.Options{Seq: q, Cache: n + q, Format: "fp16", Backend: llm.BackendQNN}, nil), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			worst := 0.0
+			for pos := 0; pos < n; {
+				v := min(q, n-pos)
+				var step [][]float32
+				for i := 0; i < v; i++ {
+					step = append(step, row(pos+i))
+				}
+				logits, err := s.Step(step)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pos += v
+				worst = math.Max(worst, relErr(logits, full[(pos-1)*cfg.VocabSize:pos*cfg.VocabSize]))
+			}
+			if worst > 2e-3 {
+				t.Errorf("relative error %g against the program without a cache", worst)
+			}
+			t.Logf("worst relative error %.2g", worst)
+		})
+	}
+}

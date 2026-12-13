@@ -1616,7 +1616,7 @@ func (p *chatPlan) planMTP(s Setup, c Config, backend, pdir string) error {
 	var rows []int32
 	var hidden bool
 	scanVocab := ""
-	if backend == llm.BackendCoreAI {
+	if mtpHostHead(backend, p.mtp) {
 		scan := devenv.Value("mtp.draftscan") != "0"
 		switch {
 		case p.mtp == "qwen35-mtp" && scan:

@@ -802,7 +802,7 @@ models:
       # 2026-12-04). The M1's form is models.yaml's chips (format_for in the export's name)
       convert: {format: lut8, quant: kmeans-minmax, mtp_format: lut8}
       version: 1
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go", "!internal/llm/qwen35/deltawide.go"]
     amd:
       # 1: the first (2026-12-11)
       # 2: the DFlash2 drafter in draft/ (2026-12-11)
@@ -830,6 +830,28 @@ models:
       args: [qwen35, "{in}", "{out}", --rows, "2048", --context, "32768"]
     intel:
       convert: {format: int8, mtp_format: int8}
+    qualcomm:
+      # the HTP's integer path (int8 weights, 16 bit activations, the ranges calibrated on the
+      # CPU), as Qwen4-35B-A3B's Gated DeltaNet layers run there (qnnlower.ExpFloor); the
+      # multi-token prediction layer's drafts, its hidden state scored on the CPU (DraftScan) as
+      # on a Mac. draft 4: the layer gives 2 drafts at most, and a call of 4 rows costs the HTP
+      # far less than one of 8 (Snapdragon X2 Plus, 2026-12-12: a step's 9 parts 92 → 65 ms,
+      # 12.5 → 15.7 tokens/s; 3 rows 15.3)
+      # prefill_from: the program that reads prompts only on machines of 24 GB or more
+      # (chat.PrefillFor), as Qwen4-35B-A3B's. The HTP holds each program apart: the system's
+      # commit charge grew by 15.3 GB with the two (and the multi-token prediction layer's), 9.2
+      # with the one that generates, which then reads the prompts 4 tokens a call (2026-12-13, a
+      # Snapdragon X2 Plus: 443 tokens in 7.7 s against 2508 in 6.0 s with the two)
+      convert: {format: int8, draft: 4, prefill_from: 24}
+      # 1: the first packages (qnn-v73, qnn-v81: the programs of 4 and 128 tokens a call and the
+      # multi-token prediction layer's, with its index of the output layer's rows, draftscan.bin;
+      # 2026-12-13)
+      # 2: prefill_from 24: below it the package of the one program that generates
+      # 3: the prompt program's delta rule in chunks of 64 (qwen35.deltaRuleWide, as Qualcomm AI
+      # Hub's Qwen3.5; llm.GraphNPU.DeltaChunk): packages A/B on a Snapdragon X2 Plus, 4 runs each
+      # (2026-12-13), a prompt of 2512 tokens 7.75 → 6.4 s, generation the same; its parts compile
+      # in about 1 min, not 5
+      version: 3
   plamo-3-translate-8b:
     qualcomm:
       # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One

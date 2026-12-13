@@ -165,8 +165,16 @@ func hfState(ctx context.Context, r *row) (string, bool) {
 		return "pinned " + short(pin), false
 	}
 	have := 0
+	var unread error
 	for _, f := range r.entries {
 		b, err := shared.HubRead(ctx, repo, pin, f.rel()+"/"+shared.EntryFile)
+		if err != nil && !errors.Is(err, shared.ErrNotFound) {
+			// not read, not missing: a gated repository (its terms not agreed to, no HF_TOKEN),
+			// the network. Said so, not "old": flux-3-image-klein's rows were all "old (0/1)" on a
+			// machine with no token, where Hugging Face had them
+			unread = cmp.Or(unread, err)
+			continue
+		}
 		var e shared.Entry
 		// of the same files too (Digest, what models.yaml's exports pin): an entry made again
 		// under its key (other bytes: a Core AI program's metadata.json has when it was written)
@@ -177,6 +185,13 @@ func hfState(ctx context.Context, r *row) (string, bool) {
 	}
 	if have == len(r.entries) {
 		return "up to date", true
+	}
+	if unread != nil {
+		why := "not read"
+		if strings.Contains(unread.Error(), "gated") {
+			why = "gated: agree to its terms, HF_TOKEN"
+		}
+		return fmt.Sprintf("unknown (%s)", why), false
 	}
 	return fmt.Sprintf("old (%d/%d)", have, len(r.entries)), false
 }
@@ -255,6 +270,8 @@ func printRows(ctx context.Context, w io.Writer, rs []*row) {
 			next = r.why[0]
 		case l.uptodate:
 			next = "-"
+		case strings.HasPrefix(l.state, "unknown"):
+			next = "plan again with HF_TOKEN"
 		}
 		gb := "-"
 		if len(r.entries) > 0 {
