@@ -62,3 +62,13 @@ func BindAddr(fptr any, addr uintptr) (err error) {
 	purego.RegisterFunc(fptr, addr)
 	return nil
 }
+
+// OpenInDir loads a library by its path, finding the libraries it imports in its own folder first
+// (Windows' LoadLibraryEx with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR; elsewhere the same as Open).
+func OpenInDir(path string) (*Library, error) {
+	h, err := openInDir(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w; tried: %s (%v)", ErrNotFound, path, err)
+	}
+	return &Library{Path: path, handle: h}, nil
+}

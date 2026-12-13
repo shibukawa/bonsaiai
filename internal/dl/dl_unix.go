@@ -9,3 +9,5 @@ func open(path string) (uintptr, error) {
 }
 
 func sym(h uintptr, name string) (uintptr, error) { return purego.Dlsym(h, name) }
+
+func openInDir(path string) (uintptr, error) { return open(path) }
