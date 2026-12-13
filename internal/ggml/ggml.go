@@ -30,7 +30,9 @@ const (
 	F16  Type = 1
 	Q4_0 Type = 2
 	Q8_0 Type = 8
+	Q6_K Type = 14
 	I32  Type = 26
+	I64  Type = 27
 )
 
 // Status is ggml's enum ggml_status (0 success).

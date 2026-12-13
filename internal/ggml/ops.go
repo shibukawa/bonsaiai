@@ -56,6 +56,20 @@ type ops struct {
 	setRows      func(Context, Tensor, Tensor, Tensor) Tensor
 	cpy          func(Context, Tensor, Tensor) Tensor
 	supportsOp   func(Backend, Tensor) bool
+	rowSize      func(Type, int64) uintptr
+	defaultBuft  func(Backend) uintptr
+	gallocrNew   func(uintptr) uintptr
+	gallocrFree  func(uintptr)
+	gallocrAlloc func(uintptr, Graph) bool
+	setUsage     func(Buffer, int32)
+	schedNew     func(*Backend, uintptr, int32, uintptr, bool, bool) uintptr
+	schedFree    func(uintptr)
+	schedReset   func(uintptr)
+	schedAlloc   func(uintptr, Graph) bool
+	schedCompute func(uintptr, Graph) Status
+	schedSplits  func(uintptr) int32
+	graphNodes   func(Graph) int32
+	bufferClear  func(Buffer, uint8)
 }
 
 func (o *ops) bind(base *dl.Library) error {
@@ -101,6 +115,20 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.setRows, "ggml_set_rows"},
 		{&o.cpy, "ggml_cpy"},
 		{&o.supportsOp, "ggml_backend_supports_op"},
+		{&o.rowSize, "ggml_row_size"},
+		{&o.defaultBuft, "ggml_backend_get_default_buffer_type"},
+		{&o.gallocrNew, "ggml_gallocr_new"},
+		{&o.gallocrFree, "ggml_gallocr_free"},
+		{&o.gallocrAlloc, "ggml_gallocr_alloc_graph"},
+		{&o.setUsage, "ggml_backend_buffer_set_usage"},
+		{&o.schedNew, "ggml_backend_sched_new"},
+		{&o.schedFree, "ggml_backend_sched_free"},
+		{&o.schedReset, "ggml_backend_sched_reset"},
+		{&o.schedAlloc, "ggml_backend_sched_alloc_graph"},
+		{&o.schedCompute, "ggml_backend_sched_graph_compute"},
+		{&o.schedSplits, "ggml_backend_sched_get_n_splits"},
+		{&o.graphNodes, "ggml_graph_n_nodes"},
+		{&o.bufferClear, "ggml_backend_buffer_clear"},
 	}
 	for _, b := range binds {
 		if err := base.Bind(b.fptr, b.name); err != nil {
@@ -234,3 +262,95 @@ func (c *Ctx) Alloc(b Backend) (Buffer, error) { return c.L.Alloc(c.C, b) }
 
 // Supports reports whether a backend runs the op of t itself.
 func (l *Lib) Supports(b Backend, t Tensor) bool { return l.supportsOp(b, t) }
+
+// RowSize is the bytes of n elements of type t.
+func (l *Lib) RowSize(t Type, n int64) uintptr { return l.rowSize(t, n) }
+
+// Allocator places graphs' intermediate tensors in a backend's buffer, reused graph to graph
+// (ggml_gallocr).
+type Allocator struct {
+	l *Lib
+	g uintptr
+}
+
+// NewAllocator makes an allocator on a backend's default buffer type.
+func (l *Lib) NewAllocator(b Backend) *Allocator {
+	return &Allocator{l: l, g: l.gallocrNew(l.defaultBuft(b))}
+}
+
+// Alloc places g's tensors that have no buffer yet.
+func (a *Allocator) Alloc(g Graph) error {
+	if !a.l.gallocrAlloc(a.g, g) {
+		return fmt.Errorf("ggml: allocating the graph failed")
+	}
+	return nil
+}
+
+// Free frees the allocator and its buffer.
+func (a *Allocator) Free() { a.l.gallocrFree(a.g) }
+
+// MarkWeights marks a buffer as holding weights (GGML_BACKEND_BUFFER_USAGE_WEIGHTS): the
+// scheduler runs the ops that read them on the buffer's backend, and backends may repack them.
+func (l *Lib) MarkWeights(b Buffer) { l.setUsage(b, 1) }
+
+// Nodes is a graph's node count.
+func (l *Lib) Nodes(g Graph) int { return int(l.graphNodes(g)) }
+
+// Scheduler runs graphs through ggml_backend_sched, as llama.cpp does: it assigns ops to the
+// backends (the first that holds an op's weights and runs it, the CPU last), allocates the
+// intermediates and calls each backend's graph_optimize (Hexagon's repacks the weights for its
+// tiles and reorders nodes to fuse them), which ggml_backend_graph_compute alone does not.
+type Scheduler struct {
+	l *Lib
+	s uintptr
+}
+
+// NewScheduler makes a scheduler over backends (the CPU's last) for graphs of up to nodes nodes.
+func (l *Lib) NewScheduler(backends []Backend, nodes int) (*Scheduler, error) {
+	s := l.schedNew(&backends[0], 0, int32(len(backends)), uintptr(nodes), false, false)
+	if s == 0 {
+		return nil, fmt.Errorf("ggml: ggml_backend_sched_new failed")
+	}
+	return &Scheduler{l: l, s: s}, nil
+}
+
+// Run allocates g's intermediates (the inputs too) and calls set to fill the inputs, then
+// computes g.
+func (s *Scheduler) Run(g Graph, set func()) error {
+	s.l.schedReset(s.s)
+	if !s.l.schedAlloc(s.s, g) {
+		return fmt.Errorf("ggml: scheduling the graph failed")
+	}
+	set()
+	if st := s.l.schedCompute(s.s, g); st != 0 {
+		return fmt.Errorf("ggml: graph compute: status %d", st)
+	}
+	return nil
+}
+
+// Alloc assigns and allocates g (after a reset): a graph allocated last can then be computed
+// again with new inputs without it.
+func (s *Scheduler) Alloc(g Graph) error {
+	s.l.schedReset(s.s)
+	if !s.l.schedAlloc(s.s, g) {
+		return fmt.Errorf("ggml: scheduling the graph failed")
+	}
+	return nil
+}
+
+// Compute computes the graph allocated last.
+func (s *Scheduler) Compute(g Graph) error {
+	if st := s.l.schedCompute(s.s, g); st != 0 {
+		return fmt.Errorf("ggml: graph compute: status %d", st)
+	}
+	return nil
+}
+
+// Splits is the last graph's parts by backend.
+func (s *Scheduler) Splits() int { return int(s.l.schedSplits(s.s)) }
+
+// Free frees the scheduler and its buffers.
+func (s *Scheduler) Free() { s.l.schedFree(s.s) }
+
+// ClearBuffer sets every byte of a buffer to v.
+func (l *Lib) ClearBuffer(b Buffer, v uint8) { l.bufferClear(b, v) }

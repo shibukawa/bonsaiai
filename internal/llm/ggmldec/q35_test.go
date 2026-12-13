@@ -1,6 +1,7 @@
 package ggmldec
 
 import (
+	"math"
 	"math/rand/v2"
 	"os"
 	"strconv"
@@ -16,6 +17,11 @@ import (
 // BONSAIAI_TEST_Q35_TOKENIZER (its tokenizer.json), on BONSAIAI_TEST_Q35_DEVICE (HTP0 by default).
 func openTest(t *testing.T, ctx int) (*Q35, *tokenizer.Tokenizer) {
 	t.Helper()
+	return openOn(t, os.Getenv("BONSAIAI_TEST_Q35_DEVICE"), ctx)
+}
+
+func openOn(t *testing.T, name string, ctx int) (*Q35, *tokenizer.Tokenizer) {
+	t.Helper()
 	path, tokPath := os.Getenv("BONSAIAI_TEST_Q35_GGUF"), os.Getenv("BONSAIAI_TEST_Q35_TOKENIZER")
 	if path == "" || tokPath == "" || os.Getenv(ggml.EnvDir) == "" {
 		t.Skip("BONSAIAI_TEST_Q35_GGUF, BONSAIAI_TEST_Q35_TOKENIZER or " + ggml.EnvDir + " not set")
@@ -24,7 +30,6 @@ func openTest(t *testing.T, ctx int) (*Q35, *tokenizer.Tokenizer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := os.Getenv("BONSAIAI_TEST_Q35_DEVICE")
 	if name == "" {
 		name = "HTP0"
 	}
@@ -123,6 +128,7 @@ func TestQ35Speed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		m.Stats = Stats{}
 		ds, err := measure(func() (err error) {
 			for range gen {
 				if logits, err = m.Forward([]int32{argmax(logits)}, false); err != nil {
@@ -136,5 +142,76 @@ func TestQ35Speed(t *testing.T) {
 		}
 		t.Logf("run %d: prompt %d in %v (%.0f tokens/s): %s", rep, p, ps.Time, float64(p)/ps.Time.Seconds(), ps.PerItem(p))
 		t.Logf("run %d: %d generated at %.1f tokens/s: %s", rep, gen, float64(gen)/ds.Time.Seconds(), ds.PerItem(gen))
+		if st := m.Stats; st.Calls > 0 {
+			per := func(d time.Duration) string { return (d / time.Duration(st.Calls)).String() }
+			t.Logf("run %d: a step: embed %s, build %s, alloc %s, set %s, compute %s, fetch %s", rep,
+				per(st.Embed), per(st.Build), per(st.Alloc), per(st.Set), per(st.Compute), per(st.Fetch))
+			t.Logf("splits %d, nodes %d", st.Splits, st.Nodes)
+		}
 	}
+}
+
+// TestQ35AgainstCPU compares every row's logits of a prompt on HTP0 with the same graph on
+// ggml's CPU device: the mean KL(CPU || HTP0) and how often the top tokens agree.
+func TestQ35AgainstCPU(t *testing.T) {
+	text := "Go is a statically typed, compiled programming language designed at Google by Robert Griesemer, " +
+		"Rob Pike, and Ken Thompson. It is syntactically similar to C, but also has memory safety, garbage " +
+		"collection, structural typing, and CSP-style concurrency. func main() { fmt.Println(\"hello\") }\n" +
+		"東京は日本の首都であり、世界でも有数の大都市である。"
+	if v, err := strconv.Atoi(os.Getenv("Q35_KVPAD")); err == nil {
+		kvPad = v
+	}
+	h, tok := openOn(t, "HTP0", 512)
+	c, _ := openOn(t, "CPU", 512)
+	prompt := tok.Encode(text)
+	lh, err := h.Forward(prompt, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc, err := c.Forward(prompt, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := h.Cfg.Vocab
+	var kl, worst float64
+	agree := 0
+	for i := range prompt {
+		k := klDiv(lc[i*v:(i+1)*v], lh[i*v:(i+1)*v])
+		kl += k
+		worst = max(worst, k)
+		if argmax(lc[i*v:(i+1)*v]) == argmax(lh[i*v:(i+1)*v]) {
+			agree++
+		}
+	}
+	kl /= float64(len(prompt))
+	t.Logf("%d rows: mean KL(CPU || HTP0) %.4f (worst %.4f), top-1 agree %d/%d", len(prompt), kl, worst, agree, len(prompt))
+	if kl > 0.05 {
+		t.Errorf("mean KL %.4f", kl)
+	}
+}
+
+func logSoftmax(x []float32) []float64 {
+	m := float64(x[0])
+	for _, v := range x {
+		m = math.Max(m, float64(v))
+	}
+	var s float64
+	for _, v := range x {
+		s += math.Exp(float64(v) - m)
+	}
+	ls := math.Log(s) + m
+	out := make([]float64, len(x))
+	for i, v := range x {
+		out[i] = float64(v) - ls
+	}
+	return out
+}
+
+func klDiv(p, q []float32) float64 {
+	lp, lq := logSoftmax(p), logSoftmax(q)
+	var k float64
+	for i := range lp {
+		k += math.Exp(lp[i]) * (lp[i] - lq[i])
+	}
+	return k
 }

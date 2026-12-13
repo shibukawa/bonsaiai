@@ -6,6 +6,7 @@ package ggmldec
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/ggml"
 	"github.com/shibukawa/bonsaiai/internal/gguf"
@@ -88,9 +89,27 @@ type Q35 struct {
 	vc    map[int]ggml.Tensor
 	conv  map[int]ggml.Tensor // [(ConvK-1)*ConvChannels] f32
 	ssm   map[int]ggml.Tensor // [State*State*VHeads] f32
-	alloc *ggml.Allocator
-	rope  ggml.Rope
+	cpu   ggml.Backend        // the scheduler's last backend
+	sched *ggml.Scheduler
+	// last is the graph the scheduler allocated last, reused while the shape repeats (a graph
+	// once allocated cannot be allocated again: its tensors keep their buffers)
+	last *graph
+	rope ggml.Rope
+
+	// Stats sums the host's phases of every call (for finding where time goes).
+	Stats Stats
 }
+
+// Stats are the summed phases of Forward's graphs.
+type Stats struct {
+	Calls                                    int
+	Splits                                   int // the last graph's parts by backend
+	Nodes                                    int // the last graph's nodes
+	Embed, Build, Alloc, Set, Compute, Fetch time.Duration
+}
+
+// graphNodes is the most nodes a graph has (about 2100 for FrogNano).
+const graphNodes = 8192
 
 // OpenQ35 loads a qwen35 GGUF (converted with the merges off) onto a backend, with a cache of
 // ctx positions.
@@ -116,7 +135,19 @@ func OpenQ35(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Q35, error) {
 		m.Close()
 		return nil, err
 	}
-	m.alloc = l.NewAllocator(be)
+	cd, err := l.DeviceByName("CPU")
+	if err != nil {
+		m.Close()
+		return nil, err
+	}
+	if m.cpu, err = l.Open(cd); err != nil {
+		m.Close()
+		return nil, err
+	}
+	if m.sched, err = l.NewScheduler([]ggml.Backend{be, m.cpu}, graphNodes); err != nil {
+		m.Close()
+		return nil, err
+	}
 	if err := m.warmUp(); err != nil {
 		m.Close()
 		return nil, err
@@ -175,6 +206,7 @@ func (m *Q35) loadWeights() error {
 	if m.wbuf, err = c.Alloc(m.be); err != nil {
 		return err
 	}
+	m.l.MarkWeights(m.wbuf)
 	for _, n := range names {
 		b, err := m.file.Bytes(n)
 		if err != nil {
@@ -212,6 +244,9 @@ func (m *Q35) makeState() error {
 	if m.sbuf, err = c.Alloc(m.be); err != nil {
 		return err
 	}
+	// zero, KV rows included: the padding of the attention reads rows never written, masked
+	// with -inf, and a NaN there would still poison the sum
+	m.l.ClearBuffer(m.sbuf, 0)
 	m.Reset()
 	return nil
 }
@@ -230,8 +265,14 @@ func (m *Q35) Pos() int { return m.pos }
 
 // Close frees everything.
 func (m *Q35) Close() {
-	if m.alloc != nil {
-		m.alloc.Free()
+	if m.last != nil {
+		m.last.c.Free()
+	}
+	if m.sched != nil {
+		m.sched.Free()
+	}
+	if m.cpu != 0 {
+		m.l.Close(m.cpu)
 	}
 	if m.sbuf != 0 {
 		m.l.FreeBuffer(m.sbuf)
@@ -296,37 +337,93 @@ func (m *Q35) forward(toks []int32, all bool) ([]float32, error) {
 	if m.pos+n > m.ctx {
 		return nil, fmt.Errorf("ggmldec: %d tokens past the cache's %d positions", m.pos+n, m.ctx)
 	}
+	st := &m.Stats
+	st.Calls++
+	t0 := time.Now()
 	emb, err := m.embed(toks)
 	if err != nil {
 		return nil, err
 	}
-	c, err := m.l.NewCtx(16384, 8192)
+	t1 := time.Now()
+	gr, fresh, err := m.graph(n, all)
 	if err != nil {
 		return nil, err
 	}
-	defer c.Free()
-	g := c.Graph(8192)
-	b := &builder{m: m, c: c, g: g, n: n, kv: m.pos + n}
-	logits := c.Output(b.build(all))
-	c.Expand(g, logits)
-	if err := m.alloc.Alloc(g); err != nil {
-		return nil, err
+	b := gr.b
+	t2 := time.Now()
+	if fresh {
+		if err := m.sched.Alloc(gr.g); err != nil {
+			return nil, err
+		}
 	}
+	t3 := time.Now()
 	ggml.Set(m.l, b.inEmb, emb)
 	ggml.Set(m.l, b.inPos, b.positions())
 	ggml.Set(m.l, b.inMask, b.mask())
 	ggml.Set(m.l, b.inIdx, b.indices())
-	if err := m.l.Compute(m.be, g); err != nil {
+	t4 := time.Now()
+	if err := m.sched.Compute(gr.g); err != nil {
 		return nil, err
 	}
+	logits, g := gr.logits, gr.g
+	m.Stats.Splits = m.sched.Splits()
+	m.Stats.Nodes = m.l.Nodes(g)
+	t5 := time.Now()
 	rows := 1
 	if all {
 		rows = n
 	}
 	out := make([]float32, rows*m.Cfg.Vocab)
 	ggml.Get(m.l, logits, out)
+	t6 := time.Now()
+	st.Embed += t1.Sub(t0)
+	st.Build += t2.Sub(t1)
+	st.Alloc += t3.Sub(t2)
+	st.Set += t4.Sub(t3)
+	st.Compute += t5.Sub(t4)
+	st.Fetch += t6.Sub(t5)
 	m.pos += n
 	return out, nil
+}
+
+// kvPad is the step the attention's length grows by: the cache read is padded to it (the rows
+// past the sequence masked), so one graph serves kvPad steps of decode, as llama.cpp's does.
+var kvPad = 256
+
+type graphKey struct {
+	n, kv int
+	all   bool
+}
+
+type graph struct {
+	key    graphKey
+	c      *ggml.Ctx
+	g      ggml.Graph
+	b      *builder
+	logits ggml.Tensor
+}
+
+// graph returns the graph for n rows at the cache's position: the last one again when its
+// shape is the same, else a new one (allocated before use).
+func (m *Q35) graph(n int, all bool) (*graph, bool, error) {
+	kv := min(m.ctx, (m.pos+n+kvPad-1)/kvPad*kvPad)
+	key := graphKey{n, kv, all}
+	if m.last != nil && m.last.key == key {
+		return m.last, false, nil
+	}
+	c, err := m.l.NewCtx(16384, graphNodes)
+	if err != nil {
+		return nil, false, err
+	}
+	g := c.Graph(graphNodes)
+	b := &builder{m: m, c: c, g: g, n: n, kv: kv}
+	logits := c.Output(b.build(all))
+	c.Expand(g, logits)
+	if m.last != nil {
+		m.last.c.Free()
+	}
+	m.last = &graph{key: key, c: c, g: g, b: b, logits: logits}
+	return m.last, true, nil
 }
 
 // builder is one call's graph (llama.cpp's llama_model_qwen35::graph).
@@ -439,7 +536,9 @@ func (b *builder) linear(il int, x ggml.Tensor) ggml.Tensor {
 	g := c.Mul(c.Softplus(c.Add(alpha, b.wt(il, "ssm_dt.bias"))), b.wt(il, "ssm_a"))
 	g = c.Reshape4D(g, 1, Hv, n, 1)
 
-	// the window: the last ConvK-1 rows before these, then these; its tail kept for the next call
+	// the window: the last ConvK-1 rows before these, then these; its tail kept for the next call.
+	// (Channels first, a concat along the rows and a copy to rows first cost more on HTP0: 6.7 +
+	// 16.9 ms against 12.6 for 1024 rows; the convolution itself is 1.4 ms a layer there.)
 	states := c.Reshape3D(b.m.conv[il], ck-1, ch, 1)
 	convIn := c.Concat(states, c.Transpose(qkv), 0) // [ck-1+n, ch, 1]
 	tail := c.View3D(convIn, ck-1, ch, 1, convIn.Nb[1], convIn.Nb[2], uintptr(n)*convIn.Nb[0])

@@ -58,8 +58,8 @@ BonsaiAI のエンジン (Go)
 | M0 | `internal/ggml`: purego のバインディング、HTP0 で Q4_0 の行列積 | 済み (aaace62d): 誤差 0.5〜1.2 %、重みの読み 58.8 GB/s |
 | M1a | 上の演算を `internal/ggml` に、`ggml_tensor` の欄 (ne、nb はオフセット 16 と 48) | 済み: 各演算を HTP0 と CPU のデバイスで比べ、相対誤差 0〜0.4 % (`TestOpsHexagon`) |
 | M1b | `internal/llm/ggmldec.Q35`: GGUF (結合なしで変換) を HTP のバッファに (トークンの埋め込みはホストのバッファ)、f16 の KV キャッシュと畳み込み/再帰の状態のテンソル、N 行のグラフ、最後の行か全行 (下書きの確かめ) のロジット | 済み: 自前のグラフで FrogNano が HTP0 で動く。プロンプトは 1024 行ずつ (2048 行は ggml-hexagon の `htp_kparams_solve` で失敗)、読み込み時に予熱 (最初の 1024 行のグラフは 2.4 秒) |
-| M1c | 数値 | 貪欲のトークンが CPU の llama.cpp b13041 と同じ (24/24)。残り: CPU のデバイスと HTP0 のロジットの比較、`qwen35` の fp64 の参照 (`qwen35_test.go`) との KL |
-| M1d | 速さと電力 | 今は 2048 トークンで 3560〜3870 / 29.1〜29.4 tok/s (GenieX は 4793 / 33.7)。NPU のレールはプロンプトの 1 トークン 1.7〜1.9 mJ、生成 1 トークン 113〜116 mJ、CPU のクラスターは 175〜304 mJ (トークンごとにグラフを組み直し、埋め込みをファイルから読む) |
+| M1c | 数値 | 貪欲のトークンが CPU の llama.cpp b13041 と同じ (24/24)。HTP0 と CPU のデバイス (同じグラフ、75 行): KL の平均 0.040 (スケジューラーの融合の前は 0.023)、1 位の一致 72/75。残り: `qwen35` の fp64 の参照との KL |
+| M1d | 速さと電力 | 生成 32.1〜32.3 tok/s (同じ時間の GenieX は 34.7)、NPU のレールで 1 トークン 112〜116 mJ、機械全体 740 mJ (GenieX は 734): グラフは `ggml_backend_sched` を通す (Hexagon の graph_optimize: 詰め直しと融合)、最後のグラフを使い回す (注意は 256 行に揃え、KV のバッファは 0 に)。プリフィルは 2048 で 3450〜3900 tok/s (GenieX は 4793): HTP0 で 1024 行のグラフが 244 ms、行列積 133 ms、`ssm_conv` 34 ms (1 層 1.4 ms)、Gated DeltaNet 24 ms。GenieX 自身のプロファイルは出ず、差はまだ見つからない |
 | M2a | `chat.hexSession` (session、tokenSession、rowSource)、`loadFLM35` のような `chat.Load` の分岐、Qualcomm の実行系をレシピで選ぶ | bonsaiai-chat が HTP0 で答える |
 | M2b | 印 (位置 + 畳み込み/再帰の状態)、`Save`/`Resume`、プロンプトの保存 | 戻したプロンプトで同じトークンが出る |
 | M2c | セッションが出す MTP の下書き (`graph_mtp`)、4 行の確かめ、状態のやり直し | 下書きの採用率が QNN の経路と同じくらいで、生成が下書きなしより速い |
