@@ -1,0 +1,3 @@
+# model, version of its ggml-hexagon package (model-recipes.yaml qualcomm.ggml.version), GGMLFingerprint, tools/ggml's hash: written by
+# go test ./internal/recipe -run TestGGMLVersions -update
+FrogNano-4B 1 ce6ba0c3a71e72432369eff34c753538965d60b6d10c3c1e589d6744a9bf76ab d8740a9118ed917421943cac55b74e7394a52ed59282181b5e424953531e57a5
