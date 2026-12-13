@@ -522,6 +522,12 @@ models:
     # 2.72 GiB, 18.1-18.5 tokens/s, a prompt of 2080 tokens in 18.7 s and 8.1 tokens/s after
     # memory: the M2's 4.05 GiB on the Neural Engine and the process's peak footprint of 1.70 GB
     # (a prompt of 2041 tokens); the M1's its 2.72 GiB with the same process (not measured)
+    # Snapdragon X2 Plus (2026-12-14, model-recipes.yaml qualcomm.ggml): the ggml-hexagon package
+    # (Q4_0, KL 0.079 against the BF16 GGUF) on ggml's graphs, no drafts: 33.8-33.9 tokens/s, a
+    # prompt of 2460 tokens in 1.3 s (1895 tokens/s), an edit of code 53.7 tokens/s (the prompt's
+    # drafts); agentbench's 22 Go problems (dev) 19 solved in 30.4 min. On QNN (qnn-v81, where
+    # ggml's libraries are not found): 24.9-25.6 tokens/s with the multi-token prediction layer's
+    # drafts, the prompt in 7.1-7.5 s; 20 solved in 38.4 min
     # Qualcomm (a Snapdragon X2 Plus 32 GB, 2026-12-14, the system's commit charge at its peak, a
     # prompt of 2449 tokens): 5.7 GB on ggml's graphs (model-recipes.yaml qualcomm.ggml), the
     # same below and from 24 GB; on QNN, where ggml's libraries are not found, 9.2 below 24 GB
