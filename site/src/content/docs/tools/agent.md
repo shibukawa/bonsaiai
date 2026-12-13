@@ -18,6 +18,8 @@ Windows has no service yet: run `bonsaiaid serve` beside the command. The NPU's 
 
 A coding agent with four tools (read, edit, write, bash) and a short system prompt, so that a 1.7B model can drive it: about 630 tokens of prompt where OpenCode's first request takes about 7.4K, leaving the context for the task. It runs on the same engine as bonsaiai-chat, with no HTTP in between.
 
+Its model is the use `agent`: from 16 GB on Apple, AMD and Qualcomm, FrogNano-4B (Microsoft's Qwen3.5-4B trained further as a coding agent, English and Python first), which solves 121 of agentbench's 130 Exercism exercises. It writes code at 21.6–25.9 tokens/s on an M2, 20.5 on a Ryzen AI 9 365 (62 on an edit, with drafts from the prompt) and 22–26 on a Snapdragon X2 Plus. On 8 GB and on Intel it is LFM3-1.7B. `-m` picks another.
+
 ## In the terminal
 
 ```sh
