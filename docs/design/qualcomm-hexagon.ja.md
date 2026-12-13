@@ -67,9 +67,16 @@ BonsaiAI のエンジン (Go)
 
 ### P2: パッケージ
 
-- `bonsaiai-dev models package MODEL/hexagon`: HF のチェックポイント → GGUF (`internal/gguf` の上の Go の書き出しか、固定した版の llama.cpp の変換器) → Q4_0 (か Q8_0) に量子化、校正用の文章からの importance matrix つき → NAS/HF。
+- `bonsaiai-dev models package MODEL/ggml-hexagon`: HF のチェックポイント → GGUF (固定したコミットの llama.cpp の `convert_hf_to_gguf.py`、Qwen3.5 の結合は切る) → `llama-quantize` (b13041) → `converted/MODEL/ggml-hexagon/chat/vN` (model.gguf とトークナイザー) → NAS → HF (`bonsaiai/MODEL` の hub のキー `ggml-hexagon`)。AMD の `flm_prepare.py` と同じく開発者の機械で動かし、利用者はパッケージを取ってくる。Python はあとで Go の GGUF の書き出しに置き換えられる。
 - 1 つのパッケージで全 NPU 世代に使え、QAIRT もアーキテクチャごとのコンパイルも要らない。
-- models.yaml: 実行系の選択と、Hexagon バックエンドのメモリとダウンロードの大きさ。
+- 量子化 (型、テンソルごとの型、importance matrix) はレシピが決める: 品質の改善はレシピの変更と版上げと変換 1 回で済み、P2 の残りはそのまま。
+- 段取り (2026-12-14 に決定、ユーザー: 先に切り替え、品質はあと):
+  1. 名前: 対象 `ggml-hexagon` (`cache`、`npuspec`、`chat.HubTarget`。`qnn-*` は前方一致で QNN のアーキテクチャに取られるので使わない)。
+  2. レシピ: `models.MODEL.qualcomm.ggml` (版、変換器のコミット、量子化)。Qualcomm では実行時に読む。その指紋と版のファイル。
+  3. 作る: `models package MODEL/ggml-hexagon` (変換器の Python は `ironPython` と同じように探し、固定した llama.cpp のソースと `llama-quantize` は SHA-256 で取る)、エントリーのキーと `entry.json`、NAS への書き戻し。
+  4. 出す: `bonsaiai-dev models hf` の行、カード、大きさ。models.yaml の hub の固定。
+  5. 動かす: Qualcomm の `prepareEngine` はレシピが ggml を選ぶときパッケージを取る (手元、なければ取得元と hub から)、QNN のフックは飛ばす。models.yaml の Qualcomm のメモリと大きさはパッケージのもの。
+  6. ネイティブのファイル: リリースのバイナリの後ろの zip (ホストの DLL、DSP のファイル 6 つ)、開発用の取得スクリプト。
 
 ### P3: モデルを波に分けて移す
 

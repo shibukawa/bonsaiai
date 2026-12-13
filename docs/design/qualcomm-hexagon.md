@@ -67,9 +67,16 @@ The graph is llama.cpp's own `qwen35` graph at the pinned commit (`src/models/qw
 
 ### P2: packaging
 
-- `bonsaiai-dev models package MODEL/hexagon`: HF checkpoint → GGUF (a Go writer on `internal/gguf`, or llama.cpp's converter at the pinned version) → quantize to Q4_0 (or Q8_0), with an importance matrix from our calibration texts → NAS/HF.
+- `bonsaiai-dev models package MODEL/ggml-hexagon`: HF checkpoint → GGUF (llama.cpp's `convert_hf_to_gguf.py` at the pinned commit, Qwen3.5's merges off) → `llama-quantize` (b13041) → `converted/MODEL/ggml-hexagon/chat/vN` (model.gguf, tokenizer) → NAS → HF (`bonsaiai/MODEL` hub key `ggml-hexagon`). Run on a developer's machine, as AMD's `flm_prepare.py` is; users download the package. A Go GGUF writer can replace the Python later.
 - One package serves all NPU generations, with no QAIRT and no per-architecture compile.
-- models.yaml: the runtime choice and the memory/download size for the Hexagon backend.
+- The quantization is the recipe's (type, per-tensor types, importance matrix): a quality change is a recipe edit, a version bump and one conversion again; the rest of P2 stays.
+- Steps (decided 2026-12-14, the user: switch first, quality after):
+  1. Names: the target `ggml-hexagon` (`cache`, `npuspec`, `chat.HubTarget`; not `qnn-*`, which prefix matching takes for QNN architectures).
+  2. Recipe: `models.MODEL.qualcomm.ggml` (version, converter commit, quantization), read on Qualcomm at run time; its fingerprint and version file.
+  3. Build: `models package MODEL/ggml-hexagon` (the converter's Python found like `ironPython`, the pinned llama.cpp source and `llama-quantize` fetched by SHA-256), the entry's key and `entry.json`, writeback to the NAS.
+  4. Publish: `bonsaiai-dev models hf` rows, card, sizes; the hub pin in models.yaml.
+  5. Run: `prepareEngine` on Qualcomm takes the package when the recipe picks ggml (here, else from the sources and the hub), the QNN hook skipped; models.yaml's Qualcomm memory and bytes the package's.
+  6. Native files: the release binaries' appended zip (host DLLs, the 6 DSP files), a fetch script for development.
 
 ### P3: moving models in waves
 
