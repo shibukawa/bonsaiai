@@ -420,3 +420,30 @@ func mustState(t *testing.T, m *Q35) []byte {
 	}
 	return st
 }
+
+// TestQ35Chunks reads a prompt of 2450 random tokens in pieces of 512 as the chat engine does
+// between its marks, taking a mark's state after each piece or not, twice in one process.
+func TestQ35Chunks(t *testing.T) {
+	m, _ := openTest(t, 8192)
+	r := rand.New(rand.NewPCG(3, 3))
+	prompt := make([]int32, 2450)
+	for i := range prompt {
+		prompt[i] = int32(r.IntN(m.Cfg.Vocab))
+	}
+	for _, marks := range []bool{true, false, true} {
+		m.Reset()
+		var stateT time.Duration
+		t0 := time.Now()
+		for p := 0; p < len(prompt); p += 512 {
+			if _, err := m.Forward(prompt[p:min(p+512, len(prompt))], false); err != nil {
+				t.Fatal(err)
+			}
+			if marks {
+				t1 := time.Now()
+				mustState(t, m)
+				stateT += time.Since(t1)
+			}
+		}
+		t.Logf("marks %v: %v (states %v)", marks, time.Since(t0), stateT)
+	}
+}
