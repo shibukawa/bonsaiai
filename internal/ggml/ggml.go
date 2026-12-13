@@ -287,3 +287,21 @@ func (l *Lib) Compute(b Backend, g Graph) error {
 
 // Sync waits for a backend's work.
 func (l *Lib) Sync(b Backend) { l.synchronize(b) }
+
+// GetAt copies len(data) elements out of a tensor from a byte offset.
+func GetAt[T any](l *Lib, t Tensor, off uintptr, data []T) {
+	if len(data) == 0 {
+		return
+	}
+	l.tensorGet(t, unsafe.Pointer(&data[0]), off, uintptr(len(data))*unsafe.Sizeof(data[0]))
+	runtime.KeepAlive(data)
+}
+
+// SetAt copies data into a tensor at a byte offset.
+func SetAt[T any](l *Lib, t Tensor, off uintptr, data []T) {
+	if len(data) == 0 {
+		return
+	}
+	l.tensorSet(t, unsafe.Pointer(&data[0]), off, uintptr(len(data))*unsafe.Sizeof(data[0]))
+	runtime.KeepAlive(data)
+}
