@@ -36,6 +36,10 @@ type GraphNPU struct {
 	// ShortestChunk is the shortest chunk of the attention programs of a model split at its
 	// attention besides its own (internal/chat shortestChunk), 0 for none.
 	ShortestChunk int
+	// DeltaChunk is the most rows of a chunk of a Gated DeltaNet's delta rule (internal/llm/qwen35's
+	// deltaRuleChunks) in its programs, 0 for the architecture's (8, the Neural Engine's): the
+	// chunks in the batch axis, their triangular systems solved once (deltaRuleWide).
+	DeltaChunk int
 	// CheckFormats refuses the weight formats it does not run (nil: any).
 	CheckFormats func(Options) error
 	// Target is its size limit of a part (Targets).
@@ -67,7 +71,11 @@ var graphNPUs = []struct {
 	// The attention from chunks of 512 (each call copied its chunk's keys and values in, as client
 	// buffers, at first: LFM3-1.7B answering 120 tokens took 11.1 tokens a second over 8192 alone,
 	// 14.5 from 1024, 15.3 from 512 and from 256)
-	{BackendQNN, GraphNPU{Format: "fp16", ShortestChunk: 512, SmallerForm: paged.Single, CheckFormats: checkQNNFormats, Parts: true,
+	// The delta rule in chunks of up to 64 rows (deltaRuleWide, as Qualcomm AI Hub's Qwen3.5) in
+	// programs of more rows than a chunk of 8: a prompt program of 128 rows is 2 chunks a layer,
+	// not 16 (FrogNano-4B: a part of 4 layers 37 → 27 ms). The generating program of 4 rows keeps
+	// deltaRuleChunks: the wide form made it slower (21.6 → 13.9 tokens/s)
+	{BackendQNN, GraphNPU{Format: "fp16", ShortestChunk: 512, SmallerForm: paged.Single, DeltaChunk: 64, CheckFormats: checkQNNFormats, Parts: true,
 		Target: Target{Name: "qnn", Backend: BackendQNN, MaxBytes: 2 << 30, Note: "assumed: the Hexagon NPU Runtime Driver compiles and runs one graph of LFM3-1.7B's 3.4 GB of fp16 weights (1m38s on a Snapdragon X2 Plus) and of its 1.8 GB in int8; a part a call costs a call's fixed time (0.3 to 2 ms by the power vote)"}}},
 }
 

@@ -537,6 +537,9 @@ var deltaChunk = 8
 // used (the decays are at most 1); above the diagonal it is masked, computed of min(G_t - G_j, 0)
 // so that it does not overflow. Padding rows (beta 0, g 0) leave the state as it is.
 func (m *builder) deltaRuleChunks(q, k, v, g, beta, state *mlpackage.Var) (o, st *mlpackage.Var) {
+	if npu, ok := llm.GraphNPUOf(m.opts.Backend); ok && npu.DeltaChunk > 0 && q.Shape[2] > deltaChunk {
+		return m.deltaRuleWide(q, k, v, g, beta, state, npu.DeltaChunk)
+	}
 	hv, s, dk, dv := q.Shape[1], q.Shape[2], q.Shape[3], v.Shape[3]
 	mm := func(x, y *mlpackage.Var, tx, ty bool, shape ...int) *mlpackage.Var {
 		return m.Op("matmul", map[string]any{"x": x, "y": y, "transpose_x": m.B.ScalarBool(tx), "transpose_y": m.B.ScalarBool(ty)}, shape...)

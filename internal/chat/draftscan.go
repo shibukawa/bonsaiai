@@ -586,7 +586,9 @@ func LoadDraftScan(path string, expectedV, expectedD int, srcSize, srcMtime int6
 	if V != expectedV || D != expectedD || C <= 0 || topC <= 0 || topC > C {
 		return nil, fmt.Errorf("chat: draftscan: shape mismatch in %s", path)
 	}
-	if (srcSize != 0 && fSize != srcSize) || (srcMtime != 0 && fMtime != srcMtime) {
+	// an index of no time (0: made for a Hexagon NPU package, packQNN, whose tables come out
+	// of the download with another) is checked by the tables' size alone
+	if (srcSize != 0 && fSize != srcSize) || (srcMtime != 0 && fMtime != 0 && fMtime != srcMtime) {
 		return nil, fmt.Errorf("chat: draftscan: stale cache %s", path)
 	}
 	ds := &DraftScan{

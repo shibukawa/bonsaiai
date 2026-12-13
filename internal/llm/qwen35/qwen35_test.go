@@ -620,3 +620,27 @@ func TestDeltaChunks(t *testing.T) {
 		}
 	}
 }
+
+// The Hexagon NPU's chunks (llm.GraphNPU.DeltaChunk, deltaRuleWide and its banded solve) give the
+// reference's logits too: within a chunk, at a whole one, past it, and over several.
+func TestDeltaChunksWide(t *testing.T) {
+	g, ok := llm.GraphNPUOf(llm.BackendQNN)
+	if !ok || g.DeltaChunk == 0 {
+		t.Skip("no chunk of the Hexagon NPU's")
+	}
+	cfg := tinyConfig(t)
+	w := llm.NewSynthetic(cfg)
+	c := g.DeltaChunk
+	for _, n := range []int{1, 4, 13, c, c + 5, 2 * c} {
+		ids := make([]int32, n)
+		for i := range ids {
+			ids[i] = int32((i*7 + 3) % cfg.VocabSize)
+		}
+		x := embed16(t, cfg, w, ids)
+		got := runCPU(t, cfg, w, llm.Options{Seq: n, Format: "fp16", Backend: llm.BackendQNN}, x)
+		want := logits(t, cfg, w, reference(t, cfg, w, x, -1))
+		if e := relErr64(got, want, cfg.VocabSize); e > 1e-4 {
+			t.Errorf("%d rows: relative error %g against the reference", n, e)
+		}
+	}
+}

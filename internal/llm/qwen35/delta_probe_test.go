@@ -54,7 +54,9 @@ func TestDeltaChunkRealWeights(t *testing.T) {
 		}
 	}
 	x := embed16(t, cfg, w, ids)
-	p, ins, outs, _ := buildProgram(t, cfg, w, llm.Options{Seq: n, Format: "fp16", Layers: layers, NoHead: true})
+	// BONSAIAI_TEST_QWEN35_BACKEND=qnn: the Hexagon NPU's chunks (llm.GraphNPU.DeltaChunk)
+	backend := os.Getenv("BONSAIAI_TEST_QWEN35_BACKEND")
+	p, ins, outs, _ := buildProgram(t, cfg, w, llm.Options{Seq: n, Format: "fp16", Layers: layers, NoHead: true, Backend: backend})
 	for _, round := range []bool{false, true} {
 		res, err := p.Run(map[string]milcpu.Tensor{"x": {Shape: ins[0].Shape, Data: x}}, milcpu.Options{RoundF16: round})
 		if err != nil {
@@ -68,7 +70,7 @@ func TestDeltaChunkRealWeights(t *testing.T) {
 			}
 		}
 		want := reference(t, cfg, w, x, layers-1)
-		t.Logf("chunk %d, %d layers, seed %d, fp16 rounding %v: relative error %.5f, %d not finite", deltaChunk, layers, seed, round, relErr64(got, want, cfg.HiddenSize), bad)
+		t.Logf("backend %q, %d layers, seed %d, fp16 rounding %v: relative error %.5f, %d not finite", backend, layers, seed, round, relErr64(got, want, cfg.HiddenSize), bad)
 	}
 }
 

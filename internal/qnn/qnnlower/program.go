@@ -333,9 +333,9 @@ var RootDivide = map[string]bool{"gptoss": true}
 // answer with them (internal/llm/gemma4 TestQNNPaged, internal/qnn/qnnlower TestPartsAgainstCPU with BONSAIAI_TEST_QNN_PARTS_INPUTS).
 // Qwen4-MoE's too: its Gated DeltaNet's decay exp(G), G of layer 1 down to -112.9 on a token,
 // came out Inf in a head, and the recurrent state and the answer with it (TestPartsAgainstCPU,
-// 2026-12-08).
+// 2026-12-08). Qwen3.5's (FrogNano-4B) has the same Gated DeltaNet.
 // Other architectures' are lowered as they were, their compiled programs unchanged.
-var ExpFloor = map[string]bool{"gptoss": true, "gemma4": true, "qwen4moe": true}
+var ExpFloor = map[string]bool{"gptoss": true, "gemma4": true, "qwen4moe": true, "qwen35": true}
 
 // StreamsBroadcast are the architectures whose copies of a value times a weight per copy
 // (findStreamCopies: Qwen4-MoE's gated residual adding a block's output to its 4 streams) are
