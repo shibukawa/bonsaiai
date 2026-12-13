@@ -57,9 +57,9 @@ The graph is llama.cpp's own `qwen35` graph at the pinned commit (`src/models/qw
 |---|---|---|
 | M0 | `internal/ggml`: purego bindings, Q4_0 matmul on HTP0 | done (aaace62d): error 0.5–1.2 %, 58.8 GB/s weight reads |
 | M1a | the ops above in `internal/ggml`, `ggml_tensor` fields (ne, nb at offsets 16 and 48) | done: each op on HTP0 against the CPU device, relative error 0 to 0.4 % (`TestOpsHexagon`) |
-| M1b | `internal/llm/ggmldec.Q35`: the GGUF (converted without the merges) into HTP buffers (token embedding on the host buffer), f16 KV cache and conv/recurrent state tensors, the graph for N rows, logits of the last row or of every row (draft checks) | runs a prompt and decodes |
-| M1c | numerics | the same graph on the CPU device against HTP0; greedy tokens equal to llama.cpp b13041's on the CPU; KL against `qwen35`'s fp64 reference (`qwen35_test.go`) |
-| M1d | speed and power | prefill and decode at GenieX's figures (4793 / 33.7 tok/s), with the Energy Meter rails |
+| M1b | `internal/llm/ggmldec.Q35`: the GGUF (converted without the merges) into HTP buffers (token embedding on the host buffer), f16 KV cache and conv/recurrent state tensors, the graph for N rows, logits of the last row or of every row (draft checks) | done: FrogNano on HTP0 from our own graphs, prompts in micro-batches of 1024 (2048 rows fail `htp_kparams_solve` in ggml-hexagon), a warm-up at load (the first 1024-row graph takes 2.4 s) |
+| M1c | numerics | greedy tokens equal to llama.cpp b13041's on the CPU (24 of 24); still to do: logits on the CPU device against HTP0, KL against `qwen35`'s fp64 reference (`qwen35_test.go`) |
+| M1d | speed and power | so far 3560–3870 / 29.1–29.4 tok/s at 2048 tokens (GenieX 4793 / 33.7); NPU rail 1.7–1.9 mJ a prompt token, 113–116 mJ a generated one, the CPU cluster 175–304 mJ (the graph rebuilt and the embedding read from the file each token) |
 | M2a | `chat.hexSession` (session, tokenSession, rowSource), a `chat.Load` branch like `loadFLM35`, the recipe's choice of runtime for Qualcomm | bonsaiai-chat answers on HTP0 |
 | M2b | marks (position + conv/recurrent state), `Save`/`Resume`, the prompt store | a resumed prompt gives the same tokens |
 | M2c | MTP drafts from the session (`graph_mtp`), checks of 4 rows, the state replay | drafts accepted at the QNN path's rate; decode faster than without |
