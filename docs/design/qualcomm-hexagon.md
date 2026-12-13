@@ -47,6 +47,24 @@ model: GGUF, one package for all NPU generations (BonsaiAI's own conversions, on
 - Not for macOS: codesign refuses Mach-O files with data after them. Unsigned DLLs may be blocked by Smart App Control in enforce mode, so CI signs the host DLLs it builds.
 - Go bindings (purego), NPU generation detection (choosing v73…v85), buffer management, CPU fallback for missing ops.
 
+#### P1 steps for FrogNano (path ②, decided 2026-12-13)
+
+Where it plugs in (origin/main 3dae1a1f): the chat loop (`internal/chat`, `Engine.Generate`, `prefill`, `step`, `speculate`) only needs full-vocabulary logits from a session. The model is `chat.flmSession` over `flmdec.F35` (AMD FastFlowLM, `internal/chat/flm35.go`), which implements `session` + `tokenSession` + `rowSource` (`internal/chat/session.go`, `store.go`). Its state: KV rows by position; a mark is the position plus every Gated DeltaNet conv window and recurrent state; `Commit(n)` after a draft check keeps n rows and rebuilds the recurrent state. `markTurns = true` (the recurrent state only goes back to marks). The existing MTP drafter (`chat/mtp.go`) requires a `*decode.Session`, so drafts come from the session itself, as `ironSession.mtpDraft` does.
+
+The graph is llama.cpp's own `qwen35` graph at the pinned commit (`src/models/qwen35.cpp`, `delta-net-base.cpp`), ported to Go op for op. Its ops all run on the HTP (`splits = 1` in P0): `get_rows`, `rms_norm` + `mul`, `mul_mat`, views and reshapes, `concat`, `ssm_conv`, `silu`, `sigmoid`, `softplus`, `gated_delta_net_ext`, `rope_multi` (interleaved M-RoPE, positions laid out `[p, p, p, 0]` section-major), `flash_attn_ext` (f16 K and V, f32 accumulation), `swiglu_split`, `set_rows`/`cpy` into the caches. The l2 norm of q and k is `scale(rms_norm(x, eps/n), 1/sqrt(n))`. `gated_delta_net_ext` with pending rows and `keep` replays a kept prefix of the recurrent state after a draft check (llama.cpp's `rs_replay`).
+
+| Step | What | Done when |
+|---|---|---|
+| M0 | `internal/ggml`: purego bindings, Q4_0 matmul on HTP0 | done (aaace62d): error 0.5–1.2 %, 58.8 GB/s weight reads |
+| M1a | the ops above in `internal/ggml`, `ggml_tensor` fields (ne, nb at offsets 16 and 48) | each op checked on HTP0 against the CPU device |
+| M1b | `internal/llm/ggmldec.Q35`: the GGUF (converted without the merges) into HTP buffers (token embedding on the host buffer), f16 KV cache and conv/recurrent state tensors, the graph for N rows, logits of the last row or of every row (draft checks) | runs a prompt and decodes |
+| M1c | numerics | the same graph on the CPU device against HTP0; greedy tokens equal to llama.cpp b13041's on the CPU; KL against `qwen35`'s fp64 reference (`qwen35_test.go`) |
+| M1d | speed and power | prefill and decode at GenieX's figures (4793 / 33.7 tok/s), with the Energy Meter rails |
+| M2a | `chat.hexSession` (session, tokenSession, rowSource), a `chat.Load` branch like `loadFLM35`, the recipe's choice of runtime for Qualcomm | bonsaiai-chat answers on HTP0 |
+| M2b | marks (position + conv/recurrent state), `Save`/`Resume`, the prompt store | a resumed prompt gives the same tokens |
+| M2c | MTP drafts from the session (`graph_mtp`), checks of 4 rows, the state replay | drafts accepted at the QNN path's rate; decode faster than without |
+| M2d | A/B against QNN on speed, power and quality (KL, agentbench) | the recipe switched |
+
 ### P2: packaging
 
 - `bonsaiai-dev models package MODEL/hexagon`: HF checkpoint → GGUF (a Go writer on `internal/gguf`, or llama.cpp's converter at the pinned version) → quantize to Q4_0 (or Q8_0), with an importance matrix from our calibration texts → NAS/HF.

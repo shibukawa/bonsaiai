@@ -47,6 +47,24 @@ BonsaiAI のエンジン (Go)
 - macOS には使わない: codesign は後ろにデータの付いた Mach-O を通さない。署名のない DLL は Smart App Control の強制モードで止められることがあるので、CI でビルドするホストの DLL には署名する。
 - Go のバインディング (purego)、NPU 世代の判別 (v73〜v85 の選択)、バッファの管理、足りない演算の CPU への退避。
 
+#### FrogNano の P1 の手順 (経路 ②、2026-12-13 に決定)
+
+つなぐ所 (origin/main 3dae1a1f): チャットのループ (`internal/chat` の `Engine.Generate`、`prefill`、`step`、`speculate`) がセッションに求めるのは語彙全体のロジットだけ。手本は `flmdec.F35` (AMD の FastFlowLM) の上の `chat.flmSession` (`internal/chat/flm35.go`) で、`session` + `tokenSession` + `rowSource` を持つ (`internal/chat/session.go`、`store.go`)。状態は位置ごとの KV の行。印は位置と Gated DeltaNet の畳み込みの窓と再帰の状態すべて。下書きの確かめのあとの `Commit(n)` は n 行を残して再帰の状態を作り直す。`markTurns = true` (再帰の状態は印にしか戻れない)。今の MTP の下書き (`chat/mtp.go`) は `*decode.Session` を要るので、下書きはセッション自身が出す (`ironSession.mtpDraft` と同じ)。
+
+グラフは固定したコミットの llama.cpp 自身の `qwen35` のグラフ (`src/models/qwen35.cpp`、`delta-net-base.cpp`) を Go に演算ごとに移す。演算はすべて HTP で動く (P0 で `splits = 1`): `get_rows`、`rms_norm` + `mul`、`mul_mat`、view と reshape、`concat`、`ssm_conv`、`silu`、`sigmoid`、`softplus`、`gated_delta_net_ext`、`rope_multi` (交互の M-RoPE、位置は区画ごとに `[p, p, p, 0]`)、`flash_attn_ext` (K と V は f16、累積は f32)、`swiglu_split`、キャッシュへの `set_rows`/`cpy`。q と k の l2 ノルムは `scale(rms_norm(x, eps/n), 1/sqrt(n))`。`gated_delta_net_ext` に保留の行と `keep` を渡すと、下書きの確かめのあと残した前半まで再帰の状態をやり直せる (llama.cpp の `rs_replay`)。
+
+| 段 | 中身 | 済みの条件 |
+|---|---|---|
+| M0 | `internal/ggml`: purego のバインディング、HTP0 で Q4_0 の行列積 | 済み (aaace62d): 誤差 0.5〜1.2 %、重みの読み 58.8 GB/s |
+| M1a | 上の演算を `internal/ggml` に、`ggml_tensor` の欄 (ne、nb はオフセット 16 と 48) | 各演算を HTP0 と CPU のデバイスで比べる |
+| M1b | `internal/llm/ggmldec.Q35`: GGUF (結合なしで変換) を HTP のバッファに (トークンの埋め込みはホストのバッファ)、f16 の KV キャッシュと畳み込み/再帰の状態のテンソル、N 行のグラフ、最後の行か全行 (下書きの確かめ) のロジット | プロンプトを読んで生成できる |
+| M1c | 数値 | 同じグラフを CPU のデバイスと HTP0 で比べる。貪欲のトークンが CPU の llama.cpp b13041 と同じ。`qwen35` の fp64 の参照 (`qwen35_test.go`) との KL |
+| M1d | 速さと電力 | プリフィルと生成が GenieX の数字 (4793 / 33.7 tok/s) に届く、Energy Meter の各レールつき |
+| M2a | `chat.hexSession` (session、tokenSession、rowSource)、`loadFLM35` のような `chat.Load` の分岐、Qualcomm の実行系をレシピで選ぶ | bonsaiai-chat が HTP0 で答える |
+| M2b | 印 (位置 + 畳み込み/再帰の状態)、`Save`/`Resume`、プロンプトの保存 | 戻したプロンプトで同じトークンが出る |
+| M2c | セッションが出す MTP の下書き (`graph_mtp`)、4 行の確かめ、状態のやり直し | 下書きの採用率が QNN の経路と同じくらいで、生成が下書きなしより速い |
+| M2d | QNN との A/B (速さ、電力、品質: KL、agentbench) | レシピを切り替える |
+
 ### P2: パッケージ
 
 - `bonsaiai-dev models package MODEL/hexagon`: HF のチェックポイント → GGUF (`internal/gguf` の上の Go の書き出しか、固定した版の llama.cpp の変換器) → Q4_0 (か Q8_0) に量子化、校正用の文章からの importance matrix つき → NAS/HF。
