@@ -42,7 +42,9 @@ BonsaiAI のエンジン (Go)
 
 - 経路 ② (自前の ggml グラフ) は BonsaiAI の MTP の下書き、プロンプトの保存、長い文脈の扱いを残せる。経路 ① (llama.cpp の高水準 API) は早く出せるが、それらが置き換わる。間の道として、FrogNano をまず ① で出し、あとで ② に移す手もある。P0 のあとで決める。
 - ホスト DLL (windows/arm64) を CI でビルドし、GenieX のリリースの llama.cpp の SHA に固定する。
-- 署名つきの DSP のファイル 6 つを GenieX の SDK の zip から SHA-256 で取る (BonsaiAI がすでに Qualcomm の SDK の zip から QAIRT を取っているのと同じ)。
+- **ネイティブのファイルの同梱 (2026-12-13 に決定):** リリースのバイナリはイメージの後ろに zip を付ける (PE の overlay か ELF の末尾で、メモリにはマップされない)。中身はホストの DLL、DSP のファイル 6 つ (無変更)、bao の翻訳の代わりに QnnHtp.dll も入れるかもしれない。GitHub Actions が Authenticode 署名の前に付ける。署名がその後ろに付くので、読む側は PE の証明書テーブルから zip の終わりを知る。初めて使うときに SHA-256 ごとに `%LOCALAPPDATA%\bonsaiai\native\<sha256>\` へ取り出し (一時ファイルから rename)、DLL は purego で読み、そのフォルダーを `ADSP_LIBRARY_PATH` にする。
+- **開発:** go gettable はもう条件にしない (GitHub Actions がリリースをビルドする前にだけ意味があった)。`go install` と並べるスクリプトが同じファイルを SHA-256 で取ってくる (DSP のファイル 6 つは GenieX の SDK の zip から HTTP Range で。`internal/qnn/qairt` が QAIRT を取るのと同じ)。または環境変数でフォルダーを指す。
+- macOS には使わない: codesign は後ろにデータの付いた Mach-O を通さない。署名のない DLL は Smart App Control の強制モードで止められることがあるので、CI でビルドするホストの DLL には署名する。
 - Go のバインディング (purego)、NPU 世代の判別 (v73〜v85 の選択)、バッファの管理、足りない演算の CPU への退避。
 
 ### P2: パッケージ

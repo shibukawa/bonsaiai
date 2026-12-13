@@ -42,7 +42,9 @@ model: GGUF, one package for all NPU generations (BonsaiAI's own conversions, on
 
 - Path ② (our own ggml graphs) keeps BonsaiAI's MTP drafting, prompt store and long-context handling. Path ① (llama.cpp's high-level API) ships sooner but replaces them. One middle path: FrogNano on ① first, then ②. To be decided after P0.
 - Build the host DLLs (windows/arm64) in CI, pinned to the GenieX release's llama.cpp SHA.
-- Fetch the 6 signed DSP files by SHA-256 from GenieX's SDK zip, the way BonsaiAI already takes QAIRT out of Qualcomm's SDK zip.
+- **Shipping the native files (decided 2026-12-13):** release binaries carry a zip appended after the image (the PE overlay or the ELF tail, never mapped into memory). It holds the host DLLs, the 6 DSP files unchanged, and possibly QnnHtp.dll in place of the bao translation. GitHub Actions appends it before Authenticode signing; the reader finds the zip's end from the PE certificate table, since the signature comes after it. At first use the files are extracted by SHA-256 to `%LOCALAPPDATA%\bonsaiai\native\<sha256>\` (temporary file, then rename), the DLLs are loaded with purego, and the folder becomes `ADSP_LIBRARY_PATH`.
+- **Development:** go gettable is no longer a requirement: it mattered only before GitHub Actions built the releases. A script beside `go install` fetches the same files by SHA-256 (the 6 DSP files out of GenieX's SDK zip by HTTP Range, the way `internal/qnn/qairt` takes QAIRT), or a folder is named in an environment variable.
+- Not for macOS: codesign refuses Mach-O files with data after them. Unsigned DLLs may be blocked by Smart App Control in enforce mode, so CI signs the host DLLs it builds.
 - Go bindings (purego), NPU generation detection (choosing v73…v85), buffer management, CPU fallback for missing ops.
 
 ### P2: packaging
