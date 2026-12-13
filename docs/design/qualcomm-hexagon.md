@@ -56,7 +56,7 @@ The graph is llama.cpp's own `qwen35` graph at the pinned commit (`src/models/qw
 | Step | What | Done when |
 |---|---|---|
 | M0 | `internal/ggml`: purego bindings, Q4_0 matmul on HTP0 | done (aaace62d): error 0.5–1.2 %, 58.8 GB/s weight reads |
-| M1a | the ops above in `internal/ggml`, `ggml_tensor` fields (ne, nb at offsets 16 and 48) | each op checked on HTP0 against the CPU device |
+| M1a | the ops above in `internal/ggml`, `ggml_tensor` fields (ne, nb at offsets 16 and 48) | done: each op on HTP0 against the CPU device, relative error 0 to 0.4 % (`TestOpsHexagon`) |
 | M1b | `internal/llm/ggmldec.Q35`: the GGUF (converted without the merges) into HTP buffers (token embedding on the host buffer), f16 KV cache and conv/recurrent state tensors, the graph for N rows, logits of the last row or of every row (draft checks) | runs a prompt and decodes |
 | M1c | numerics | the same graph on the CPU device against HTP0; greedy tokens equal to llama.cpp b13041's on the CPU; KL against `qwen35`'s fp64 reference (`qwen35_test.go`) |
 | M1d | speed and power | prefill and decode at GenieX's figures (4793 / 33.7 tok/s), with the Energy Meter rails |

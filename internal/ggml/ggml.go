@@ -30,15 +30,28 @@ const (
 	F16  Type = 1
 	Q4_0 Type = 2
 	Q8_0 Type = 8
+	I32  Type = 26
 )
 
 // Status is ggml's enum ggml_status (0 success).
 type Status int32
 
+// TensorHeader mirrors the start of struct ggml_tensor (ggml.h at the pinned commit): its type,
+// buffer, shape and strides. The rest of the struct is ggml's.
+type TensorHeader struct {
+	Type   Type
+	_      int32
+	Buffer uintptr
+	Ne     [4]int64   // elements by dimension, the innermost first
+	Nb     [4]uintptr // strides in bytes
+}
+
+// Tensor is a tensor of a context (memory ggml owns; nil for none).
+type Tensor = *TensorHeader
+
 // Handles of ggml's objects.
 type (
 	Context uintptr
-	Tensor  uintptr
 	Graph   uintptr
 	Backend uintptr
 	Buffer  uintptr
@@ -56,6 +69,7 @@ type initParams struct {
 // Lib is the loaded libraries' functions.
 type Lib struct {
 	Dir string
+	ops
 
 	init            func(*initParams) Context
 	free            func(Context)
@@ -154,6 +168,9 @@ func load(dir string) (*Lib, error) {
 		if err := b.lib.Bind(b.fptr, b.name); err != nil {
 			return nil, fmt.Errorf("ggml: %w", err)
 		}
+	}
+	if err := l.ops.bind(base); err != nil {
+		return nil, err
 	}
 	return l, nil
 }

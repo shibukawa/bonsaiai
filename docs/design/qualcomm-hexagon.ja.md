@@ -56,7 +56,7 @@ BonsaiAI のエンジン (Go)
 | 段 | 中身 | 済みの条件 |
 |---|---|---|
 | M0 | `internal/ggml`: purego のバインディング、HTP0 で Q4_0 の行列積 | 済み (aaace62d): 誤差 0.5〜1.2 %、重みの読み 58.8 GB/s |
-| M1a | 上の演算を `internal/ggml` に、`ggml_tensor` の欄 (ne、nb はオフセット 16 と 48) | 各演算を HTP0 と CPU のデバイスで比べる |
+| M1a | 上の演算を `internal/ggml` に、`ggml_tensor` の欄 (ne、nb はオフセット 16 と 48) | 済み: 各演算を HTP0 と CPU のデバイスで比べ、相対誤差 0〜0.4 % (`TestOpsHexagon`) |
 | M1b | `internal/llm/ggmldec.Q35`: GGUF (結合なしで変換) を HTP のバッファに (トークンの埋め込みはホストのバッファ)、f16 の KV キャッシュと畳み込み/再帰の状態のテンソル、N 行のグラフ、最後の行か全行 (下書きの確かめ) のロジット | プロンプトを読んで生成できる |
 | M1c | 数値 | 同じグラフを CPU のデバイスと HTP0 で比べる。貪欲のトークンが CPU の llama.cpp b13041 と同じ。`qwen35` の fp64 の参照 (`qwen35_test.go`) との KL |
 | M1d | 速さと電力 | プリフィルと生成が GenieX の数字 (4793 / 33.7 tok/s) に届く、Energy Meter の各レールつき |
