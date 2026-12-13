@@ -1,0 +1,81 @@
+# Qualcomm: Hexagon バックエンド (GenieX / llama.cpp)
+
+[English](qualcomm-hexagon.md)
+
+Qualcomm の GenieX にある Microsoft 署名つきの DSP のバンドルを使い、一部のモデルを llama.cpp の ggml-hexagon バックエンドで動かす計画。QNN ([Qualcomm](qualcomm.ja.md)) と並べて使う。2026-12-13 に書いた。下の「Hexagon バックエンド」はこの経路のこと。
+
+## 目的と方針
+
+- **まず Qualcomm 自身の速さに届かせる。** Qualcomm の Qwen3.5-4B は GenieX で、Snapdragon X2 Elite でプリフィル 2122 tok/s、生成 30.6 tok/s。BonsaiAI の FrogNano-4B は QNN で 390 と 22〜26。品質の確認 (KL、agentbench) は速さに届いてから。
+- **利用者が追加で入れるものはなし。** NPU ドライバにある `libcdsprpc.dll` 以外は、すべて BonsaiAI に同梱する。
+- **QNN は残す。** 実行系はモデルごとに model-recipes.yaml で選ぶ (AMD の IRON と FastFlowLM と同じ)。Hexagon バックエンドが使えないときは QNN に戻る。
+- **測らずに切り替えない。** 各モデルは QNN との A/B のあとでだけ移す。
+
+## なぜ署名つきのバンドルか
+
+Windows は DSP のコードを Microsoft 署名のカタログを通してしか読み込まない (Code Integrity、FastRPC を通して確かめる)。QNN は DSP のコードが署名つきの NPU ドライバに入っていて、QNN のコンテキストはデータなので、これは要らない。自前の DSP カーネルには EV 証明書を使った Hardware Dev Center の attestation 署名が要る。SignPath や Artifact Signing では足りない。そこで BonsaiAI は GenieX の署名つきのファイルをそのまま使う。Linux では署名は要らない (unsigned PD)。
+
+## 層
+
+```
+BonsaiAI のエンジン (Go)
+  └ ggml のモデルグラフの組み立て (新規: 既存のアーキテクチャごとのコードを移す)
+      └ ggml + ggml-hexagon のホスト DLL (GenieX が固定している llama.cpp のコミットから自前でビルド、purego で呼ぶ)
+          └ libcdsprpc.dll (FastRPC、利用者の NPU ドライバにある)
+              └ DSP のファイル 6 つ: libggml-htp-v73/75/79/81/85.so + libggml-htp.cat (GenieX の署名つきバンドルからそのまま)
+モデル: GGUF、全 NPU 世代で 1 つのパッケージ (BonsaiAI 自身の変換、NAS/HF に置く)
+```
+
+## 段階
+
+### P0: 実現できるかの確認
+
+1. GenieX v0.13.0 の SDK の zip を新しい空のフォルダに展開する。署名つきのバンドルがテスト署名なしで読み込めるかを確かめる。次に、書き換えた `.so` が拒まれることを確かめ、どこで検査されるかを見る。
+2. 公開の Qwen3.5-4B の GGUF と GenieX 自身の道具で、この機械 (v81) で Qualcomm の数字を再現する。
+3. FrogNano-4B を自分で GGUF の Q4_0 に変換し、プリフィルと生成を QNN (6.4 秒と 22〜26 tok/s) と比べ、メモリも測る。Q8_0 も測る。
+4. どの演算が DSP で動くかを確かめる。知る限り行列のカーネルが取るのは Q4_0、Q8_0、MXFP4 (と F16/F32) で、ほかの型は CPU に落ちる。FrogNano のデルタ則の層と MTP の頭も CPU に落ちてはいけない。落ちるとプリフィルの得が消える。
+5. ライセンス: GenieX (BSD-3)、llama.cpp (MIT)、ホスト側のビルドに要る Hexagon SDK (生成されるスタブとヘッダの条件)、NOTICE の中身。
+
+**進む条件:** バンドルがテスト署名なしで読み込め、FrogNano が QNN よりプリフィルで 2 倍以上か、生成で 20 % 以上速いこと。品質はあとで、どのモデルも出す前に測る。
+
+### P1: 実行系への組み込み
+
+- 経路 ② (自前の ggml グラフ) は BonsaiAI の MTP の下書き、プロンプトの保存、長い文脈の扱いを残せる。経路 ① (llama.cpp の高水準 API) は早く出せるが、それらが置き換わる。間の道として、FrogNano をまず ① で出し、あとで ② に移す手もある。P0 のあとで決める。
+- ホスト DLL (windows/arm64) を CI でビルドし、GenieX のリリースの llama.cpp の SHA に固定する。
+- 署名つきの DSP のファイル 6 つを GenieX の SDK の zip から SHA-256 で取る (BonsaiAI がすでに Qualcomm の SDK の zip から QAIRT を取っているのと同じ)。
+- Go のバインディング (purego)、NPU 世代の判別 (v73〜v85 の選択)、バッファの管理、足りない演算の CPU への退避。
+
+### P2: パッケージ
+
+- `bonsaiai-dev models package MODEL/hexagon`: HF のチェックポイント → GGUF (`internal/gguf` の上の Go の書き出しか、固定した版の llama.cpp の変換器) → Q4_0 (か Q8_0) に量子化、校正用の文章からの importance matrix つき → NAS/HF。
+- 1 つのパッケージで全 NPU 世代に使え、QAIRT もアーキテクチャごとのコンパイルも要らない。
+- models.yaml: 実行系の選択と、Hexagon バックエンドのメモリとダウンロードの大きさ。
+
+### P3: モデルを波に分けて移す
+
+各波で QNN と A/B (速さ、メモリ、そのあと品質) をしてから、レシピを切り替える。
+
+| 波 | モデル | メモ |
+|---|---|---|
+| 1 | FrogNano-4B、LFM3-1.7B、Gemma 4 E2B、PLaMo 3 Translate (0.8B / 2B / 8B)、d1-2B | llama.cpp がアーキテクチャを知っていて、カーネルが演算をまかなう |
+| 2 | gpt-oss-20b、PLaMo-Embedding-1B、SigLIP2、Whisper | attention sink (gpt-oss) と双方向の注意 (埋め込み) を確かめる |
+| 3 | LFM3-VL / Audio / Omni と d1-Omni のエンコーダ、Cohere Transcribe、RTMDet/RTMO、PP-OCR、画像の DiT、深度のモデル | 足りない演算 (転置畳み込み、GroupNorm、SIN/COS、HARDSWISH) は分解するか CPU で |
+| 当面なし | Qwen4-35B-A3B (Qualcomm 自身の NPU の数字が上回らない)、YuNet / swift-f0 / basic-pitch (小さすぎて得がない)、bekko (CPU) | QNN か CPU のまま |
+
+### P4: 運用
+
+- GenieX のリリースに追従する: SDK の zip の固定とホスト DLL を同じコミットに上げ、回帰のセット (Hexagon バックエンドのモデルの速さと品質) を流し直す。
+- バンドルが Microsoft 署名でないリリース (GenieX は `-selfsigned` と付ける) には上げない。
+- Linux はあとで: 署名が要らないので、同じバンドルをそのまま使える。
+
+## 危険
+
+- **版の固定:** ホスト側は署名つきの DSP ライブラリと同じ llama.cpp のコミットでなければならず、両者の間のメッセージの形式は llama.cpp の内部のもの。
+- **カーネルは変えられない。** 変えるには自前の Microsoft 署名が要る。
+- **v73 (Snapdragon X) は未確認:** ここにはその機械がなく、今の `qnn-v73` のパッケージもどれも動かしていない。
+- **ホストのビルドに Hexagon SDK が要る:** 条件は P0 で確かめる。
+- **この機械の測定の揺れ:** 再起動、最高のパフォーマンスの電源モード、A/B を交互に。
+
+## 結果
+
+(P0 の結果をここに書く。)

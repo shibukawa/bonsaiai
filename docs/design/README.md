@@ -53,6 +53,7 @@ decisions. History stays in git.
 | [apple-coreai.md](apple-coreai.md) | The Core AI backend (macOS 27): MIL to `.aimodel`, two-function `.aimodel`, cache, prebuilt programs on Apple, NE compile, Core AI pitfalls |
 | [intel.md](intel.md) | Intel's NPU: Level Zero, OpenVINO IR, limits, residency |
 | [qualcomm.md](qualcomm.md) | Qualcomm's Hexagon NPU (QNN, HTP): what HNRD takes and refuses, the HTP's fast and slow operations, numerical traps, the lowering's rules, runtime settings, power, measuring tools |
+| [qualcomm-hexagon.md](qualcomm-hexagon.md) | Plan for the Hexagon backend (GenieX's signed DSP bundle + llama.cpp's ggml-hexagon) next to QNN: why signing matters, layers, phases, the models to move, risks |
 | [amd.md](amd.md) | AMD XDNA: the amdxdna driver, ioctl, ERT, xrtshim and Windows, NPU1, the IRON infrastructure and kernels all models share, power |
 | [amd-llm.md](amd-llm.md) | Language models on AMD's NPU through IRON: dense models, multimodal towers, prompt and decode programs, AMD weight formats |
 | [amd-flm.md](amd-flm.md) | Comparison with FastFlowLM (AMD's LLM runner): speed on the same models, resident arrays, submission counts, routing on the device, weight layout, read bandwidth, what BonsaiAI should adopt |
