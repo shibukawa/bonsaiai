@@ -493,6 +493,7 @@ models:
         apple: 00e3a1494c93167c057f029c01c97a947e1430b7
         qnn-v73: 413478ef48c5289d26012e0aae9656670de62e62
         qnn-v81: 413478ef48c5289d26012e0aae9656670de62e62
+        ggml-hexagon: 8b650054c43ff0216f47b22d34e787ff309bea2e
     exports:
       coreai:
         chat/M1: qwen35-r2-lut6-mlp.gate_proj.lut4-mlp.up_proj.lut4-embed_tokens.lut6r-h-rot-p8192-c262144-sr-q8.coreai/v1 sha256:da0de8a1535b351f6cf15bbebf9b69e833a4d36fc66487f8eecb99afe7960ffb
