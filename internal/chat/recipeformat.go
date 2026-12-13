@@ -128,6 +128,11 @@ func RecipeFingerprint(name, backend string) string {
 	by := cmp.Or(m.Recipe, m.Name)
 	switch {
 	case backend == llm.BackendQNN:
+		if f.QualcommGGMLOf(by) != nil && GGMLHere() {
+			// ggml's graphs from the ggml-hexagon package: a record prepared for QNN's packages
+			// is prepared again (and one for ggml's where they cannot run)
+			return "ggml:" + f.GGMLFingerprint(by)
+		}
 		return f.QualcommFingerprint(by)
 	case backend == llm.BackendIntel:
 		b, _ := json.Marshal(f.IntelConvertOf(by)) // a map's keys in order

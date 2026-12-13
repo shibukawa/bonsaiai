@@ -22,6 +22,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/mem"
@@ -370,6 +371,18 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.SetValue("backend", e.NPU.Device)
 		f.SetValue(chat.ValueGiven, "true") // not of the recipe: chat.CurrentRecipe leaves them
 		return f, nil
+	}
+	if e.NPU.Vendor == "qualcomm" && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
+		// a model its recipe runs on ggml's graphs on the HTP (qualcomm.ggml): its ggml-hexagon
+		// package, here or from the sources; else its QNN packages below
+		if dir, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
+			f.Set("ggml", dir)
+			f.SetValue("name", e.Base.Name)
+			f.SetValue("backend", llm.BackendQNN)
+			f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.CurrentRecipe
+			return f, nil
+		}
+		fmt.Fprintf(cmp.Or[io.Writer](e.Log, io.Discard), "%s: no package for ggml's graphs on the HTP here or in the sources: its QNN packages\n", e.Base.Name)
 	}
 	if e.NPU.AMD() {
 		// AMD's NPU runs an export of IRON instead of the programs of the other NPUs: that of

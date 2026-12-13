@@ -5,7 +5,9 @@
 # usage: python convert_nofuse.py LLAMA_CPP_DIR CONVERT_HF_TO_GGUF_ARGS...
 import sys
 
-sys.path.insert(0, sys.argv.pop(1))  # the llama.cpp source at the recipe's commit
+src = sys.argv.pop(1)  # the llama.cpp source at the recipe's commit
+sys.path.insert(0, src)
+sys.path.insert(0, src + "/gguf-py")  # its gguf package, not one installed
 import convert_hf_to_gguf  # noqa: E402
 from conversion import qwen  # noqa: E402
 

@@ -146,3 +146,18 @@ func loadGGML35(ctx context.Context, c Config) (*Engine, error) {
 	}
 	return e, nil
 }
+
+// GGMLHere reports whether ggml's graphs can run here: ggml's libraries are found (ggml.EnvDir in
+// development) and BONSAIAI_DEV does not say ggml=off. A model whose recipe runs it on them
+// (qualcomm.ggml) runs on QNN where they cannot.
+func GGMLHere() bool {
+	if devenv.Value("ggml") == "off" {
+		return false
+	}
+	dir := os.Getenv(ggml.EnvDir)
+	if dir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, "libggml-htp.cat"))
+	return err == nil
+}

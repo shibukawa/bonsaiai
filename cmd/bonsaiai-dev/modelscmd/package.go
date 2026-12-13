@@ -194,6 +194,12 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 			if ts, err = qnnTargets(m, target); err != nil {
 				return nil, fmt.Errorf("%s: %w", s, err)
 			}
+		case target == cache.GGMLHexagonTarget:
+			// a package for ggml's graphs on the HTP, one for every generation (qualcomm.ggml)
+			if chat.GGMLRecipeOf(m) == nil {
+				return nil, fmt.Errorf("%s: no qualcomm.ggml in its recipe (model-recipes.yaml)", s)
+			}
+			ts = []string{target}
 		case recipe.GenerationOf(target) != "":
 			// an export for AMD's NPU of a generation: one its recipe makes, and bonsaiai runs
 			if err := amdGeneration(m, recipe.GenerationOf(target)); err != nil {
@@ -231,6 +237,10 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 				} else if qts, err := qnnTargets(m, cache.QNNTarget); err == nil {
 					ts = append(ts, qts...)
 				}
+			}
+			// its package for ggml's graphs on the HTP, when its recipe runs it there (qualcomm.ggml)
+			if chat.GGMLRecipeOf(m) != nil {
+				ts = append(ts, cache.GGMLHexagonTarget)
 			}
 			// and what its recipe makes: the exports for AMD's NPU of its generations (but
 			// on a Mac, which has no IRON)
@@ -315,6 +325,31 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 	log := console.Log(os.Stderr)
 	var out []prepared
 	for _, j := range jobs {
+		if j.target == cache.GGMLHexagonTarget {
+			// a GGUF converted and quantized by llama.cpp's tools (chat.MakeGGMLPackage), or with
+			// nothing converted, taken from the sources
+			start := time.Now()
+			var f airole.Files
+			if missing != nil {
+				dir, ok := chat.GGMLPackageOf(ctx, j.model, log)
+				if !ok {
+					fmt.Fprintf(os.Stderr, "%s (%s): not in the sources\n", j.model.Name, j.target)
+					*missing = append(*missing, j.model.Name+" ("+j.target+")")
+					continue
+				}
+				f.Set("ggml", dir)
+			} else {
+				fmt.Fprintf(os.Stderr, "%s: making its package for %s\n", j.model.Name, j.target)
+				dir, err := chat.MakeGGMLPackage(ctx, j.model, log)
+				if err != nil {
+					return out, fmt.Errorf("%s (%s): %w", j.model.Name, j.target, err)
+				}
+				f.Set("ggml", dir)
+				fmt.Fprintf(os.Stderr, "%s: ready for %s in %s\n", j.model.Name, j.target, time.Since(start).Round(time.Second))
+			}
+			out = append(out, prepared{j, f, ""})
+			continue
+		}
 		if recipe.GenerationOf(j.target) != "" && j.model.Kind == chat.KindChat {
 			// IRON's exports of chat models, every form of their recipe (sourcescmd.AMDForms), for
 			// the generation of the target (another than this machine's: cross-built, as IRON
