@@ -31,6 +31,7 @@ export default defineConfig({
           items: [
             { autogenerate: { directory: "architecture" } },
             { label: "Models", translations: { ja: "モデル" }, slug: "models" },
+            { label: "Performance", translations: { ja: "性能の参考値" }, slug: "performance" },
           ],
         },
         {
