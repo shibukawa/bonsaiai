@@ -1116,6 +1116,10 @@ models:
       # a Chinese full stop a comma; docs/design/audio-models.md). No version: compiled on the
       # device, not packaged
       convert: {format: int8}
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.Cohere), QNN's
+      # programs kept as the fallback. 1: Q8_0, written by ggmldec.WriteCohereGGUF (llama.cpp's
+      # converter takes no Cohere Transcribe), the batch norms folded into the depthwise kernels
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
   cohere-transcribe-2.0-nano: *cohere-transcribe
   whisper-large-v3-turbo:
     qualcomm:
