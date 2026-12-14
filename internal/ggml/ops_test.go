@@ -237,3 +237,89 @@ func TestOpsHexagon(t *testing.T) {
 		})
 	}
 }
+
+// LFM3-1.7B's shapes and the ops FrogNano's graphs do not have.
+const (
+	lHidden  = 2048
+	lHeads   = 16
+	lKVHeads = 4
+	lHeadDim = 128
+	lConvL   = 7
+)
+
+func TestOpsHexagonLFM3(t *testing.T) {
+	r := rand.New(rand.NewPCG(9, 10))
+	for _, rows := range []int{1, 2, 5, 64} {
+		pos := make([]int32, rows)
+		for i := range pos {
+			pos[i] = int32(300 + i)
+		}
+		for _, factors := range []bool{false, true} {
+			t.Run("rope_ext", func(t *testing.T) {
+				a := randF32(r, lHeadDim*lHeads*rows, 1)
+				ff := make([]float32, lHeadDim/2)
+				for i := range ff {
+					ff[i] = 1
+					if i >= lHeadDim/4 {
+						ff[i] = 1e30
+					}
+				}
+				rope := &Rope{Dims: lHeadDim, Mode: RopeNeoX, CtxOrig: 262144,
+					FreqBase: 1e6, FreqScale: 1, ExtFactor: 0, AttnFactor: 1, BetaFast: 32, BetaSlow: 1}
+				compare(t, "rope_ext", 0.01, func(c *Ctx, in func(Tensor, any) Tensor) Tensor {
+					x := in(c.New3D(F32, lHeadDim, lHeads, int64(rows)), a)
+					p := in(c.New1D(I32, int64(rows)), pos)
+					var f Tensor
+					if factors {
+						f = in(c.New1D(F32, lHeadDim/2), ff)
+					}
+					return c.RopeExt(x, p, f, rope)
+				})
+			})
+		}
+		t.Run("gate", func(t *testing.T) {
+			o, g := randF32(r, lHeadDim*lHeads*rows, 1), randF32(r, lHeads*rows, 1)
+			compare(t, "gate", 0.01, func(c *Ctx, in func(Tensor, any) Tensor) Tensor {
+				x := in(c.New3D(F32, lHeadDim, lHeads, int64(rows)), o)
+				s := c.Sigmoid(in(c.New2D(F32, lHeads, int64(rows)), g))
+				return c.Mul(x, c.Reshape3D(s, 1, lHeads, int64(rows)))
+			})
+		})
+		t.Run("short_conv", func(t *testing.T) {
+			bcx, st := randF32(r, 3*lHidden*rows, 1), randF32(r, (lConvL-1)*lHidden, 1)
+			k := randF32(r, lConvL*lHidden, 0.5)
+			compare(t, "short_conv", 0.01, func(c *Ctx, in func(Tensor, any) Tensor) Tensor {
+				n, h := int64(rows), int64(lHidden)
+				x := in(c.New2D(F32, 3*h, n), bcx)
+				states := in(c.New3D(F32, lConvL-1, h, 1), st)
+				w := in(c.New2D(F32, lConvL, h), k)
+				bg := c.View2D(x, h, n, x.Nb[1], 0)
+				cg := c.View2D(x, h, n, x.Nb[1], 4*uintptr(h))
+				xv := c.View2D(x, h, n, x.Nb[1], 8*uintptr(h))
+				bx := c.Transpose(c.Reshape3D(c.Cont(c.Mul(bg, xv)), h, n, 1))
+				conv := c.SSMConv(c.Concat(states, bx, 0), w)
+				return c.Mul(cg, c.Reshape2D(conv, h, n))
+			})
+		})
+		t.Run("flash_attn", func(t *testing.T) {
+			const kv = 256
+			q := randF32(r, lHeadDim*rows*lHeads, 1)
+			k, v := randF16(r, lHeadDim*kv*lKVHeads, 1), randF16(r, lHeadDim*kv*lKVHeads, 1)
+			mask := make([]uint16, kv*rows)
+			for i := range rows {
+				for j := range kv {
+					if j > 100+i {
+						mask[i*kv+j] = 0xfc00
+					}
+				}
+			}
+			compare(t, "flash_attn", 0.02, func(c *Ctx, in func(Tensor, any) Tensor) Tensor {
+				qt := in(c.New3D(F32, lHeadDim, lHeads, int64(rows)), q)
+				kt := in(c.New3D(F16, lHeadDim, lKVHeads, kv), k)
+				vt := in(c.New3D(F16, lHeadDim, lKVHeads, kv), v)
+				mt := in(c.New2D(F16, kv, int64(rows)), mask)
+				return c.FlashAttn(c.Permute(qt, 0, 2, 1, 3), c.Permute(kt, 0, 2, 1, 3), c.Permute(vt, 0, 2, 1, 3), mt, 1/float32(math.Sqrt(lHeadDim)))
+			})
+		})
+	}
+}

@@ -477,9 +477,10 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 		Name: f.Values["name"], Backend: f.Values["backend"], CacheDir: e.Cache, Log: e.Log,
 		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off", Boost: set["boost"] == "on",
 		ExpertsPack: f.Path("experts_pack"), Drafter: f.Path("drafter"), ContextDir: f.Path("context_dir")}
-	if dir := devenv.Value("ggml"); dir != "" && e.NPU.Vendor == "qualcomm" {
+	if dir := devenv.Value("ggml"); dir != "" && dir != "off" && e.NPU.Vendor == "qualcomm" {
 		// in development, whatever was prepared: a folder of a GGUF for ggml's graphs on the HTP
-		// (chat.Config.GGML, docs/design/qualcomm-hexagon.md), BONSAIAI_DEV=ggml=DIR
+		// (chat.Config.GGML, docs/design/qualcomm-hexagon.md), BONSAIAI_DEV=ggml=DIR (ggml=off:
+		// QNN's packages, chat.GGMLHere)
 		c = chat.Config{GGML: dir, Name: c.Name, Log: c.Log, PromptDir: c.PromptDir, Idle: c.Idle, CacheDir: c.CacheDir}
 	}
 	kv, err := decode.ParseKVFormat(cmp.Or(set["kv"], f.Values["kv"]))

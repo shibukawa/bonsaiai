@@ -10,27 +10,59 @@ import (
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/ggml"
+	"github.com/shibukawa/bonsaiai/internal/gguf"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/ggmldec"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
-// A dense Qwen3.5 on ggml's graphs BonsaiAI builds (internal/llm/ggmldec) runs as an flmSession:
-// the sequence's keys and values by position and its Gated DeltaNet states, as AMD FastFlowLM's
-// overlays hold them.
-var _ flmLM = (*ggmldec.Q35)(nil)
+// A model on ggml's graphs BonsaiAI builds (internal/llm/ggmldec) runs as an flmSession: the
+// sequence's keys and values by position and its recurrent states (a dense Qwen3.5's Gated
+// DeltaNet's, LFM3's short convolutions' windows), as AMD FastFlowLM's overlays hold them.
+var (
+	_ ggmlLM = (*ggmldec.Q35)(nil)
+	_ ggmlLM = (*ggmldec.LFM3)(nil)
+)
+
+// ggmlLM is a model of ggmldec.
+type ggmlLM interface {
+	flmLM
+	Context() int
+	HasMTP() bool
+	Close()
+}
 
 // GGMLFile is the model's file in a Config.GGML folder.
 const GGMLFile = "model.gguf"
 
 // ggmlContext is the positions the cache holds (BONSAIAI_DEV=ggml.context=N): 32 KB a position
-// for FrogNano-4B's 8 attention layers, 1 GiB at 32768.
+// for FrogNano-4B's 8 attention layers, 1 GiB at 32768; 22.5 KB for LFM3-1.7B's 11, 0.7 GiB.
 const ggmlContext = 32768
 
 type ggmlModel struct {
-	m  *ggmldec.Q35
+	m  ggmlLM
 	l  *ggml.Lib
 	be ggml.Backend
+}
+
+// openGGML loads the GGUF at path onto be as its architecture's graphs, and returns the
+// architecture (its chat format's: TemplateFor).
+func openGGML(l *ggml.Lib, be ggml.Backend, path string, n int) (ggmlLM, string, error) {
+	f, err := gguf.Open(path)
+	if err != nil {
+		return nil, "", err
+	}
+	arch := f.String("general.architecture")
+	f.Close()
+	switch arch {
+	case "qwen35":
+		m, err := ggmldec.OpenQ35(l, be, path, n)
+		return m, arch, err
+	case "lfm3":
+		m, err := ggmldec.OpenLFM3(l, be, path, n)
+		return m, arch, err
+	}
+	return nil, "", fmt.Errorf("chat: %s: no graphs of ggml for architecture %q (internal/llm/ggmldec)", path, arch)
 }
 
 func (g *ggmlModel) Close() {
@@ -38,8 +70,9 @@ func (g *ggmlModel) Close() {
 	g.l.Close(g.be)
 }
 
-// loadGGML35 loads a dense Qwen3.5's GGUF (converted with the merges off) at c.GGML onto the HTP.
-func loadGGML35(ctx context.Context, c Config) (*Engine, error) {
+// loadGGML loads the GGUF at c.GGML (a dense Qwen3.5's converted with the merges off, or an
+// LFM3's) onto the HTP.
+func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 	logf := func(format string, args ...any) {
 		if c.Log != nil {
 			fmt.Fprintf(c.Log, format+"\n", args...)
@@ -68,7 +101,7 @@ func loadGGML35(ctx context.Context, c Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := ggmldec.OpenQ35(l, be, path, n)
+	m, arch, err := openGGML(l, be, path, n)
 	if err != nil {
 		l.Close(be)
 		return nil, err
@@ -77,7 +110,7 @@ func loadGGML35(ctx context.Context, c Config) (*Engine, error) {
 	e := &Engine{Stops: map[int32]bool{}, emb: map[int32][]float32{}, nextID: -1, log: c.Log,
 		idle: c.Idle, devName: device, hx: hx}
 	e.Name = name
-	if e.Template, err = TemplateFor("qwen35"); err != nil {
+	if e.Template, err = TemplateFor(arch); err != nil {
 		e.Close()
 		return nil, err
 	}
@@ -120,11 +153,11 @@ func loadGGML35(ctx context.Context, c Config) (*Engine, error) {
 		// the multi-token prediction layer's drafts only when asked (BONSAIAI_DEV=ggml.mtp=1): on
 		// HTP0 a check of 2 rows costs 1.4 steps, of 4 rows 2, and the layer's head reads the whole
 		// output layer a draft, so they do not pay yet (docs/design/qualcomm-hexagon.md, M2c)
-		if m.HasMTP() && devenv.Value("ggml.mtp") == "1" {
+		if q, ok := m.(*ggmldec.Q35); ok && q.HasMTP() && devenv.Value("ggml.mtp") == "1" {
 			if v, err := strconv.Atoi(devenv.Value("ggml.mtp.drafts")); err == nil {
-				m.SetMTPDrafts(v)
+				q.SetMTPDrafts(v)
 			}
-			if err := m.UseMTP(); err != nil {
+			if err := q.UseMTP(); err != nil {
 				logf("no multi-token prediction drafts: %v", err)
 			} else {
 				// the prompt's drafts where they match, else the layer's (flmSession.draft, its gate)

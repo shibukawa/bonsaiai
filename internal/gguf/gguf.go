@@ -161,9 +161,18 @@ func (r *reader) value(t uint32) any {
 			}
 			return out
 		}
+		// numbers, booleans as 1 and 0
 		out := make([]float64, 0, min(n, 1<<20))
 		for i := uint64(0); i < n && r.err == nil; i++ {
-			v, _ := r.value(et).(float64)
+			var v float64
+			switch x := r.value(et).(type) {
+			case float64:
+				v = x
+			case bool:
+				if x {
+					v = 1
+				}
+			}
 			out = append(out, v)
 		}
 		return out

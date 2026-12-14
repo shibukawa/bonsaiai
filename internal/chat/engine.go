@@ -186,7 +186,7 @@ type Engine struct {
 	// flm is a dense Qwen3.5's export for AMD FastFlowLM's overlays (Config.IRON holding
 	// flmdec.Q35File, loadFLM35); nil for none
 	flm *flmModel
-	// hx is a model on ggml's graphs (Config.GGML, loadGGML35); nil for none
+	// hx is a model on ggml's graphs (Config.GGML, loadGGML); nil for none
 	hx *ggmlModel
 	// irUsage counts the experts an IRON mixture of experts runs, added to the files irUsageTo
 	// (Config.Experts.Usage, BONSAIAI_DEV's moe.usage=FILE) when the engine closes
@@ -333,7 +333,7 @@ func (q *seq) reach(prompt []int32) (int, *mark) {
 // Load loads the model.
 func Load(ctx context.Context, c Config) (*Engine, error) {
 	if c.GGML != "" {
-		return loadGGML35(ctx, c)
+		return loadGGML(ctx, c)
 	}
 	if c.IRON != "" {
 		if ex, ok, err := flmdec.ReadF35Export(c.IRON); err != nil {

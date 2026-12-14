@@ -417,6 +417,14 @@ models:
       version: 3
       # the HTP's integer path (moved from the code, llm.GraphNPU's formats of architectures)
       convert: {format: int8}
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), QNN's packages kept
+      # as the fallback. LFM3 is sensitive to 4 bit weights: decoding 320 tokens of text on HTP0
+      # (Snapdragon X2 Plus, 2026-12-14), the mean KL against the BF16 GGUF was 0.25 in Q4_0 (70-73
+      # tokens/s), 0.002 in Q8_0 (45-47), 0.064 in Q8_0 with the MLP's up and gate in Q4_0 (about
+      # 55; QNN's int8 42-44)
+      # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's), ffn_up and ffn_gate Q4_0 (the user's pick,
+      # 2026-12-14)
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       # drafter: Lottolabs' block drafter (internal/llm/lfm3dflash, internal/chat/dflashbuild.go): 3
