@@ -15,14 +15,15 @@ Prefill is reading the prompt; decode is writing the answer. Both in tokens a se
 
 | Model | M1 | M2 / M3 | Ryzen AI 9 365 | Snapdragon X2 Plus |
 |---|---|---|---|---|
-| LFM3-1.7B | about 40 | 65 on an M3 (52 without the block drafter) | 17 | about 46 |
-| Gemma 4 E2B | 24.0–24.5 | 53 on an M3 (35 without the block drafter) | 9.3–9.7 | 31 |
-| PLaMo 3 Translate 0.8B | 38–44 | | about 22 | 57–66 |
-| FrogNano-4B (code) | 18.1–18.5 | 21.6–25.9 on an M2 | 20.5 (62 on an edit, with drafts from the prompt) | 22–26 |
-| Qwen4-35B-A3B, 16 GB | 9.8–10.7 | | 5.5 | |
+| LFM3-1.7B | about 40 | 65 on an M3 (52 without the block drafter) | 31 | about 46 |
+| Gemma 4 E2B | 24.0–24.5 | 53 on an M3 (35 without the block drafter) | 10.8 | 31 |
+| PLaMo 3 Translate 0.8B | 38–44 | | 27 | 57–66 |
+| FrogNano-4B (code) | 18.1–18.5 | 21.6–25.9 on an M2 | 21.5–31.8 (62 on an edit, with drafts from the prompt) | 22–26 |
+| Qwen4-35B-A3B, 16 GB | 9.8–10.7 | | 5.8–6.0 | |
 | Qwen4-35B-A3B, 48 GB | | | 12.7 | |
 
 - The M3's numbers are the mean over Japanese, English and code. The block drafter (DFlash-style) gains most on code; short Japanese answers are a little slower with it.
+- The Ryzen AI 9 365's column (2026-12-14): bonsaiai-chat with the prompt cache off, 150 tokens of answer to a Japanese, an English and a code request (PLaMo 3 Translate 0.8B: translations of a Japanese and an English paragraph). FrogNano-4B's range is Japanese 21.5 to English 31.8. Qwen4-35B-A3B's 16 GB row ran under a memory limit of 12 GB, its experts' file out of the page cache before each run.
 
 ### Prefill
 
@@ -30,12 +31,14 @@ The prompt's length and time in brackets.
 
 | Model | M1 | M2 | Ryzen AI 9 365 | Snapdragon X2 Plus |
 |---|---|---|---|---|
-| LFM3-1.7B | about 1300 (5508 tokens, 4.2 s) | | | about 1100 (5508 tokens, 5.0–5.2 s) |
-| Gemma 4 E2B | about 1700 (4249 tokens, 2.4–2.7 s) | | about 530 (4K tokens, 7.8 s) | about 1300 (4054 tokens, 3.2 s) |
-| FrogNano-4B | about 110 (2080 tokens, 18.7 s) | about 540 (2041 tokens, 3.8 s) | about 1650 (2048 tokens, 1.24 s) | about 390 (2512 tokens, 6.1–6.8 s) |
-| Qwen4-35B-A3B, 16 GB | about 35 (840 tokens, 24 s) | | | |
-| Qwen4-35B-A3B, 48 GB | | | about 510 (1024 tokens, 2.0 s) | |
+| LFM3-1.7B | about 1300 (5508 tokens, 4.2 s) | | about 930 (1620 tokens, 1.7–1.8 s) | about 1100 (5508 tokens, 5.0–5.2 s) |
+| Gemma 4 E2B | about 1700 (4249 tokens, 2.4–2.7 s) | | about 1600 (1649 tokens, 1.0–1.1 s) | about 1300 (4054 tokens, 3.2 s) |
+| PLaMo 3 Translate 0.8B | | | about 2000 (1649 tokens, 0.8 s) | |
+| FrogNano-4B | about 110 (2080 tokens, 18.7 s) | about 540 (2041 tokens, 3.8 s) | about 1100 (1560 tokens, 1.4 s) | about 390 (2512 tokens, 6.1–6.8 s) |
+| Qwen4-35B-A3B, 16 GB | about 35 (840 tokens, 24 s) | | about 38 (1572 tokens, 41–42 s) | |
+| Qwen4-35B-A3B, 48 GB | | | about 210 (1572 tokens, 7.4–7.5 s) | |
 
+- The Ryzen AI 9 365's prompts: the first 9000 characters of the repository's README in English, with a request to summarize them (PLaMo 3 Translate 0.8B: the text alone, to translate).
 - FrogNano-4B on an M1 has no program of its own for prompts (it would not fit beside the one that generates) and reads them with the generating one.
 - Qwen4-35B-A3B's experts run on the CPU on a Mac, so its prompts are bound by the CPU there.
 - Qwen4-35B-A3B from 48 GB and FrogNano-4B run on AMD FastFlowLM's overlays on AMD (Powered by [FastFlowLM](https://github.com/ROCm/FastFlowLM)).
