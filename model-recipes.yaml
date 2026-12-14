@@ -696,6 +696,11 @@ models:
       # the routers in fp16. Half the fp16 weights (4.5 GB of the two programs): the HTP maps
       # them where fp16 was at the edge of what it maps. No version: its packages are not made yet
       convert: {format: int8, format_for: [mlp.router=fp16]}
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.GptOss): the
+      # whole model on the HTP. 1: llama-quantize's MXFP4_MOE (the checkpoint's MXFP4 experts as
+      # they are, llama.cpp's converter repacking them; the rest Q8_0); a cache of 32768 positions
+      # (48 KB a position)
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: mxfp4_moe, context: 32768}
   Qwen4-35B-A3B:
     apple:
       # the weights' formats and the tables' fitting: those Qwen3.6-35B-A3B had (out of the catalog since 2026-12-06)

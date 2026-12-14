@@ -462,6 +462,11 @@ func (b *dBuilder) attend(il int, q, k, v ggml.Tensor, hd, nkv int64) ggml.Tenso
 // attendScaled is attend with the scores scaled by scale. A layer that reads another's cache
 // (shape.KVFrom) takes nil k and v and writes nothing; its q may be the call's last rows alone.
 func (b *dBuilder) attendScaled(il int, q, k, v ggml.Tensor, hd, nkv int64, scale float32) ggml.Tensor {
+	return b.attendSinks(il, q, k, v, hd, nkv, scale, nil)
+}
+
+// attendSinks is attendScaled with a learned sink a head (gpt-oss's; nil for none).
+func (b *dBuilder) attendSinks(il int, q, k, v ggml.Tensor, hd, nkv int64, scale float32, sinks ggml.Tensor) ggml.Tensor {
 	c, n, l := b.c, int64(b.n), b.m.l
 	var kc, vc ggml.Tensor
 	if src := b.m.sh.kvFrom(il); src >= 0 {
@@ -488,8 +493,14 @@ func (b *dBuilder) attendScaled(il int, q, k, v ggml.Tensor, hd, nkv int64, scal
 	off := uintptr(from) * f16 * uintptr(nkv)
 	kview := c.View3D(kc, hd, nkv, rows, f16, f16*uintptr(nkv), off)
 	vview := c.View3D(vc, hd, nkv, rows, f16, f16*uintptr(nkv), off)
-	o := c.FlashAttn(c.Permute(q, 0, 2, 1, 3), c.Permute(kview, 0, 2, 1, 3), c.Permute(vview, 0, 2, 1, 3),
-		mask, scale)
+	var o ggml.Tensor
+	if sinks != nil {
+		o = c.FlashAttnSinks(c.Permute(q, 0, 2, 1, 3), c.Permute(kview, 0, 2, 1, 3), c.Permute(vview, 0, 2, 1, 3),
+			mask, sinks, scale)
+	} else {
+		o = c.FlashAttn(c.Permute(q, 0, 2, 1, 3), c.Permute(kview, 0, 2, 1, 3), c.Permute(vview, 0, 2, 1, 3),
+			mask, scale)
+	}
 	return c.Reshape3D(o, hd, q.Ne[1], qn)
 }
 

@@ -70,6 +70,9 @@ func openGGML(l *ggml.Lib, be ggml.Backend, path string, n int) (ggmlLM, string,
 	case "gemma4":
 		m, err := ggmldec.OpenGemma4(l, be, path, n)
 		return m, arch, err
+	case ggmldec.GptOssArch:
+		m, err := ggmldec.OpenGptOss(l, be, path, n)
+		return m, "gptoss", err // its chat format's name (TemplateFor)
 	}
 	return nil, "", fmt.Errorf("chat: %s: no graphs of ggml for architecture %q (internal/llm/ggmldec)", path, arch)
 }
@@ -80,7 +83,7 @@ func (g *ggmlModel) Close() {
 }
 
 // loadGGML loads the GGUF at c.GGML (a dense Qwen3.5's converted with the merges off, an
-// LFM3's, a PLaMo 3's or a Gemma 4's) onto the HTP.
+// LFM3's, a PLaMo 3's, a Gemma 4's or a gpt-oss's) onto the HTP.
 func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 	logf := func(format string, args ...any) {
 		if c.Log != nil {

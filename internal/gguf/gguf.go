@@ -27,6 +27,8 @@ const (
 	Q5_K Type = 13
 	Q6_K Type = 14
 	BF16 Type = 30
+	// MXFP4 is OCP's microscaling FP4 (gpt-oss's experts): an e8m0 scale and 32 e2m1 values a block
+	MXFP4 Type = 39
 )
 
 func (t Type) String() string {
@@ -49,6 +51,8 @@ func (t Type) String() string {
 		return "Q5_K"
 	case Q6_K:
 		return "Q6_K"
+	case MXFP4:
+		return "MXFP4"
 	}
 	return fmt.Sprintf("type%d", uint32(t))
 }
@@ -66,6 +70,8 @@ func blockOf(t Type) (elems, bytes int, ok bool) {
 		return 32, 34, true
 	case Q6_K:
 		return 256, 210, true
+	case MXFP4:
+		return 32, 17, true
 	}
 	return 0, 0, false
 }
