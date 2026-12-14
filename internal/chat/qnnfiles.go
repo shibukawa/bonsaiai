@@ -102,6 +102,9 @@ func aroundQNN(r *airole.Role, e airole.PrepareEnv) (airole.Files, error) {
 	}
 	if !packing {
 		if f, ok := takeQNNFiles(e.Ctx, k, r.Name, e.Dir, e.Log); ok {
+			if f.Values["name"] == "" {
+				f.SetValue("name", e.Base.Name) // the model's, for GGMLRecordUsable
+			}
 			return f, nil
 		}
 		return r.Prepare(e)

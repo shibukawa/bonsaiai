@@ -207,31 +207,9 @@ func prepareDecide(e airole.PrepareEnv) (f airole.Files, err error) {
 	return f, nil
 }
 
-// decideUsable refuses a decision model's record whose text model is not where its recipe runs
-// it now: QNN's programs where it runs on ggml's graphs here (qualcomm.ggml and ggml's
-// libraries found), or ggml's package where they are not; prepared again, it moves. Records of
-// programs converted by hand and AMD's exports are left.
-func decideUsable(f airole.Files) error {
-	name := f.Values["name"]
-	if name == "" || f.Path("export") != "" || f.Values[chat.ValueGiven] != "" {
-		return nil
-	}
-	m, ok := chat.Lookup(name)
-	if !ok {
-		return nil
-	}
-	onGGML := f.Path("ggml") != ""
-	want := chat.GGMLRecipeOf(m) != nil && chat.GGMLHere()
-	switch {
-	case onGGML && !want:
-		return fmt.Errorf("%s was prepared for ggml's graphs, which do not run here now", name)
-	case !onGGML && want:
-		return fmt.Errorf("%s was prepared for QNN, and its recipe runs it on ggml's graphs here now", name)
-	case onGGML:
-		return chat.CurrentRecipe(f)
-	}
-	return nil
-}
+// decideUsable is chat.GGMLRecordUsable: a decision model's record moves between QNN's programs
+// and ggml's package with its recipe and ggml's libraries.
+func decideUsable(f airole.Files) error { return chat.GGMLRecordUsable(f) }
 
 func loadDecide(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
 	if dir := f.Path("export"); dir != "" {

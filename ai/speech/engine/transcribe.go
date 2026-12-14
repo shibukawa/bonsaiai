@@ -11,6 +11,7 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/speech"
 	"github.com/shibukawa/bonsaiai/ai/speech/internal/bridge"
 	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
@@ -39,6 +40,18 @@ func prepareTranscribe(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("iron", dir)
 		return f, nil
 	}
+	if e.NPU.Vendor == "qualcomm" && !cpu && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
+		// a model its recipe runs on ggml's graphs on the HTP (qualcomm.ggml): its ggml-hexagon
+		// package (model.gguf, its config, generation config and tokenizer); else QNN's below
+		if dir, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
+			f.Set("ggml", dir)
+			f.SetValue("name", e.Base.Name)
+			f.SetValue("backend", llm.BackendQNN)
+			f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.GGMLRecordUsable
+			return f, nil
+		}
+		logf(e.Log)("%s: no package for ggml's graphs on the HTP here or in the sources: its QNN packages", e.Base.Name)
+	}
 	backend := e.NPU.Format
 	if cpu {
 		backend = llm.BackendCoreML // what the CPU interpreter runs
@@ -53,6 +66,7 @@ func prepareTranscribe(e airole.PrepareEnv) (f airole.Files, err error) {
 	f.Set("cross", c.Cross)
 	f.Set("decoder", c.Decoder)
 	f.Set("weights", c.Weights)
+	f.SetValue("name", e.Base.Name) // chat.GGMLRecordUsable
 	return f, nil
 }
 
@@ -71,6 +85,8 @@ func loadTranscribe(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.C
 			return nil, err
 		}
 		t, err = transcribe.LoadIron(ctx, dev, dir)
+	} else if dir := f.Path("ggml"); dir != "" {
+		t, err = transcribe.LoadGGML(ctx, dir, "")
 	} else {
 		if !cpu {
 			if dev, _, err = llm.OpenDevice(ctx, e.NPU.Device, e.Cache, llm.AudioOptions(e.NPU.Device)...); err != nil {
