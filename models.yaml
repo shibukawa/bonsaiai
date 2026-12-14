@@ -989,8 +989,15 @@ models:
         d1-Omni-2B.amd-npu2-q4: v6 sha256:2a58578f61fec40f85f3d985fc8080d16dd4d5020af26d22311572e7c77734f3
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/d1-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     machine: 8
-    memory: 2.8
-    bytes: {amd: 2.75e9, apple: 2.62e9, qualcomm: 2.68e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-14, model-recipes.yaml qualcomm.ggml): the text model
+    # on ggml's graphs, the encoders QNN's from its QNN package: a request of 4 questions run in 0.1
+    # s (the whole command 0.3 s, the machine 4.8-8.5 J), 4 questions about a spoken clip in
+    # 0.2-0.3 s (5.8-10.7 J); the system's commit charge 3.4-3.9 GB. On QNN alone (qnn-v81, where
+    # ggml's libraries are not found): 2.1-2.2 s (18.5-20.3 J) and 2.3 s (21-22 J), 2.7 GB
+    memory: {amd: 2.8, apple: 2.8, intel: 2.8, qualcomm: 3.9}
+    # bytes: Qualcomm's the ggml-hexagon package (1.86 GB) and the QNN package its encoders come from
+    # (2.68 GB, held whole)
+    bytes: {amd: 2.75e9, apple: 2.62e9, qualcomm: 4.54e9}
     about: "Liquid AI's d1-Omni-2B: d1 with an audio encoder, questions about images and clips and questions asked as a clip"
   swift-f0:
     family: swiftf0

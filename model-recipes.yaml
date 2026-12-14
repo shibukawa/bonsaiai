@@ -1061,6 +1061,10 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: &d1omni-parts {format: int8, seqs: [512], vision_format: fp16, image: 512x512, audio_format: fp16, frames: 3000}
+      # the text model on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), as
+      # d1-2B's; the vision and audio encoders on QNN (its package's); QNN's packages kept as the
+      # fallback. 1: Q8_0 of llama.cpp b13041, with config.json and calibration.json
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); as d1-2B's,
       # and the audio encoder's format and frames
