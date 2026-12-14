@@ -22,6 +22,7 @@ import (
 var (
 	_ ggmlLM = (*ggmldec.Q35)(nil)
 	_ ggmlLM = (*ggmldec.LFM3)(nil)
+	_ ggmlLM = (*ggmldec.PLaMo3)(nil)
 )
 
 // ggmlLM is a model of ggmldec.
@@ -61,6 +62,9 @@ func openGGML(l *ggml.Lib, be ggml.Backend, path string, n int) (ggmlLM, string,
 	case "lfm3":
 		m, err := ggmldec.OpenLFM3(l, be, path, n)
 		return m, arch, err
+	case "plamo3":
+		m, err := ggmldec.OpenPLaMo3(l, be, path, n)
+		return m, arch, err
 	}
 	return nil, "", fmt.Errorf("chat: %s: no graphs of ggml for architecture %q (internal/llm/ggmldec)", path, arch)
 }
@@ -70,8 +74,8 @@ func (g *ggmlModel) Close() {
 	g.l.Close(g.be)
 }
 
-// loadGGML loads the GGUF at c.GGML (a dense Qwen3.5's converted with the merges off, or an
-// LFM3's) onto the HTP.
+// loadGGML loads the GGUF at c.GGML (a dense Qwen3.5's converted with the merges off, an LFM3's
+// or a PLaMo 3's) onto the HTP.
 func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 	logf := func(format string, args ...any) {
 		if c.Log != nil {
@@ -114,7 +118,7 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 		e.Close()
 		return nil, err
 	}
-	tok := cmp.Or(c.Tokenizer, filepath.Join(c.GGML, "tokenizer.json"))
+	tok := cmp.Or(c.Tokenizer, filepath.Join(c.GGML, ggmlTokenizerFiles(c.GGML)[0]))
 	if e.Tok, err = tokenizer.Load(tok); err != nil {
 		e.Close()
 		return nil, err
