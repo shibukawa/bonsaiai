@@ -1702,6 +1702,10 @@ models:
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.PlamoEmbed),
+      # QNN's packages where ggml's libraries are not found
+      # 1: Q8_0, written by ggmldec.WritePlamoEmbedGGUF (llama.cpp's converter takes no PlamoBiModel)
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}

@@ -695,10 +695,14 @@ models:
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 1.05 GiB on the Neural Engine and the process's
     # 0.03 GiB (bonsaiai-chat search); AMD (Ryzen AI 9 365, 2026-11-23, its export of
     # tools/amd/iron_plamo_embed.py in bf16, the graphs of 128 and 1024 tokens sharing one bank):
-    # 1.89 GiB pinned and the process's 0.08 GiB
+    # 1.89 GiB pinned and the process's 0.08 GiB. Qualcomm: ggml's graphs (a Snapdragon X2 Plus,
+    # 2026-12-14): 200 documents (19.6K characters) and 10 queries searched in 5.5-5.8 s (the
+    # machine 174-188 J), the system's commit charge 1.2 GB. On QNN (qnn-v81, where ggml's libraries
+    # are not found): 26.4-26.5 s (542-565 J), 4.1 GB
     machine: 8
-    memory: {amd: 2.1, apple: 1.4}
-    bytes: {amd: 2.14e9, apple: 1.17e9, qualcomm: 4.04e9}
+    memory: {amd: 2.1, apple: 1.4, qualcomm: 1.2}
+    # bytes: Qualcomm's the ggml-hexagon package (version 1), 1.12 GB; the QNN package 4.04 GB
+    bytes: {amd: 2.14e9, apple: 1.17e9, qualcomm: 1.12e9}
     features: [query]
     about: "Preferred Networks' Japanese sentence embeddings (2048 dimensions): search, clustering, classification"
   bekko-static-embedding-v1:
