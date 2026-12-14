@@ -200,3 +200,8 @@ Each wave: A/B against QNN (speed, memory, then quality), then switch the recipe
 
 - As LFM3-VL-2B: the text model on ggml's graphs (LFM3-1.7B's quantization, a package of 1.49 GB), the audio encoder QNN's from the model's QNN package (4.1 GB, held whole).
 - **A/B against QNN** (2 rounds of 3, `bonsaiai-chat --audio`, a spoken question of 2.8 s answered, 57 prompt tokens, 12 answered): 0.42–0.65 against 0.63–0.99 s, 57–61 against 26.9–27.9 tok/s, the machine 6.9–12.2 against 10.2–12.6 J; the commit charge 3.2–3.3 against 8.1–8.2 GB. The same answer ("The tallest mountain in Japan is Mount Fuji.").
+
+### P3 wave 3: LFM3-Omni-2B, its text model on ggml (2026-12-14, Snapdragon X2 Plus)
+
+- As LFM3-VL-2B and LFM3-Audio-2B: the text model on ggml's graphs (a package of 1.49 GB), both encoders QNN's from the model's QNN package (4.59 GB, held whole).
+- **A/B against QNN** (2 rounds of 3 of each, `bonsaiai-chat`): a spoken question of 2.8 s answered in 0.44–0.61 against 0.75–0.93 s (the machine 7.3–10.7 against 9.3–14.5 J), a picture described in 1.35–1.56 against 2.4–3.1 s (29–38 against 42–63 J), 58–60 against 26.8–28.9 tok/s; the commit charge 3.6–3.8 against 8.6–8.8 GB. The same answer to the question; the descriptions differ in their wording.
