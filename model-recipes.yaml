@@ -475,6 +475,10 @@ models:
       # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
       version: 2
+      # its text model on ggml's graphs (docs/design/qualcomm-hexagon.md, ggmldec.LFM3), the
+      # vision encoder QNN's from the package above; QNN's packages where ggml's libraries are not
+      # found. 1: LFM3-1.7B's quantization (Q8_0, the MLP's up and gate Q4_0)
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}

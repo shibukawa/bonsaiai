@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/llm"
@@ -108,7 +109,15 @@ func RecipeInt(name, repo, backend, key string, def int) int {
 // CurrentRecipe refuses a record whose model's recipe has changed since. For the Neural Engine's
 // programs of a model models.yaml pins them for, the hash of those pins instead (applePins): a
 // run of pinned exports reads no recipe, and what it takes changes with them.
-func RecipeFingerprint(name, backend string) string {
+func RecipeFingerprint(name, backend string) string { return recipeFingerprint(name, backend, true) }
+
+// ProgramsFingerprint is RecipeFingerprint of the programs a record holds: on the Hexagon NPU
+// QNN's packages' recipe even where the model's recipe runs it on ggml's graphs here, a record
+// made of QNN's packages for want of its ggml-hexagon package, which CurrentRecipe then refuses so
+// that the package is looked for again.
+func ProgramsFingerprint(name, backend string) string { return recipeFingerprint(name, backend, false) }
+
+func recipeFingerprint(name, backend string, ggmlHere bool) string {
 	if backend == "" {
 		return ""
 	}
@@ -128,7 +137,7 @@ func RecipeFingerprint(name, backend string) string {
 	by := cmp.Or(m.Recipe, m.Name)
 	switch {
 	case backend == llm.BackendQNN:
-		if f.QualcommGGMLOf(by) != nil && GGMLHere() {
+		if ggmlHere && f.QualcommGGMLOf(by) != nil && GGMLHere() {
 			// ggml's graphs from the ggml-hexagon package: a record prepared for QNN's packages
 			// is prepared again (and one for ggml's where they cannot run)
 			return "ggml:" + f.GGMLFingerprint(by)
@@ -184,7 +193,12 @@ func CurrentRecipe(f airole.Files) error {
 		return nil
 	}
 	want := RecipeFingerprint(f.Values["name"], f.Values["backend"])
-	if got := f.Values["recipe"]; got != want {
+	got := f.Values["recipe"]
+	if strings.HasPrefix(got, "ggml:") && f.Path("ggml") == "" {
+		// QNN's packages recorded under ggml's recipe (before ProgramsFingerprint)
+		return fmt.Errorf("%s was prepared for QNN, and its recipe runs it on ggml's graphs here", f.Values["name"])
+	}
+	if got != want {
 		return fmt.Errorf("the recipe of %s for %s is not the one it was prepared by", f.Values["name"], f.Values["backend"])
 	}
 	return nil

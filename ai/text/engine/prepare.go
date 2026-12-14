@@ -87,7 +87,7 @@ func prepareEmbed(e airole.PrepareEnv) (f airole.Files, err error) {
 	f.Set("tokenizer", c.Tokenizer)
 	f.SetValue("name", cmp.Or(c.Name, e.Base.Name))
 	f.SetValue("backend", c.Backend)
-	f.SetValue("recipe", chat.RecipeFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
+	f.SetValue("recipe", chat.ProgramsFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
 	return f, nil
 }
 

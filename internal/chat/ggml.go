@@ -7,13 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
+	"github.com/shibukawa/bonsaiai/internal/audio"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/ggml"
 	"github.com/shibukawa/bonsaiai/internal/gguf"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/ggmldec"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
+	"github.com/shibukawa/bonsaiai/internal/vision"
 )
 
 // A model on ggml's graphs BonsaiAI builds (internal/llm/ggmldec) runs as an flmSession: the
@@ -24,6 +27,7 @@ var (
 	_ ggmlLM = (*ggmldec.LFM3)(nil)
 	_ ggmlLM = (*ggmldec.PLaMo3)(nil)
 	_ ggmlLM = (*ggmldec.Gemma4)(nil)
+	_ ggmlLM = (*ggmldec.GptOss)(nil)
 )
 
 // ggmlLM is a model of ggmldec.
@@ -141,6 +145,12 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 			e.Stops[id] = true
 		}
 	}
+	if len(c.Vision)+len(c.Audio) > 0 {
+		if err := e.loadGGMLEncoders(ctx, c, m); err != nil {
+			e.Close()
+			return nil, err
+		}
+	}
 	e.turnStart = -1
 	if id, ok := e.Tok.ID("<|im_start|>"); ok {
 		e.turnStart = id
@@ -150,7 +160,7 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 		e.turnEnd = ids[0]
 	}
 	e.markTurns = true // its recurrent states go back only to marks
-	e.sess = &flmSession{m: m, context: n}
+	e.sess = &flmSession{m: m, context: n, media: e.vis != nil || e.aud != nil}
 	if c.PromptDir != "" {
 		var sizes []int64
 		if fi, err := os.Stat(path); err == nil {
@@ -210,4 +220,51 @@ func GGMLHere() bool {
 	}
 	_, err := os.Stat(filepath.Join(dir, "libggml-htp.cat"))
 	return err == nil
+}
+
+// loadGGMLEncoders loads a model's image and audio encoders as QNN's programs (c.Vision, c.Audio:
+// the model's QNN package's, its config.json c.ModelConfig) beside its text model on ggml's
+// graphs: their rows go into the text model for the images' and clips' ids (SetRowSource).
+func (e *Engine) loadGGMLEncoders(ctx context.Context, c Config, m ggmlLM) error {
+	rs, ok := m.(interface {
+		SetRowSource(func(int32) ([]float32, bool))
+	})
+	if !ok {
+		return fmt.Errorf("chat: %s's graphs take no images nor clips", e.Name)
+	}
+	_, model, err := llm.LoadConfig(c.ModelConfig, "")
+	if err != nil {
+		return err
+	}
+	e.model = model
+	if e.dev, _, err = llm.OpenDevice(ctx, cmp.Or(c.Backend, llm.BackendQNN), c.CacheDir); err != nil {
+		return err
+	}
+	logf := func(format string, args ...any) {
+		if c.Log != nil {
+			fmt.Fprintf(c.Log, format+"\n", args...)
+		}
+	}
+	where := func(on bool) string {
+		if on {
+			return "all on the NPU"
+		}
+		return "NOT all on the NPU"
+	}
+	if len(c.Vision) > 0 {
+		t0 := time.Now()
+		if e.vis, err = vision.Load(ctx, e.dev, filepath.Dir(c.ModelConfig), c.Vision); err != nil {
+			return err
+		}
+		logf("vision encoder for images of %v (QNN), %s, loaded in %.1fs", e.vis.Sizes(), where(e.vis.OnNPU()), time.Since(t0).Seconds())
+	}
+	if len(c.Audio) > 0 {
+		t0 := time.Now()
+		if e.aud, err = audio.Load(ctx, e.dev, filepath.Dir(c.ModelConfig), c.Audio); err != nil {
+			return err
+		}
+		logf("audio encoder for clips of up to %.0f s (QNN), %s, loaded in %.1fs", e.aud.MaxSeconds(), where(e.aud.OnNPU()), time.Since(t0).Seconds())
+	}
+	rs.SetRowSource(e.imageRow)
+	return nil
 }

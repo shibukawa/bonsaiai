@@ -225,9 +225,16 @@ models:
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.24 GiB on the Neural Engine and the process's
     # 0.25 GiB describing a picture; 2.14 + 0.23 GiB (2.6 GB) with text alone, the vision
     # encoder loaded from the start
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-14, model-recipes.yaml qualcomm.ggml): the text model
+    # on ggml's graphs (LFM3-1.7B's quantization), the vision encoder QNN's from its QNN package:
+    # an image described in 0.9-1.1 s at 58-60 tokens/s (the machine 19-27 J), the system's commit
+    # charge 3.3-4.1 GB. On QNN alone (qnn-v81, where ggml's libraries are not found): 1.6-2.2 s at
+    # 28.6-28.7 tokens/s (28-35 J), 7.9-8.2 GB
     machine: 8
-    memory: {amd: 2.6, apple: 2.7}
-    bytes: {amd: 2.76e9, apple: 2.65e9, M1: 2.72e9}
+    memory: {amd: 2.6, apple: 2.7, qualcomm: 4.1}
+    # bytes: Qualcomm's the ggml-hexagon package (1.49 GB) and the QNN package its encoder comes from
+    # (4.2 GB, held whole)
+    bytes: {amd: 2.76e9, apple: 2.65e9, M1: 2.72e9, qualcomm: 5.69e9}
     features: [tools, thinking, vision]
     about: "Liquid AI's LFM3 with a vision encoder: its text model in 8 bit tables, images of 512x512"
   LFM3-Audio-2B:
