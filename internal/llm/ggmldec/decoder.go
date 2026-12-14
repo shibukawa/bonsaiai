@@ -363,13 +363,19 @@ func (b *dBuilder) norm(x, w ggml.Tensor) ggml.Tensor {
 	return b.c.Mul(b.c.RMSNorm(x, b.m.sh.Eps), w)
 }
 
-// post is the sandwich norm w after a projection of inputs multiplied by inScale (its epsilon
-// by inScale's square), or without one the scale taken back.
-func (b *dBuilder) post(x, w ggml.Tensor) ggml.Tensor {
+// post is the sandwich norm w after a projection of inputs multiplied by inScale (postK).
+func (b *dBuilder) post(x, w ggml.Tensor) ggml.Tensor { return b.postK(x, w, inScale) }
+
+// postK is the sandwich norm w after a projection of inputs multiplied by k (its epsilon by k's
+// square), or without one the scale taken back.
+func (b *dBuilder) postK(x, w ggml.Tensor, k float32) ggml.Tensor {
 	if w == nil {
-		return b.c.Scale(x, 1.0/inScale)
+		if k == 1 {
+			return x
+		}
+		return b.c.Scale(x, 1/k)
 	}
-	return b.c.Mul(b.c.RMSNorm(x, b.m.sh.Eps*inScale*inScale), w)
+	return b.c.Mul(b.c.RMSNorm(x, b.m.sh.Eps*k*k), w)
 }
 
 // lastRows is a view of t's last k rows.
