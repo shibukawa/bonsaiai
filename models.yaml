@@ -194,7 +194,7 @@ models:
     # Qualcomm (the same machine, 32 GB, the system's commit charge at its peak, that prompt and
     # its answer): 3.3 GB on ggml's graphs (a cache of 32768 positions); on QNN 7.9 GB
     machine: 8
-    memory: {amd: 2.2, apple: 1.7, qualcomm: 3.3}
+    memory: {amd: 2.2, apple: 1.7, intel: 2.2, qualcomm: 3.3}
     tier: none
     variants:
       16: {memory: {apple: 3.1, M1: 1.7}, tier: auto}
@@ -314,7 +314,7 @@ models:
     # (6-8 mJ a token); the system's commit charge at its peak 4.6 GB. On QNN (qnn-v81, where
     # ggml's libraries are not found): 33.3-33.4 tokens/s (615-638 mJ, the NPU 48), the prompt in
     # 2.6 s (8.2 mJ a token), 8.5 GB
-    memory: {amd: 2.4, apple: 2.3, qualcomm: 4.6}
+    memory: {amd: 2.4, apple: 2.3, intel: 2.4, qualcomm: 4.6}
     # bytes: Qualcomm's the ggml-hexagon package (version 1), 4.99 GB; the QNN package 6.08 GB
     bytes: {amd: 7.59e9, apple: 4.89e9, qualcomm: 4.99e9}
     features: [tools, thinking]
@@ -357,7 +357,7 @@ models:
     # positions): 28.7 tokens/s for a 300 token answer (the machine 0.87 J a token, the NPU 0.10),
     # a prompt of 2313 tokens in 3.2 s; loading 43 s; the system's commit charge 15.0 GB over it.
     # No QNN packages: on a machine of 16 GB it does not fit
-    memory: {amd: 8.3, apple: 6.7, qualcomm: 15.0}
+    memory: {amd: 8.3, apple: 6.7, intel: 8.3, qualcomm: 15.0}
     variants:
       24: {memory: {amd: 14.6, apple: 12.2}, export: {amd-xdna2: gpt-oss-20b.amd-npu2}}
     # bytes: Qualcomm's the ggml-hexagon package (version 1)
@@ -610,7 +610,7 @@ models:
     # (2.6-3.2 J), the text in 39 s (0.3 J a token), 11.3 GB
     machine: 16
     not_on: [M1]
-    memory: {amd: 6.5, apple: 8.2, qualcomm: 10.5}
+    memory: {amd: 6.5, apple: 8.2, intel: 8.2, qualcomm: 10.5}
     prefill: off
     # bytes: Qualcomm's the ggml-hexagon package (version 1), 8.00 GB; the QNN package 9.05 GB
     bytes: {amd: 7.45e9, apple: 4.94e9, qualcomm: 8.00e9}
@@ -645,7 +645,7 @@ models:
     # where ggml's libraries are not found): 27.3-28.3 tokens/s (653-686 mJ), the text in 4.9 s
     # (30-31 mJ a token), 8.4 GB
     machine: 16
-    memory: {amd: 2.7, apple: 3.4, qualcomm: 4.8}
+    memory: {amd: 2.7, apple: 3.4, intel: 3.4, qualcomm: 4.8}
     # bytes: Qualcomm's the ggml-hexagon package (version 1), 3.07 GB; the QNN package 5.86 GB
     bytes: {amd: 3.03e9, apple: 3.18e9, qualcomm: 3.07e9}
     features: [translation]
@@ -2061,7 +2061,7 @@ models:
     # qualcomm: ggml's graphs (a Snapdragon X2 Plus, 2026-12-14): the 444 default labels in
     # 1.46-1.48 s, a picture in 14.6-15.4 ms; the system's commit charge 0.8-1.0 GB. On QNN
     # (qnn-v81, where ggml's libraries are not found): 2.1-5.0 s and 21-26 ms, 1.0 GB
-    memory: {amd: 0.8, apple: 0.5, qualcomm: 1.0}
+    memory: {amd: 0.8, apple: 0.5, intel: 0.8, qualcomm: 1.0}
     # AMD: the export for the NPU as the sources hold it (its files as they are)
     # bytes: Qualcomm's the ggml-hexagon package (version 1), 0.43 GB; the QNN package 0.78 GB
     bytes: {amd: 0.80e9, apple: 0.77e9, qualcomm: 0.43e9}
