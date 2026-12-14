@@ -143,16 +143,23 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 		}
 		return nil
 	}
-	if raw, err := os.ReadFile(filepath.Join(ck, "config.json")); err == nil && modelType(raw) == ggmldec.WhisperArch {
-		// Whisper, which llama.cpp's converter does not take: written here (ggmldec.WriteWhisperGGUF)
+	// the models llama.cpp's converter does not take: written here, in q8_0 (ggmldec's writers),
+	// with the checkpoint's files their loaders read
+	raw, _ := os.ReadFile(filepath.Join(ck, "config.json"))
+	if w, ok := ggmlWriters[modelType(raw)]; ok {
 		if g.Quant != "q8_0" || g.Embedding != "" || len(g.Tensors) > 0 {
-			return "", fmt.Errorf("chat: %s: a Whisper package is written in q8_0 alone (its recipe's qualcomm.ggml)", m.Name)
+			return "", fmt.Errorf("chat: %s: a %s package is written in q8_0 alone (its recipe's qualcomm.ggml)", m.Name, modelType(raw))
+		}
+		for _, f := range w.files {
+			if _, err := fetch(ctx, m.Source(), f, io.Discard); err != nil {
+				return "", err
+			}
 		}
 		fmt.Fprintf(log, "%s: writing the checkpoint as a GGUF (q8_0)\n", m.Name)
-		if err := ggmldec.WriteWhisperGGUF(ck, filepath.Join(tmp, GGMLFile)); err != nil {
+		if err := w.write(ck, filepath.Join(tmp, GGMLFile)); err != nil {
 			return "", err
 		}
-		for _, f := range []string{"config.json", "generation_config.json", "tokenizer.json"} {
+		for _, f := range w.files {
 			if err := copyFile(filepath.Join(ck, f), filepath.Join(tmp, f)); err != nil {
 				return "", err
 			}
@@ -205,6 +212,16 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 		}
 	}
 	return finishGGMLPackage(p, m, tmp, dir, log)
+}
+
+// ggmlWriters write the checkpoints of a config.json's model_type that llama.cpp's converter does
+// not take, and name the checkpoint's files the package holds beside model.gguf.
+var ggmlWriters = map[string]struct {
+	write func(dir, out string) error
+	files []string
+}{
+	ggmldec.WhisperArch: {ggmldec.WriteWhisperGGUF, []string{"config.json", "generation_config.json", "tokenizer.json"}},
+	ggmldec.SiglipArch:  {ggmldec.WriteSiglipGGUF, []string{"config.json", "tokenizer.json"}},
 }
 
 // finishGGMLPackage moves the package made in tmp to dir, describes it and puts it in the

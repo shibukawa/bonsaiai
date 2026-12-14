@@ -64,16 +64,21 @@ func (m *Model) Rank(img []float32, labels []string, texts [][]float32) []Label 
 // CachedTexts is Texts, kept in dir (a file for the model's name and the texts): a list of
 // labels is embedded once. dir "" does not keep them.
 func (m *Model) CachedTexts(ctx context.Context, texts []string, dir string) ([][]float32, error) {
+	return m.cachedTexts(ctx, m.Name, texts, dir, m.Texts)
+}
+
+// cachedTexts is CachedTexts of embed, the file named for key.
+func (m *Model) cachedTexts(ctx context.Context, key string, texts []string, dir string, embed func(context.Context, []string) ([][]float32, error)) ([][]float32, error) {
 	if dir == "" {
-		return m.Texts(ctx, texts)
+		return embed(ctx, texts)
 	}
 	h := sha256.New()
-	h.Write([]byte(m.Name))
+	h.Write([]byte(key))
 	for _, t := range texts {
 		h.Write([]byte{0})
 		h.Write([]byte(t))
 	}
-	path := filepath.Join(dir, m.Name+"-"+hex.EncodeToString(h.Sum(nil))[:16]+".f32")
+	path := filepath.Join(dir, key+"-"+hex.EncodeToString(h.Sum(nil))[:16]+".f32")
 	P := m.Config.Projection
 	if b, err := os.ReadFile(path); err == nil && len(b) == 4*P*len(texts) {
 		out := make([][]float32, len(texts))
@@ -85,7 +90,7 @@ func (m *Model) CachedTexts(ctx context.Context, texts []string, dir string) ([]
 		}
 		return out, nil
 	}
-	out, err := m.Texts(ctx, texts)
+	out, err := embed(ctx, texts)
 	if err != nil {
 		return nil, err
 	}

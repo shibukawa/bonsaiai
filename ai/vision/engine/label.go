@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"maps"
 	"strings"
 	"time"
 
@@ -24,12 +25,36 @@ import (
 func init() {
 	r := bridge.Roles["label"]
 	r.Prepare, r.Parts = prepareLabel, partsLabel
-	r.Load = loadLabel
+	r.Load, r.Usable = loadLabel, usableLabel
+}
+
+// usableLabel is chat.GGMLRecordUsable, an export of QNN's format (the Core ML packages the HTP
+// lowers as they load) counted as QNN's package, not as an export given by hand.
+func usableLabel(f airole.Files) error {
+	if dir := f.Path("export"); dir != "" {
+		if x, err := siglip.ReadExport(dir); err == nil && x.Format == llm.BackendQNN {
+			f.Paths = maps.Clone(f.Paths)
+			delete(f.Paths, "export")
+		}
+	}
+	return chat.GGMLRecordUsable(f)
 }
 
 func prepareLabel(e airole.PrepareEnv) (f airole.Files, err error) {
 	m := e.Model
 	dir := program(m, "export")
+	if dir == "" && e.NPU.Vendor == "qualcomm" && !interpreter(m) && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
+		// a model its recipe runs on ggml's graphs on the HTP (qualcomm.ggml): its ggml-hexagon
+		// package (model.gguf, its config and tokenizer); else QNN's below
+		if dir, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
+			f.Set("ggml", dir)
+			f.SetValue("name", e.Base.Name)
+			f.SetValue("backend", llm.BackendQNN)
+			f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.GGMLRecordUsable
+			return f, nil
+		}
+		logf(e.Log)("%s: no package for ggml's graphs on the HTP here or in the sources: its QNN packages", e.Base.Name)
+	}
 	if dir == "" {
 		format := ""
 		switch {
@@ -58,10 +83,19 @@ func prepareLabel(e airole.PrepareEnv) (f airole.Files, err error) {
 		iron.ShareExport(dir, logf(e.Log))
 	}
 	f.Set("export", dir)
+	f.SetValue("name", e.Base.Name) // chat.GGMLRecordUsable
 	return f, nil
 }
 
 func loadLabel(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
+	if dir := f.Path("ggml"); dir != "" {
+		g, err := siglip.OpenGGML(ctx, dir, f.Values["name"])
+		if err != nil {
+			return nil, err
+		}
+		g.Logf = logf(e.Log)
+		return bridge.Wrap["label"](&labeler{m: g.Model, run: g, name: e.Model, dir: dir}), nil
+	}
 	dir := f.Path("export")
 	x, err := siglip.ReadExport(dir)
 	if err != nil {
@@ -87,7 +121,7 @@ func loadLabel(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 		return nil, err
 	}
 	m.Logf = logf(e.Log)
-	return bridge.Wrap["label"](&labeler{m: m, dev: dev, name: e.Model, dir: dir}), nil
+	return bridge.Wrap["label"](&labeler{m: m, run: m, dev: dev, name: e.Model, dir: dir}), nil
 }
 
 // labeler is a label model of the engine (vision.Labeler's). It runs one request at a time; others
@@ -95,9 +129,17 @@ func loadLabel(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 type labeler struct {
 	turn syncx.Turn
 	m    *siglip.Model
+	run  labelRunner // m's, or of its other form (siglip.GGML)
 	dev  *bonsaiai.Device
 	name string
 	dir  string
+}
+
+// labelRunner is what runs a label model's towers.
+type labelRunner interface {
+	Image(ctx context.Context, img image.Image) ([]float32, error)
+	CachedTexts(ctx context.Context, texts []string, dir string) ([][]float32, error)
+	Close() error
 }
 
 func (l *labeler) Model() string  { return l.name }
@@ -112,7 +154,7 @@ func (l *labeler) EmbedPicture(ctx context.Context, img image.Image) (*vision.Pi
 	}
 	defer unlock()
 	t0 := time.Now()
-	e, err := l.m.Image(ctx, img)
+	e, err := l.run.Image(ctx, img)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +173,7 @@ func (l *labeler) texts(ctx context.Context, texts []string, keep string) (*visi
 	defer unlock()
 	t0 := time.Now()
 	l.m.Times = [3]time.Duration{}
-	es, err := l.m.CachedTexts(ctx, texts, keep)
+	es, err := l.run.CachedTexts(ctx, texts, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +229,7 @@ func (l *labeler) Probability(picture, text vision.Embedding) float64 {
 func (l *labeler) Close() error {
 	unlock, _ := l.turn.Lock(context.Background(), "", "closing", nil) // after the call running
 	defer unlock()
-	err := l.m.Close()
+	err := l.run.Close()
 	if l.dev != nil {
 		l.dev.Close()
 	}
