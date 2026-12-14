@@ -174,7 +174,13 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 		return "", err
 	}
 	os.Remove(bf16)
-	for _, f := range ggmlTokenizerFiles(ck) {
+	files := ggmlTokenizerFiles(ck)
+	if m.Kind == KindDecision {
+		// what internal/systemone reads beside the model: the checkpoint's config and the d1
+		// temperature
+		files = append(files, "config.json", "calibration.json")
+	}
+	for _, f := range files {
 		if err := copyFile(filepath.Join(ck, f), filepath.Join(tmp, f)); err != nil {
 			return "", err
 		}

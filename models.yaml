@@ -922,9 +922,16 @@ models:
     machine: 8
     # AMD's NPU: LFM3-VL's export read as d1 reads it (tools/amd/iron_d1.py): a question is one
     # prompt chunk from 0, so at most 1024 tokens with its image
-    memory: 2.4
-    bytes: {amd: 2.31e9, apple: 2.39e9, qualcomm: 2.43e9}
-    about: "Liquid AI's d1-2B: answers typed questions about a state (the System One API), images too, in 8 bit tables"
+    # Snapdragon X2 Plus (2026-12-14, model-recipes.yaml qualcomm.ggml): the text model's
+    # ggml-hexagon package (Q8_0: KL 0.0005 at most against the BF16 GGUF) on ggml's graphs, the
+    # vision encoder QNN's: a request of 4 questions (258 tokens) in 0.1 s (the machine 4.7-8.2 J
+    # a request), the system's commit charge at its peak 2.9 GB. On QNN (qnn-v81, where ggml's
+    # libraries are not found): 2.1-2.2 s (22-35 J), 2.2 GB
+    memory: {amd: 2.4, apple: 2.4, intel: 2.4, qualcomm: 2.9}
+    # bytes: Qualcomm's the ggml-hexagon package (1.86 GB) and the QNN package (2.43 GB) for its
+    # vision encoder; the QNN package alone where ggml's libraries are not found
+    bytes: {amd: 2.31e9, apple: 2.39e9, qualcomm: 4.29e9}
+    about: "Liquid AI's d1-2B: answers typed questions about a state (the System One API), images too, in 8 bit tables; on a Snapdragon its text model's GGUF in 8 bits on ggml's graphs BonsaiAI builds (ggml's Hexagon backend)"
   d1-Omni-2B:
     family: d1-omni
     tag: 2b

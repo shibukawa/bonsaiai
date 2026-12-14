@@ -129,6 +129,40 @@ func prepareDecide(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.SetValue("name", e.Base.Name)
 		return f, nil
 	}
+	if e.NPU.Vendor == "qualcomm" && len(ps["packages"]) == 0 && !e.NPU.CPU(m) && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
+		// a model its recipe runs on ggml's graphs on the HTP (qualcomm.ggml): the text model its
+		// ggml-hexagon package's (with its config and calibration), the encoders QNN's as before;
+		// else its QNN packages below
+		if dir, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
+			// the encoders and the tokenizer from the model's QNN package when there is one (nothing
+			// compiled), else prepared as QNN's are (its text programs too, unused)
+			var c systemone.Config
+			if qf, ok := chat.QNNPackageFiles(e, "decide"); ok {
+				c.ModelConfig, c.Tokenizer, c.Vision, c.Audio = qf.Path("config"), qf.Path("tokenizer"), qf.Paths["vision"], qf.Paths["audio"]
+			} else {
+				backend, err := llm.NativeFormat(e.Ctx, e.NPU.Device)
+				if err != nil {
+					return f, err
+				}
+				if c, err = systemone.Prepare(e.Ctx, systemone.Setup{Dir: e.Dir, Repo: m.Source(), Name: m.Name, Backend: backend, Log: e.Log}); err != nil {
+					return f, err
+				}
+			}
+			f.Set("ggml", dir)
+			// the encoders read the processors' settings beside the config: the package's or the
+			// checkpoint's, else the ggml-hexagon package's own (without encoders)
+			f.Set("config", cmp.Or(c.ModelConfig, filepath.Join(dir, "config.json")))
+			f.Set("calibration", filepath.Join(dir, "calibration.json"))
+			f.Set("tokenizer", cmp.Or(c.Tokenizer, filepath.Join(dir, "tokenizer.json")))
+			f.Set("vision", c.Vision...)
+			f.Set("audio", c.Audio...)
+			f.SetValue("name", e.Base.Name)
+			f.SetValue("backend", llm.BackendQNN)
+			f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.CurrentRecipe (decideUsable)
+			return f, nil
+		}
+		fmt.Fprintf(cmp.Or[io.Writer](e.Log, io.Discard), "%s: no package for ggml's graphs on the HTP here or in the sources: its QNN packages\n", e.Base.Name)
+	}
 	if pk := ps["packages"]; len(pk) > 0 {
 		config := first(ps["config"])
 		if config == "" {
@@ -173,6 +207,32 @@ func prepareDecide(e airole.PrepareEnv) (f airole.Files, err error) {
 	return f, nil
 }
 
+// decideUsable refuses a decision model's record whose text model is not where its recipe runs
+// it now: QNN's programs where it runs on ggml's graphs here (qualcomm.ggml and ggml's
+// libraries found), or ggml's package where they are not; prepared again, it moves. Records of
+// programs converted by hand and AMD's exports are left.
+func decideUsable(f airole.Files) error {
+	name := f.Values["name"]
+	if name == "" || f.Path("export") != "" || f.Values[chat.ValueGiven] != "" {
+		return nil
+	}
+	m, ok := chat.Lookup(name)
+	if !ok {
+		return nil
+	}
+	onGGML := f.Path("ggml") != ""
+	want := chat.GGMLRecipeOf(m) != nil && chat.GGMLHere()
+	switch {
+	case onGGML && !want:
+		return fmt.Errorf("%s was prepared for ggml's graphs, which do not run here now", name)
+	case !onGGML && want:
+		return fmt.Errorf("%s was prepared for QNN, and its recipe runs it on ggml's graphs here now", name)
+	case onGGML:
+		return chat.CurrentRecipe(f)
+	}
+	return nil
+}
+
 func loadDecide(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
 	if dir := f.Path("export"); dir != "" {
 		m, err := systemone.LoadAMD(ctx, systemone.AMDConfig{Dir: dir, Name: f.Values["name"], Log: e.Log})
@@ -181,9 +241,17 @@ func loadDecide(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Close
 		}
 		return bridge.Wrap["decide"](&decider{m: m, model: e.Model}), nil
 	}
-	m, err := systemone.Load(ctx, systemone.Config{Packages: f.Paths["packages"], ModelConfig: f.Path("config"), Weights: f.Path("weights"),
+	c := systemone.Config{Packages: f.Paths["packages"], ModelConfig: f.Path("config"), Weights: f.Path("weights"),
 		Tokenizer: f.Path("tokenizer"), Calibration: f.Path("calibration"), Vision: f.Paths["vision"], Audio: f.Paths["audio"],
-		Name: f.Values["name"], CacheDir: e.Cache, CPU: e.NPU.CPU(e.Def), Backend: e.NPU.Device, Log: e.Log})
+		Name: f.Values["name"], CacheDir: e.Cache, CPU: e.NPU.CPU(e.Def), Backend: e.NPU.Device, Log: e.Log}
+	var m *systemone.Model
+	var err error
+	if dir := f.Path("ggml"); dir != "" {
+		c.Packages = nil // its text model the ggml-hexagon package's
+		m, err = systemone.LoadGGML(ctx, c, dir)
+	} else {
+		m, err = systemone.Load(ctx, c)
+	}
 	if err != nil {
 		return nil, err
 	}

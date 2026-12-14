@@ -95,6 +95,11 @@ func aroundQNN(r *airole.Role, e airole.PrepareEnv) (airole.Files, error) {
 		k.Run["roles"] = strings.Join(names, " ")
 	}
 	arch, packing := packingQNN(e.Ctx)
+	if !packing && GGMLRecipeOf(e.Base) != nil && GGMLHere() {
+		// its text model on ggml's graphs (qualcomm.ggml): the role prepares it, taking what
+		// else it needs from this package (QNNPackageFiles)
+		return r.Prepare(e)
+	}
 	if !packing {
 		if f, ok := takeQNNFiles(e.Ctx, k, r.Name, e.Dir, e.Log); ok {
 			return f, nil
@@ -125,6 +130,28 @@ func aroundQNN(r *airole.Role, e airole.PrepareEnv) (airole.Files, error) {
 		return f, err
 	}
 	return f, nil
+}
+
+// QNNPackageFiles is role's files of the package compiled for this machine's HTP of the model e
+// prepares (aroundQNN's), here or from a source; false when there is none. A role whose model
+// runs on ggml's graphs takes its encoders from it.
+func QNNPackageFiles(e airole.PrepareEnv, role string) (airole.Files, bool) {
+	if e.NPU.Format != llm.BackendQNN || !qnnFilesModel(e.Base) {
+		return airole.Files{}, false
+	}
+	roles := airole.Every(e.Model)
+	if len(roles) == 0 {
+		return airole.Files{}, false
+	}
+	k := qnnFilesPack(roles[0].Name, e.Model, e.Base)
+	if len(roles) > 1 {
+		var names []string
+		for _, o := range roles {
+			names = append(names, o.Name)
+		}
+		k.Run["roles"] = strings.Join(names, " ")
+	}
+	return takeQNNFiles(e.Ctx, k, role, e.Dir, e.Log)
 }
 
 // qnnFilesPack names the package of role's files of model m, made by an app of the definitions'
