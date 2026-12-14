@@ -45,7 +45,7 @@ func init() {
 		case "embed":
 			r.Prepare, r.FetchInputs, r.Usable = prepareEmbed, fetchWeights, chat.CurrentRecipe
 		case "decide":
-			r.Prepare = prepareDecide
+			r.Prepare, r.Usable = prepareDecide, decideUsable
 		}
 	}
 	bridge.Roles["chat"].Load = func(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {

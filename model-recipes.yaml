@@ -609,6 +609,12 @@ models:
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
       # 3: the q1 mass program of fewer than 16 rows summed by reduce_sum, named .mass1 (paged.MassName, PR #537)
       version: 3
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), QNN's packages kept
+      # as the fallback. Snapdragon X2 Plus (2026-12-14), the KL against the BF16 GGUF of 320
+      # tokens decoded: Q8_0 0.006 (35 tokens/s), Q8_0 with the MLP's up and gate in Q4_0 0.10
+      # (43), Q4_0 0.46 (55); QNN's int8 0.049 against its fp16 programs (32.9)
+      # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's), the per-layer embedding table read on the host
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       # drafter: a DFlash2 drafter trained with vLLM's speculators (internal/llm/dflash2,
@@ -885,6 +891,16 @@ models:
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
       version: 2
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), QNN's packages kept
+      # as the fallback. ffn_down in Q8_0 is not taken by ggml-hexagon at this size (its rows of
+      # 4 times the hidden size): the 9.07 GB file ran in 65 parts, the MLP's down projections on
+      # the CPU (4.0 tokens/s). Snapdragon X2 Plus (2026-12-14), the KL against the BF16 GGUF of
+      # 320 tokens decoded: Q8_0 0.027 (on the CPU device), Q4_0 1.15 (18.5 tokens/s), the MLP's
+      # up and down in Q4_0 0.68, ffn_up 0.78, ffn_down 0.12 (12.1 tokens/s, 8.0 GB)
+      # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's), ffn_down Q4_0
+      # context: 8192 positions, as AMD's export and Apple's programs (a translation's texts and
+      # its history): the 2B's commit charge 6.0 → 4.8 GB, the 8B's 12.5 → 10.5
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_down: q4_0}, context: 8192}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut4, quant: kmeans-minmax}
@@ -917,6 +933,13 @@ models:
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
       # 3: the q1 mass program of fewer than 16 rows summed by reduce_sum, named .mass1 (paged.MassName, PR #537)
       version: 3
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), QNN's packages kept
+      # as the fallback. Snapdragon X2 Plus (2026-12-14), the KL against the BF16 GGUF of 320
+      # tokens decoded: Q8_0 0.004 (30-38 tokens/s), Q4_0 0.27 (57-59)
+      # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's)
+      # context: 8192 positions, as AMD's export and Apple's programs (a translation's texts and
+      # its history): the 2B's commit charge 6.0 → 4.8 GB, the 8B's 12.5 → 10.5
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, context: 8192}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -948,6 +971,13 @@ models:
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
       version: 2
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), QNN's packages kept
+      # as the fallback. Snapdragon X2 Plus (2026-12-14), the KL against the BF16 GGUF of 320
+      # tokens decoded: Q8_0 0.004 (104-117 tokens/s), Q4_0 0.38
+      # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's)
+      # context: 8192 positions, as AMD's export and Apple's programs (a translation's texts and
+      # its history): the 2B's commit charge 6.0 → 4.8 GB, the 8B's 12.5 → 10.5
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, context: 8192}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -977,6 +1007,12 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: &d1-parts {format: int8, seqs: [512], vision_format: fp16, image: 512x512}
+      # the text model on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), the
+      # vision encoder on QNN (its package's); QNN's packages kept as the fallback. Snapdragon X2
+      # Plus (2026-12-14): KL against the BF16 GGUF 0.0005 at most (the next token after 4
+      # prompts), a request of 4 questions in 0.1 s against QNN's 2.1-2.2, the same answers
+      # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's), with config.json and calibration.json
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); the
       # programs' prompt lengths, the vision encoder's format and picture size (moved from
@@ -987,7 +1023,7 @@ models:
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/ggml.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       version: 6
@@ -1017,7 +1053,7 @@ models:
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/ggml.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       version: 6

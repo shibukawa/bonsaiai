@@ -308,10 +308,17 @@ models:
     # the process's 0.45 GiB; the download is the converted export (5.09 GB, its per-layer
     # embedding table in int8), packed to 4.78 GB. Apple (an M2, 2026-11-17): the converted Core AI
     # export (1.73 GB) and the tables (3.17 GB, the per-layer embeddings in int8), 4.94 GB with the tokenizer
-    memory: {amd: 2.4, apple: 2.3}
-    bytes: {amd: 7.59e9, apple: 4.89e9}
+    # Snapdragon X2 Plus (2026-12-14, model-recipes.yaml qualcomm.ggml): the ggml-hexagon package
+    # (Q8_0: KL 0.006 against the BF16 GGUF) on ggml's graphs: 35.3-35.8 tokens/s for a 300 token
+    # answer (the machine 675-740 mJ a token, the NPU 71), a prompt of 2630 tokens in 1.1-1.2 s
+    # (6-8 mJ a token); the system's commit charge at its peak 4.6 GB. On QNN (qnn-v81, where
+    # ggml's libraries are not found): 33.3-33.4 tokens/s (615-638 mJ, the NPU 48), the prompt in
+    # 2.6 s (8.2 mJ a token), 8.5 GB
+    memory: {amd: 2.4, apple: 2.3, qualcomm: 4.6}
+    # bytes: Qualcomm's the ggml-hexagon package (version 1), 4.99 GB; the QNN package 6.08 GB
+    bytes: {amd: 7.59e9, apple: 4.89e9, qualcomm: 4.99e9}
     features: [tools, thinking]
-    about: "Google's Gemma 4 E2B, instruction tuned: its text model in 6 bit tables (the download has the vision and audio parts too, which are not converted)"
+    about: "Google's Gemma 4 E2B, instruction tuned: its text model in 6 bit tables (the download has the vision and audio parts too, which are not converted); on a Snapdragon its GGUF in 8 bits on ggml's graphs BonsaiAI builds (ggml's Hexagon backend)"
   gpt-oss-20b:
     family: gpt-oss
     tag: 20b
@@ -589,11 +596,18 @@ models:
       model-00002-of-00004.safetensors: 08ae648fc9834efd79266032e797bbc361113dc02d65006d6b49ef18387d2ef3
       model-00003-of-00004.safetensors: 23ec2db0f3aae7982e50d20d7cd600e6d27bde217e4a761a1915196bc9cffc41
       model-00004-of-00004.safetensors: 1bad10b23b66c221c4fb04106315faf6b6d401f9e2d72cb78947063cac1ceb77
+    # Snapdragon X2 Plus (2026-12-14, model-recipes.yaml qualcomm.ggml): the ggml-hexagon package
+    # (Q8_0, ffn_down Q4_0: KL 0.12 against the BF16 GGUF) on ggml's graphs: 12.4-12.6 tokens/s
+    # for a translation of 77 tokens (the machine 1.66-1.72 J a token), a text of 1660 tokens read
+    # in 1.2 s (13-14 mJ a token); the system's commit charge at its peak 10.5 GB (a cache of
+    # 8192 positions, model-recipes.yaml qualcomm.ggml.context). On QNN (qnn-v81, where ggml's libraries are not found): 5.7-5.9 tokens/s
+    # (2.6-3.2 J), the text in 39 s (0.3 J a token), 11.3 GB
     machine: 16
     not_on: [M1]
-    memory: {amd: 6.5, apple: 8.2}
+    memory: {amd: 6.5, apple: 8.2, qualcomm: 10.5}
     prefill: off
-    bytes: {amd: 7.45e9, apple: 4.94e9}
+    # bytes: Qualcomm's the ggml-hexagon package (version 1), 8.00 GB; the QNN package 9.05 GB
+    bytes: {amd: 7.45e9, apple: 4.94e9, qualcomm: 8.00e9}
     features: [translation]
     about: "Preferred Networks' PLaMo 3 Translate 8B: the 2B's translation from a model 3.5 times as large, in 4 bit tables (as good as 8 bit ones on it); 10 to 11 tokens/s on an M3; not picked on an M1 (its 3.8 GiB is over what an M1's Neural Engine runs at full speed: the 2B there); on Intel's NPU in int4, its precision not checked yet"
   plamo-3-translate-2b:
@@ -617,9 +631,17 @@ models:
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.74 GiB on the Neural Engine (2.64 to 2.68
     # wired: the programs of the short context are functions of the same .aimodel, 0.1 GiB
     # more, docs/design/llm-engine.md) and the process's 0.24 GiB
+    # Snapdragon X2 Plus (2026-12-14, model-recipes.yaml qualcomm.ggml): the ggml-hexagon package
+    # (Q8_0: KL 0.004 against the BF16 GGUF) on ggml's graphs: 33.4-33.8 tokens/s for a
+    # translation of 77 tokens (the machine 756-788 mJ a token), a text of 1660 tokens read in
+    # 0.8 s (7-8 mJ a token); the system's commit charge at its peak 4.8 GB (a cache of 8192
+    # positions). On QNN (qnn-v81,
+    # where ggml's libraries are not found): 27.3-28.3 tokens/s (653-686 mJ), the text in 4.9 s
+    # (30-31 mJ a token), 8.4 GB
     machine: 16
-    memory: {amd: 2.7, apple: 3.4}
-    bytes: {amd: 3.03e9, apple: 3.18e9}
+    memory: {amd: 2.7, apple: 3.4, qualcomm: 4.8}
+    # bytes: Qualcomm's the ggml-hexagon package (version 1), 3.07 GB; the QNN package 5.86 GB
+    bytes: {amd: 3.03e9, apple: 3.18e9, qualcomm: 3.07e9}
     features: [translation]
     about: "Preferred Networks' PLaMo 3 Translate 2B: translation between Japanese, English and other languages, in 8 bit tables; the earlier texts and translations of a conversation are its history"
   plamo-3-translate-0.8b:
@@ -642,9 +664,15 @@ models:
     license: {id: plamo-community-license, url: "https://huggingface.co/pfnet/plamo-3-translate-0.8b/blob/main/LICENSE/en", class: conditional, terms: "commercial use after registering, by groups of up to 1 billion yen of annual revenue; Built with PLaMo shown"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 0.82 GiB on the Neural Engine and the process's
     # 0.12 GiB; as AMD's
+    # Snapdragon X2 Plus (2026-12-14, model-recipes.yaml qualcomm.ggml): the ggml-hexagon package
+    # (Q8_0: KL 0.004 against the BF16 GGUF) on ggml's graphs: 105-109 tokens/s for a translation
+    # of 77 tokens (the machine 227-255 mJ a token), a text of 1660 tokens read in 0.3 s; the
+    # system's commit charge at its peak 2.0 GB (a cache of 8192 positions). On QNN (qnn-v81, where ggml's libraries are not
+    # found): 88-89 tokens/s (285-296 mJ), the text in 2.6 s (14-15 mJ a token), 3.2 GB
     machine: 8
-    memory: 1.2
-    bytes: {amd: 1.02e9, apple: 1.07e9}
+    memory: {amd: 1.2, apple: 1.2, intel: 1.2, qualcomm: 2.0}
+    # bytes: Qualcomm's the ggml-hexagon package (version 1), 0.95 GB; the QNN package 1.83 GB
+    bytes: {amd: 1.02e9, apple: 1.07e9, qualcomm: 0.95e9}
     features: [translation]
     about: "Preferred Networks' PLaMo 3 Translate 0.8B: the 2B's translation in a third of the memory, for small machines, in 8 bit tables"
   plamo-embedding-1b:
@@ -894,9 +922,16 @@ models:
     machine: 8
     # AMD's NPU: LFM3-VL's export read as d1 reads it (tools/amd/iron_d1.py): a question is one
     # prompt chunk from 0, so at most 1024 tokens with its image
-    memory: 2.4
-    bytes: {amd: 2.31e9, apple: 2.39e9, qualcomm: 2.43e9}
-    about: "Liquid AI's d1-2B: answers typed questions about a state (the System One API), images too, in 8 bit tables"
+    # Snapdragon X2 Plus (2026-12-14, model-recipes.yaml qualcomm.ggml): the text model's
+    # ggml-hexagon package (Q8_0: KL 0.0005 at most against the BF16 GGUF) on ggml's graphs, the
+    # vision encoder QNN's: a request of 4 questions (258 tokens) in 0.1 s (the machine 4.7-8.2 J
+    # a request), the system's commit charge at its peak 2.9 GB. On QNN (qnn-v81, where ggml's
+    # libraries are not found): 2.1-2.2 s (22-35 J), 2.2 GB
+    memory: {amd: 2.4, apple: 2.4, intel: 2.4, qualcomm: 2.9}
+    # bytes: Qualcomm's the ggml-hexagon package (1.86 GB) and the QNN package (2.43 GB) for its
+    # vision encoder; the QNN package alone where ggml's libraries are not found
+    bytes: {amd: 2.31e9, apple: 2.39e9, qualcomm: 4.29e9}
+    about: "Liquid AI's d1-2B: answers typed questions about a state (the System One API), images too, in 8 bit tables; on a Snapdragon its text model's GGUF in 8 bits on ggml's graphs BonsaiAI builds (ggml's Hexagon backend)"
   d1-Omni-2B:
     family: d1-omni
     tag: 2b

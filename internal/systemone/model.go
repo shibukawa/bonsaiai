@@ -45,6 +45,8 @@ type Model struct {
 
 	// amd is the export for AMD's NPU the model runs from instead of programs (LoadAMD).
 	amd *iron.Model
+	// ggml is the text model on ggml's graphs it runs on instead of programs (Config.GGML)
+	ggml *ggmlModel
 }
 
 // encoder is the tokenizer: Encode reads the spellings of added tokens in the text as them.
@@ -53,8 +55,12 @@ type encoder interface {
 }
 
 // Load loads the model.
-func Load(ctx context.Context, c Config) (*Model, error) {
-	if len(c.Packages) == 0 {
+func Load(ctx context.Context, c Config) (*Model, error) { return load(ctx, c, "") }
+
+// load loads the model, its text model from the ggml-hexagon package at ggmlDir in place of
+// c.Packages when ggmlDir is not empty (LoadGGML).
+func load(ctx context.Context, c Config, ggmlDir string) (*Model, error) {
+	if len(c.Packages) == 0 && ggmlDir == "" {
 		return nil, errors.New("systemone: no package")
 	}
 	logf := func(format string, args ...any) {
@@ -78,6 +84,9 @@ func Load(ctx context.Context, c Config) (*Model, error) {
 		c.Calibration = filepath.Join(dir, "calibration.json")
 	}
 	m := &Model{Name: c.Name, cfg: cfg, emb: map[int32][]float32{}, heads: map[int32][]float32{}}
+	if m.Name == "" && len(c.Packages) == 0 {
+		m.Name = filepath.Base(ggmlDir)
+	}
 	if m.Name == "" {
 		m.Name = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(c.Packages[0]), ".parts.json"), ".mlpackage"), ".aimodel")
 	}
@@ -89,10 +98,16 @@ func Load(ctx context.Context, c Config) (*Model, error) {
 		return nil, err
 	}
 	m.tok, m.escape = tok, Escaper(tok.Control())
-	if m.w, err = llm.OpenWeights(c.Weights, a); err != nil {
+	if ggmlDir != "" {
+		t0 := time.Now()
+		if m.ggml, err = openGGML(ctx, ggmlDir); err != nil {
+			return nil, err
+		}
+		logf("%s: up to %d tokens per call, on ggml's graphs (the HTP), loaded in %.1fs", filepath.Join(ggmlDir, ggmlFile), m.MaxTokens(), time.Since(t0).Seconds())
+	} else if m.w, err = llm.OpenWeights(c.Weights, a); err != nil {
 		return nil, err
 	}
-	if !c.CPU {
+	if !c.CPU && (len(c.Packages) > 0 || len(c.Vision) > 0 || len(c.Audio) > 0) {
 		if m.dev, _, err = llm.OpenDevice(ctx, c.Backend, c.CacheDir); err != nil { // BONSAIAI_BACKEND, else the NPU found
 			m.Close()
 			return nil, err
@@ -177,6 +192,10 @@ func (m *Model) Close() error {
 		p.Close()
 	}
 	m.progs = nil
+	if m.ggml != nil {
+		m.ggml.Close()
+		m.ggml = nil
+	}
 	if m.amd != nil {
 		m.amd.Close()
 		m.amd = nil
@@ -196,6 +215,9 @@ func (m *Model) Close() error {
 func (m *Model) MaxTokens() int {
 	if m.amd != nil {
 		return m.amd.Manifest.Config.PrefillChunk
+	}
+	if m.ggml != nil {
+		return m.ggml.m.Context()
 	}
 	return m.progs[len(m.progs)-1].Seq()
 }
@@ -335,12 +357,19 @@ func (m *Model) answer(ctx context.Context, state *pyjson.Value, q Question, med
 		return Answer{}, 0, err
 	}
 	n := len(ids)
-	i := slices.IndexFunc(m.progs, func(p *program) bool { return p.Seq() >= n })
-	if i < 0 {
-		return Answer{}, 0, bad("questions.%s: the prompt is %d tokens, the model takes %d (convert with a larger -seq)", q.ID, n, m.MaxTokens())
+	var p *program
+	if m.ggml != nil {
+		if n > m.MaxTokens() {
+			return Answer{}, 0, bad("questions.%s: the prompt is %d tokens, the model takes %d", q.ID, n, m.MaxTokens())
+		}
+	} else {
+		i := slices.IndexFunc(m.progs, func(p *program) bool { return p.Seq() >= n })
+		if i < 0 {
+			return Answer{}, 0, bad("questions.%s: the prompt is %d tokens, the model takes %d (convert with a larger -seq)", q.ID, n, m.MaxTokens())
+		}
+		p = m.progs[i]
 	}
-	p := m.progs[i]
-	x := make([]float32, p.Seq()*d)
+	x := make([]float32, n*d) // a program's rows past n padded with zeros (program.last)
 	img := slices.Concat(media...)
 	for j, t := range ids {
 		if t == imageToken {
@@ -354,7 +383,12 @@ func (m *Model) answer(ctx context.Context, state *pyjson.Value, q Question, med
 		}
 		copy(x[j*d:], e)
 	}
-	h, err := p.last(ctx, x, n)
+	var h []float32
+	if p != nil {
+		h, err = p.last(ctx, x, n)
+	} else {
+		h, err = m.ggml.m.Decide(x)
+	}
 	if err != nil {
 		return Answer{}, 0, err
 	}
@@ -382,7 +416,16 @@ func (m *Model) row(cache map[int32][]float32, name string, t int32) ([]float32,
 	if r, ok := cache[t]; ok {
 		return r, nil
 	}
-	r, err := m.w.Rows(name, int(t), int(t)+1)
+	var r []float32
+	var err error
+	switch {
+	case m.ggml == nil:
+		r, err = m.w.Rows(name, int(t), int(t)+1)
+	case name == m.cfg.Head():
+		r, err = m.ggml.m.HeadRow(t)
+	default:
+		r, err = m.ggml.m.TokenRow(t)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -419,6 +462,9 @@ func (p *program) Seq() int { return p.seq }
 // last reads the n tokens of x (Seq rows of the hidden size, padded with zeros) and returns the
 // final hidden state at the last of them.
 func (p *program) last(ctx context.Context, x []float32, n int) ([]float32, error) {
+	if len(x) < p.seq*p.d {
+		x = append(x, make([]float32, p.seq*p.d-len(x))...)
+	}
 	mask := make([]float32, p.seq)
 	for i := range n {
 		mask[i] = 1
