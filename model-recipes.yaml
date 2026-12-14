@@ -609,6 +609,12 @@ models:
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
       # 3: the q1 mass program of fewer than 16 rows summed by reduce_sum, named .mass1 (paged.MassName, PR #537)
       version: 3
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), QNN's packages kept
+      # as the fallback. Snapdragon X2 Plus (2026-12-14), the KL against the BF16 GGUF of 320
+      # tokens decoded: Q8_0 0.006 (35 tokens/s), Q8_0 with the MLP's up and gate in Q4_0 0.10
+      # (43), Q4_0 0.46 (55); QNN's int8 0.049 against its fp16 programs (32.9)
+      # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's), the per-layer embedding table read on the host
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       # drafter: a DFlash2 drafter trained with vLLM's speculators (internal/llm/dflash2,
