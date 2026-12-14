@@ -293,9 +293,16 @@ models:
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.63 GiB on the Neural Engine and the process's
     # 0.25 GiB with a picture and a clip; 2.40 + 0.23 GiB (2.8 GB) with text alone, both
     # encoders loaded from the start
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-14, model-recipes.yaml qualcomm.ggml): the text model
+    # on ggml's graphs (LFM3-1.7B's quantization), the encoders QNN's from its QNN package: a spoken
+    # question answered in 0.44-0.61 s, a picture described in 1.35-1.56 s, at 58-60 tokens/s; the
+    # system's commit charge 3.6-3.8 GB. On QNN alone (qnn-v81, where ggml's libraries are not
+    # found): 0.75-0.93 s and 2.4-3.1 s at 26.8-28.9 tokens/s, 8.6-8.8 GB
     machine: 8
-    memory: {amd: 3.0, apple: 3.1}
-    bytes: {amd: 3.20e9, apple: 2.89e9, M1: 2.95e9}
+    memory: {amd: 3.0, apple: 3.1, intel: 3.1, qualcomm: 3.8}
+    # bytes: Qualcomm's the ggml-hexagon package (1.49 GB) and the QNN package its encoders come from
+    # (4.59 GB, held whole)
+    bytes: {amd: 3.20e9, apple: 2.89e9, M1: 2.95e9, qualcomm: 6.08e9}
     features: [tools, thinking, vision, audio]
     about: "Liquid AI's LFM3 with both encoders: images of 512x512 and clips up to 30 seconds, answers in text"
   gemma-4-E2B-it:
