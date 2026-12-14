@@ -111,9 +111,13 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 		return "", err
 	}
 	ck := RepoDir(m.Source())
-	if fw, ok := ggmlFamilyWriters[m.Family]; ok && len(fw.fetch) > 0 {
-		// a checkpoint of its own files (MoGe-2's model.pt), written here
-		for _, f := range fw.fetch {
+	if fw, ok := ggmlFamilyWriters[m.Family]; ok && (len(fw.fetch) > 0 || fw.pick != nil) {
+		// a checkpoint of its own files (MoGe-2's model.pt, EfficientSAM's ONNX encoder), written here
+		files := fw.fetch
+		if fw.pick != nil {
+			files = fw.pick(m)
+		}
+		for _, f := range files {
 			if _, err := fetch(ctx, m.Source(), f, log); err != nil {
 				return "", err
 			}
@@ -124,7 +128,11 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 			return "", err
 		}
 		fmt.Fprintf(log, "%s: writing the checkpoint as a GGUF (q8_0)\n", m.Name)
-		if err := fw.write(ck, filepath.Join(tmp, GGMLFile)); err != nil {
+		write := fw.write
+		if fw.writeFiles != nil {
+			write = func(dir, out string) error { return fw.writeFiles(dir, out, files) }
+		}
+		if err := write(ck, filepath.Join(tmp, GGMLFile)); err != nil {
 			return "", err
 		}
 		return finishGGMLPackage(p, m, tmp, dir, log)
@@ -257,6 +265,10 @@ type ggmlWriter struct {
 	write func(dir, out string) error
 	files []string
 	fetch []string
+	// pick names the files to fetch by the model (EfficientSAM's encoder of its size), writeFiles
+	// writes from them (in place of write)
+	pick       func(m Model) []string
+	writeFiles func(dir, out string, files []string) error
 }
 
 // ggmlWriters write the checkpoints of a config.json's model_type that llama.cpp's converter does
@@ -272,8 +284,25 @@ var ggmlWriters = map[string]ggmlWriter{
 // ggmlFamilyWriters are ggmlWriters for the checkpoints of a family whose config.json names no
 // model_type: Depth Anything 3's backbone (its head stays the export's program).
 var ggmlFamilyWriters = map[string]ggmlWriter{
-	"da3":  {func(dir, out string) error { return ggmldec.WriteDinoGGUF(dir, "model.backbone.pretrained.", out) }, []string{"config.json"}, nil},
-	"moge": {func(dir, out string) error { return ggmldec.WriteMoGeGGUF(filepath.Join(dir, "model.pt"), out) }, nil, []string{"model.pt"}},
+	"da3":  {write: func(dir, out string) error { return ggmldec.WriteDinoGGUF(dir, "model.backbone.pretrained.", out) }, files: []string{"config.json"}},
+	"moge": {write: func(dir, out string) error { return ggmldec.WriteMoGeGGUF(filepath.Join(dir, "model.pt"), out) }, fetch: []string{"model.pt"}},
+	// EfficientSAM's image encoder, from the ONNX file of the model's size its sha256 names
+	"efficientsam": {
+		pick: func(m Model) []string {
+			for f := range m.SHA256 {
+				if strings.HasSuffix(f, "_encoder.onnx") {
+					return []string{f}
+				}
+			}
+			return nil
+		},
+		writeFiles: func(dir, out string, files []string) error {
+			if len(files) != 1 {
+				return fmt.Errorf("chat: no encoder's ONNX file named in models.yaml's sha256")
+			}
+			return ggmldec.WriteEfficientSAMGGUF(filepath.Join(dir, files[0]), out)
+		},
+	},
 }
 
 // finishGGMLPackage moves the package made in tmp to dir, describes it and puts it in the
