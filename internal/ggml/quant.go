@@ -109,3 +109,37 @@ func F16ToF32(h uint16) float32 {
 	}
 	return math.Float32frombits(sign | (exp+127-15)<<23 | man<<13)
 }
+
+// QuantizeQ8_0 packs x (a multiple of 32 values) into Q8_0 blocks: an fp16 scale (the block's
+// largest magnitude / 127) and 32 int8 values, as ggml's quantize_row_q8_0_ref.
+func QuantizeQ8_0(x []float32) []byte {
+	out := make([]byte, len(x)/32*34)
+	for b := 0; b < len(x)/32; b++ {
+		blk := x[b*32 : b*32+32]
+		var amax float32
+		for _, v := range blk {
+			if v < 0 {
+				v = -v
+			}
+			amax = max(amax, v)
+		}
+		d := amax / 127
+		id := float32(0)
+		if d != 0 {
+			id = 1 / d
+		}
+		o := out[b*34:]
+		h := F32ToF16(d)
+		o[0], o[1] = byte(h), byte(h>>8)
+		for i, v := range blk {
+			q := v * id
+			if q >= 0 {
+				q += 0.5
+			} else {
+				q -= 0.5
+			}
+			o[2+i] = byte(int8(q))
+		}
+	}
+	return out
+}
