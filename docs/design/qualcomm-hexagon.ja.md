@@ -240,3 +240,21 @@ BonsaiAI のエンジン (Go)
   - 電力: 機械全体 174〜188 J と 542〜565 J、NPU のレール 22.7〜22.9 J と 51.8〜55.0 J。
   - コミットの最大: 1.2 GB と 4.1 GB。
   - テキスト 1 つ: 25〜40 ms と 41〜46 ms (9〜29 トークン)、115 ms と 218 ms (682 トークン)。
+
+### P3 の波 2: gpt-oss-20b (2026-12-14、Snapdragon X2 Plus)
+
+- **P0:** GenieX のベンチで ggml-org の MXFP4 の GGUF (12.1 GB) が丸ごと HTP0 に載った (モデルのバッファ 10.9 GiB、トークンの表はホスト)。
+  - プリフィル 1295 tok/s (512 トークン)、1650 tok/s (2048)。デコード 29.1〜30.8 tok/s。
+  - Qwen4 の 22.7 GB は載らなかった (`fastrpc_mmap` 0x200) が、12 GB は載る。
+  - gpt-oss には Qualcomm の形がなかった (QNN のパッケージなし)。AMD の NPU では 14.4〜19.4 tok/s。
+- **グラフ** (`ggmldec.GptOss`、llama.cpp の `openai-moe`):
+  - 注意: バイアスつき、NeoX の YaRN の RoPE (4096 の 32 倍、底 150000)、ヘッドごとの学習されたシンク (`ggml_flash_attn_ext_set_sinks`)、偶数の層は 128 のスライディングウィンドウ。
+  - エキスパートの混合は llama.cpp の `build_moe_ffn` と同じ: ルーターの 32 から上位 4 (`ggml_argsort_top_k`)、そのロジットのソフトマックスを重みに、MXFP4 のエキスパートに `ggml_mul_mat_id` とバイアス (`ggml_add_id`)、`ggml_swiglu_oai` (α 1.702、上限 7)。
+  - 新しい演算は `internal/ggml` に、MXFP4 は `internal/gguf` に足した。全部 HTP0 に載る (`splits = 1`、1347 ノード)。
+- **パッケージ:** llama.cpp の変換器 (チェックポイントの MXFP4 のエキスパートをそのまま詰め直す) を `llama-quantize MXFP4_MOE` (残りは Q8_0) で量子化。12.11 GB で ggml-org のファイルと同じ。変換には torch が要る (`BONSAIAI_GGUF_PYTHON`)。
+- **速度:**
+  - テスト (2048 + 128): プリフィル 1567 tok/s、デコード 28.9 tok/s (機械全体 0.77 J/トークン、NPU 0.10)。GenieX の数字と同じ。
+  - bonsaiai-chat: 300 トークンの答えで 28.7 tok/s (0.87 J/トークン)、2313 トークンのプロンプトを 3.2 秒、読み込み 43 秒。コミットの最大は 15.0 GB (32768 位置のキャッシュ、1 位置 48 KB)。
+- **品質** (同じファイルの CPU のデバイスのグラフと比べた、160 トークン):
+  - 1 トークンずつ読むと平均 KL 0.027 (上位 1 が 150/160)。まとめて読むと 0.184 (136/160)。プロンプトの行列積が HTP の W8A8 のため。
+  - FP16 の HMX (`GGML_HEXAGON_MM_SELECT=2`) では、まとめて読む KL が 0.035 (149/160)、プリフィル 1112 tok/s、デコードは同じ。この設定はプロセス全体 (すべてのモデル) にかかるので、別に決める (FrogNano と同じく既定のまま)。

@@ -84,6 +84,13 @@ type ops struct {
 	graphNodes   func(Graph) int32
 	bufferClear  func(Buffer, uint8)
 	tensorCopy   func(Tensor, Tensor)
+
+	mulMatID    func(Context, Tensor, Tensor, Tensor) Tensor
+	addID       func(Context, Tensor, Tensor, Tensor) Tensor
+	argsortTopK func(Context, Tensor, int32) Tensor
+	softMax     func(Context, Tensor) Tensor
+	swigluOAI   func(Context, Tensor, Tensor, float32, float32) Tensor
+	faSetSinks  func(Tensor, Tensor)
 }
 
 func (o *ops) bind(base *dl.Library) error {
@@ -152,6 +159,12 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.graphNodes, "ggml_graph_n_nodes"},
 		{&o.bufferClear, "ggml_backend_buffer_clear"},
 		{&o.tensorCopy, "ggml_backend_tensor_copy"},
+		{&o.mulMatID, "ggml_mul_mat_id"},
+		{&o.addID, "ggml_add_id"},
+		{&o.argsortTopK, "ggml_argsort_top_k"},
+		{&o.softMax, "ggml_soft_max"},
+		{&o.swigluOAI, "ggml_swiglu_oai"},
+		{&o.faSetSinks, "ggml_flash_attn_ext_set_sinks"},
 	}
 	for _, b := range binds {
 		if err := base.Bind(b.fptr, b.name); err != nil {
@@ -298,6 +311,33 @@ func (c *Ctx) FlashAttn(q, k, v, mask Tensor, scale float32) Tensor {
 	t := c.L.flashAttnExt(c.C, q, k, v, mask, scale, 0, 0)
 	c.L.precSetAcc(t, PrecF32)
 	return t
+}
+
+// FlashAttnSinks is FlashAttn with a learned sink a head (F32, ggml_flash_attn_ext_set_sinks):
+// gpt-oss's attention sinks, a logit each head's softmax counts that adds no value.
+func (c *Ctx) FlashAttnSinks(q, k, v, mask, sinks Tensor, scale float32) Tensor {
+	t := c.FlashAttn(q, k, v, mask, scale)
+	c.L.faSetSinks(t, sinks)
+	return t
+}
+
+// MulMatID is ggml_mul_mat_id: as (a stack of matrices, one an expert) times b's rows, each
+// row's matrices those of its ids (I32, ids.Ne[0] a row).
+func (c *Ctx) MulMatID(as, b, ids Tensor) Tensor { return c.L.mulMatID(c.C, as, b, ids) }
+
+// AddID is ggml_add_id: a plus the rows of b its ids pick (each expert's bias).
+func (c *Ctx) AddID(a, b, ids Tensor) Tensor { return c.L.addID(c.C, a, b, ids) }
+
+// ArgsortTopK is ggml_argsort_top_k: each row's k largest values' indices (I32), largest first.
+func (c *Ctx) ArgsortTopK(a Tensor, k int) Tensor { return c.L.argsortTopK(c.C, a, int32(k)) }
+
+// SoftMax is ggml_soft_max over each row.
+func (c *Ctx) SoftMax(a Tensor) Tensor { return c.L.softMax(c.C, a) }
+
+// SwiGLUOAI is ggml_swiglu_oai: gpt-oss's gate (clamped above at limit) times its sigmoid of alpha
+// times it, times up clamped to ±limit, plus 1.
+func (c *Ctx) SwiGLUOAI(gate, up Tensor, alpha, limit float32) Tensor {
+	return c.L.swigluOAI(c.C, gate, up, alpha, limit)
 }
 
 // Graph makes a graph of up to nodes nodes with the outputs given.

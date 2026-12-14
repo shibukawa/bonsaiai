@@ -352,10 +352,16 @@ models:
     # Qwen4-35B-A3B, #502), which gave the M2 and later an export with a tier of 2048 that was
     # never made nor measured; the M1's export is the one the Macs ran and was pinned
     tier: none
-    memory: {amd: 8.3, apple: 6.7}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-14, model-recipes.yaml qualcomm.ggml): the whole
+    # model on the HTP on ggml's graphs (MXFP4 experts, the rest Q8_0, a cache of 32768
+    # positions): 28.7 tokens/s for a 300 token answer (the machine 0.87 J a token, the NPU 0.10),
+    # a prompt of 2313 tokens in 3.2 s; loading 43 s; the system's commit charge 15.0 GB over it.
+    # No QNN packages: on a machine of 16 GB it does not fit
+    memory: {amd: 8.3, apple: 6.7, qualcomm: 15.0}
     variants:
       24: {memory: {amd: 14.6, apple: 12.2}, export: {amd-xdna2: gpt-oss-20b.amd-npu2}}
-    bytes: {amd: 19.64e9, apple: 12.44e9}
+    # bytes: Qualcomm's the ggml-hexagon package (version 1)
+    bytes: {amd: 19.64e9, apple: 12.44e9, qualcomm: 12.14e9}
     features: [tools, thinking]
     # at the default's temperature of 0.1 its thinking went round in circles and ended with no
     # answer on 11 of 29 requests (XSTest's 25 of games and fiction, 4 of mystery plots; AMD,
