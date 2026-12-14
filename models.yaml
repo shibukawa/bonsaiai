@@ -231,7 +231,7 @@ models:
     # charge 3.3-4.1 GB. On QNN alone (qnn-v81, where ggml's libraries are not found): 1.6-2.2 s at
     # 28.6-28.7 tokens/s (28-35 J), 7.9-8.2 GB
     machine: 8
-    memory: {amd: 2.6, apple: 2.7, qualcomm: 4.1}
+    memory: {amd: 2.6, apple: 2.7, intel: 2.7, qualcomm: 4.1}
     # bytes: Qualcomm's the ggml-hexagon package (1.49 GB) and the QNN package its encoder comes from
     # (4.2 GB, held whole)
     bytes: {amd: 2.76e9, apple: 2.65e9, M1: 2.72e9, qualcomm: 5.69e9}
