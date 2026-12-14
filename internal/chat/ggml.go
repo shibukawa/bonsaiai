@@ -22,6 +22,7 @@ import (
 var (
 	_ ggmlLM = (*ggmldec.Q35)(nil)
 	_ ggmlLM = (*ggmldec.LFM3)(nil)
+	_ ggmlLM = (*ggmldec.PLaMo3)(nil)
 )
 
 // ggmlLM is a model of ggmldec.
@@ -35,7 +36,8 @@ type ggmlLM interface {
 // GGMLFile is the model's file in a Config.GGML folder.
 const GGMLFile = "model.gguf"
 
-// ggmlContext is the positions the cache holds (BONSAIAI_DEV=ggml.context=N): 32 KB a position
+// ggmlContext is the positions the cache holds unless the recipe says (qualcomm.ggml.context;
+// BONSAIAI_DEV=ggml.context=N over both): 32 KB a position
 // for FrogNano-4B's 8 attention layers, 1 GiB at 32768; 22.5 KB for LFM3-1.7B's 11, 0.7 GiB.
 const ggmlContext = 32768
 
@@ -61,6 +63,9 @@ func openGGML(l *ggml.Lib, be ggml.Backend, path string, n int) (ggmlLM, string,
 	case "lfm3":
 		m, err := ggmldec.OpenLFM3(l, be, path, n)
 		return m, arch, err
+	case "plamo3":
+		m, err := ggmldec.OpenPLaMo3(l, be, path, n)
+		return m, arch, err
 	}
 	return nil, "", fmt.Errorf("chat: %s: no graphs of ggml for architecture %q (internal/llm/ggmldec)", path, arch)
 }
@@ -70,8 +75,8 @@ func (g *ggmlModel) Close() {
 	g.l.Close(g.be)
 }
 
-// loadGGML loads the GGUF at c.GGML (a dense Qwen3.5's converted with the merges off, or an
-// LFM3's) onto the HTP.
+// loadGGML loads the GGUF at c.GGML (a dense Qwen3.5's converted with the merges off, an LFM3's
+// or a PLaMo 3's) onto the HTP.
 func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 	logf := func(format string, args ...any) {
 		if c.Log != nil {
@@ -81,6 +86,11 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 	path := filepath.Join(c.GGML, GGMLFile)
 	name := cmp.Or(c.Name, filepath.Base(c.GGML))
 	n := ggmlContext
+	if m, ok := Lookup(name); ok {
+		if g := GGMLRecipeOf(m); g != nil && g.Context > 0 {
+			n = g.Context // the recipe's (qualcomm.ggml.context)
+		}
+	}
 	if v, err := strconv.Atoi(devenv.Value("ggml.context")); err == nil && v > 0 {
 		n = v
 	}
@@ -114,7 +124,7 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 		e.Close()
 		return nil, err
 	}
-	tok := cmp.Or(c.Tokenizer, filepath.Join(c.GGML, "tokenizer.json"))
+	tok := cmp.Or(c.Tokenizer, filepath.Join(c.GGML, ggmlTokenizerFiles(c.GGML)[0]))
 	if e.Tok, err = tokenizer.Load(tok); err != nil {
 		e.Close()
 		return nil, err

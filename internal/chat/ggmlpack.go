@@ -19,7 +19,8 @@ import (
 )
 
 // GGMLPackKind is the kind of the entry of a model's package for ggml's graphs on the HTP (target
-// ggml-hexagon): model.gguf and tokenizer.json, made by llama.cpp's converter and llama-quantize
+// ggml-hexagon): model.gguf and the checkpoint's tokenizer (ggmlTokenizers), made by llama.cpp's
+// converter and llama-quantize
 // as its recipe says (qualcomm.ggml), the same for every generation of HTP.
 const GGMLPackKind = "ggml-hexagon-package"
 
@@ -97,7 +98,7 @@ func GGMLPackageOf(ctx context.Context, m Model, log io.Writer) (string, bool) {
 // MakeGGMLPackage makes m's ggml-hexagon package here and puts it in the sources written back to:
 // the checkpoint converted to a BF16 GGUF by llama.cpp's convert_hf_to_gguf.py at the recipe's
 // commit (Qwen3.5's merges off, tools/ggml), quantized by the release's llama-quantize, with the
-// checkpoint's tokenizer.json beside it.
+// checkpoint's tokenizer beside it (ggmlTokenizers).
 func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error) {
 	p, dir, g, err := ggmlPlace(m)
 	if err != nil {
@@ -173,8 +174,10 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 		return "", err
 	}
 	os.Remove(bf16)
-	if err := copyFile(filepath.Join(ck, "tokenizer.json"), filepath.Join(tmp, "tokenizer.json")); err != nil {
-		return "", err
+	for _, f := range ggmlTokenizerFiles(ck) {
+		if err := copyFile(filepath.Join(ck, f), filepath.Join(tmp, f)); err != nil {
+			return "", err
+		}
 	}
 	if err := replaceDir(tmp, dir); err != nil {
 		return "", err
@@ -199,4 +202,18 @@ func sortedKeys(m map[string]string) []string {
 	}
 	slices.Sort(ks)
 	return ks
+}
+
+// ggmlTokenizers are the tokenizer files a package holds, the first of them in the checkpoint:
+// a tokenizer.json, or PLaMo's tokenizer.jsonl with the tokenizer_config.json it is read with.
+var ggmlTokenizers = [][]string{{"tokenizer.json"}, {"tokenizer.jsonl", "tokenizer_config.json"}}
+
+// ggmlTokenizerFiles are the tokenizer files of the checkpoint at dir (ggmlTokenizers).
+func ggmlTokenizerFiles(dir string) []string {
+	for _, fs := range ggmlTokenizers {
+		if exists(filepath.Join(dir, fs[0])) {
+			return fs
+		}
+	}
+	return ggmlTokenizers[0]
 }
