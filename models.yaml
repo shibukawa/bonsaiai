@@ -258,9 +258,16 @@ models:
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Audio-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.18 GiB on the Neural Engine and the process's
     # 0.21 GiB answering about a clip (2.6 GB); 2.05 + 0.23 GiB (2.4 GB) with text alone
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-14, model-recipes.yaml qualcomm.ggml): the text model
+    # on ggml's graphs (LFM3-1.7B's quantization), the audio encoder QNN's from its QNN package: a
+    # spoken question (2.8 s) answered in 0.42-0.65 s at 57-61 tokens/s (the machine 6.9-12.2 J),
+    # the system's commit charge 3.2-3.3 GB. On QNN alone (qnn-v81, where ggml's libraries are not
+    # found): 0.63-0.99 s at 26.9-27.9 tokens/s (10.2-12.6 J), 8.1-8.2 GB
     machine: 8
-    memory: 2.6
-    bytes: {amd: 2.79e9, apple: 2.51e9, M1: 2.57e9}
+    memory: {amd: 2.6, apple: 2.6, intel: 2.6, qualcomm: 3.3}
+    # bytes: Qualcomm's the ggml-hexagon package (1.49 GB) and the QNN package its encoder comes from
+    # (4.1 GB, held whole)
+    bytes: {amd: 2.79e9, apple: 2.51e9, M1: 2.57e9, qualcomm: 5.59e9}
     features: [tools, thinking, audio]
     about: "Liquid AI's LFM3 with an audio encoder: its text model in 8 bit tables, clips up to 30 seconds; answers are text (speech: bonsaiai-audio tts)"
   LFM3-Omni-2B:
