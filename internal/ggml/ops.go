@@ -93,6 +93,7 @@ type ops struct {
 	faSetSinks  func(Tensor, Tensor)
 	conv2dDir   func(Context, Tensor, Tensor, int32, int32, int32, int32, int32, int32) Tensor
 	conv2dDwDir func(Context, Tensor, Tensor, int32, int32, int32, int32, int32, int32) Tensor
+	geluErf     func(Context, Tensor) Tensor
 }
 
 func (o *ops) bind(base *dl.Library) error {
@@ -169,6 +170,7 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.faSetSinks, "ggml_flash_attn_ext_set_sinks"},
 		{&o.conv2dDir, "ggml_conv_2d_direct"},
 		{&o.conv2dDwDir, "ggml_conv_2d_dw_direct"},
+		{&o.geluErf, "ggml_gelu_erf"},
 	}
 	for _, b := range binds {
 		if err := base.Bind(b.fptr, b.name); err != nil {
@@ -353,6 +355,9 @@ func (c *Ctx) Conv2DDirect(kernel, data Tensor, s0, s1, p0, p1, d0, d1 int) Tens
 func (c *Ctx) Conv2DDwDirect(kernel, data Tensor, s0, s1, p0, p1, d0, d1 int) Tensor {
 	return c.L.conv2dDwDir(c.C, kernel, data, int32(s0), int32(s1), int32(p0), int32(p1), int32(d0), int32(d1))
 }
+
+// GELUErf is ggml_gelu_erf: the exact GELU (torch's default).
+func (c *Ctx) GELUErf(a Tensor) Tensor { return c.L.geluErf(c.C, a) }
 
 // Graph makes a graph of up to nodes nodes with the outputs given.
 func (c *Ctx) Graph(nodes int, outs ...Tensor) Graph {

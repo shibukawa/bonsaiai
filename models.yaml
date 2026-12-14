@@ -1934,10 +1934,14 @@ models:
     machine: 16
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 1.4, apple: 0.9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15, model-recipes.yaml qualcomm.ggml): the ViT on
+    # ggml's graphs, the head the QNN package's: a picture of 504 x 504 in 0.57-0.67 s (the ViT
+    # 0.20-0.24 s), the system's commit charge 1.2-1.5 GB; on QNN alone 0.81-0.89 s (the ViT
+    # 0.36-0.39 s), 1.7 GB. Qualcomm's bytes: the QNN package and the ggml-hexagon package's 0.33 GB
+    memory: {amd: 1.4, apple: 0.9, intel: 1.4, qualcomm: 1.5}
     # AMD: the export for the NPU as the sources hold it (its files as they are: a program of each
     # picture size, each with the weights); Apple and Intel: the checkpoint, converted here
-    bytes: {amd: 6.59e9, intel: 1.4e9, apple: 6.01e9, qualcomm: 6.33e9}
+    bytes: {amd: 6.59e9, intel: 1.4e9, apple: 6.01e9, qualcomm: 6.66e9}
     about: "Depth Anything 3 Mono Large: relative depth and the sky"
   DA3-SMALL:
     family: da3
@@ -1968,8 +1972,12 @@ models:
     machine: 8
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 0.5, apple: 0.6}
-    bytes: {amd: 1.03e9, intel: 0.14e9, apple: 0.57e9, qualcomm: 0.59e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15, model-recipes.yaml qualcomm.ggml): the ViT on
+    # ggml's graphs, the head the QNN package's: a picture of 504 x 504 in 0.37-0.43 s (the ViT
+    # 0.06 s), the system's commit charge 0.5-0.7 GB; on QNN alone 0.49-0.53 s (the ViT 0.15-0.17
+    # s), 0.5 GB. bytes: the QNN package and the ggml-hexagon package's 0.03 GB
+    memory: {amd: 0.5, apple: 0.6, intel: 0.6, qualcomm: 0.7}
+    bytes: {amd: 1.03e9, intel: 0.14e9, apple: 0.57e9, qualcomm: 0.62e9}
     about: "Depth Anything 3 Small, as one view: relative depth and its confidence"
   moge-2-vitl:
     family: moge
