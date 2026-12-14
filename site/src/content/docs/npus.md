@@ -9,7 +9,7 @@ Every NPU is different: what it computes in, which compressed weights it reads a
 |---|---|---|---|---|
 | Computes in | fp16 | int8, int16, bf16; BFP16 on XDNA2 | fp16 (int8 for quantized models) | fp16; int8 weights on 16 bit activations |
 | Weights Bonsai AI Engine uses | 4, 6, 8 bit lookup tables; int8 | 4, 6, 8 bit; MXFP4; BFP16 | int4, int8 | int8; fp16 |
-| What Bonsai AI Engine hands it | Core AI programs, written in Go | Kernels built with AMD's IRON; AMD FastFlowLM's overlays for Qwen4-35B-A3B (from 48 GB) and FrogNano-4B | OpenVINO IR, written in Go | QNN graphs, lowered in Go |
+| What Bonsai AI Engine hands it | Core AI programs, written in Go | Kernels built with AMD's IRON; AMD FastFlowLM's overlays for Qwen4-35B-A3B (from 48 GB) and FrogNano-4B | OpenVINO IR, written in Go | QNN graphs, lowered in Go; most language models moving to ggml-hexagon (llama.cpp's kernels) |
 | Compiled | on the Mac, at first load | ahead, on the exporting machine | by the driver, at first load | by the driver at first load; chat models ahead |
 
 ## Apple (M1 and later)
@@ -68,6 +68,8 @@ XDNA1 runs programs of another kind on its NPU (no full ELF: an xclbin per opera
 - The only real machine so far is a Core Ultra 5 135U (Meteor Lake) on Windows 11: `bonsaiai-dev report`, chat (LFM3-1.7B), the agent and translation (PLaMo 3 Translate 0.8B). Linux on real hardware, the other generations (Lunar Lake, Arrow Lake, Panther Lake and more) and the other models (image generation too) are checked only against a simulated driver and OpenVINO's CPU. Reports are welcome ([Install](/bonsaiai/install/#intel-core-ultra-linux-windows)).
 
 ## Qualcomm Snapdragon X (Windows on Arm)
+
+How the Hexagon NPU works and why the two paths (QNN and ggml-hexagon): [Snapdragon and Hexagon](/bonsaiai/architecture/qualcomm/).
 
 **Weights.** The HTP takes int8 and int4 weights with one scale a row (not scales by block). Chat, translation, speech's text model and the image generators' text encoders and DiTs are int8 weights on 16 bit activations, their ranges calibrated at the conversion; Cohere Transcribe is int8 weights alone; the vision models, the audio encoders, the VAEs, music, pitch, notes and sound effects are fp16. int4 is too coarse for small models.
 
