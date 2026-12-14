@@ -885,6 +885,16 @@ models:
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
       version: 2
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), QNN's packages kept
+      # as the fallback. ffn_down in Q8_0 is not taken by ggml-hexagon at this size (its rows of
+      # 4 times the hidden size): the 9.07 GB file ran in 65 parts, the MLP's down projections on
+      # the CPU (4.0 tokens/s). Snapdragon X2 Plus (2026-12-14), the KL against the BF16 GGUF of
+      # 320 tokens decoded: Q8_0 0.027 (on the CPU device), Q4_0 1.15 (18.5 tokens/s), the MLP's
+      # up and down in Q4_0 0.68, ffn_up 0.78, ffn_down 0.12 (12.1 tokens/s, 8.0 GB)
+      # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's), ffn_down Q4_0
+      # context: 8192 positions, as AMD's export and Apple's programs (a translation's texts and
+      # its history): the 2B's commit charge 6.0 → 4.8 GB, the 8B's 12.5 → 10.5
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_down: q4_0}, context: 8192}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut4, quant: kmeans-minmax}
@@ -917,6 +927,13 @@ models:
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
       # 3: the q1 mass program of fewer than 16 rows summed by reduce_sum, named .mass1 (paged.MassName, PR #537)
       version: 3
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), QNN's packages kept
+      # as the fallback. Snapdragon X2 Plus (2026-12-14), the KL against the BF16 GGUF of 320
+      # tokens decoded: Q8_0 0.004 (30-38 tokens/s), Q4_0 0.27 (57-59)
+      # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's)
+      # context: 8192 positions, as AMD's export and Apple's programs (a translation's texts and
+      # its history): the 2B's commit charge 6.0 → 4.8 GB, the 8B's 12.5 → 10.5
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, context: 8192}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -948,6 +965,13 @@ models:
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
       version: 2
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), QNN's packages kept
+      # as the fallback. Snapdragon X2 Plus (2026-12-14), the KL against the BF16 GGUF of 320
+      # tokens decoded: Q8_0 0.004 (104-117 tokens/s), Q4_0 0.38
+      # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's)
+      # context: 8192 positions, as AMD's export and Apple's programs (a translation's texts and
+      # its history): the 2B's commit charge 6.0 → 4.8 GB, the 8B's 12.5 → 10.5
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, context: 8192}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
