@@ -104,8 +104,10 @@ func PrepareEmbedderAMD(ctx context.Context, m Model, log io.Writer) (string, er
 	return out, nil
 }
 
-// amdEmbed runs an export of EmbedAMDTool.
+// amdEmbed runs an export of EmbedAMDTool, or with ggml set ggml's graphs (embed_ggml.go): the
+// embedder's runner besides the programs.
 type amdEmbed struct {
+	ggml   *ggmlEmbed
 	dev    *bonsaiai.Device
 	graphs []amdEmbedGraph    // shortest first
 	emb    *os.File           // embed.bin: a bf16 row a token
@@ -196,11 +198,19 @@ func LoadEmbedderAMD(ctx context.Context, dir, name string, log io.Writer) (*Emb
 }
 
 // maxTokens is the longest graph's tokens.
-func (x *amdEmbed) maxTokens() int { return x.graphs[len(x.graphs)-1].seq }
+func (x *amdEmbed) maxTokens() int {
+	if x.ggml != nil {
+		return x.ggml.m.MaxTokens()
+	}
+	return x.graphs[len(x.graphs)-1].seq
+}
 
 // run reads ids on the shortest graph that holds them and returns the mean of the last hidden
 // state over ids[skip:], scaled to length 1.
 func (x *amdEmbed) run(ctx context.Context, ids []int32, skip, d int) ([]float32, error) {
+	if x.ggml != nil {
+		return x.ggml.run(ids, skip, d)
+	}
 	i := slices.IndexFunc(x.graphs, func(g amdEmbedGraph) bool { return g.seq >= len(ids) })
 	if i < 0 {
 		return nil, fmt.Errorf("%w: %d tokens, at most %d", ErrTooLong, len(ids), x.maxTokens())
@@ -244,6 +254,10 @@ func (x *amdEmbed) run(ctx context.Context, ids []int32, skip, d int) ([]float32
 }
 
 func (x *amdEmbed) close() {
+	if x.ggml != nil {
+		x.ggml.close()
+		x.ggml = nil
+	}
 	for _, g := range x.graphs {
 		g.g.Close() // shortest first, the longest last: the others borrow its banks
 	}

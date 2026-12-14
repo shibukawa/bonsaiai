@@ -222,6 +222,8 @@ var ggmlWriters = map[string]struct {
 }{
 	ggmldec.WhisperArch: {ggmldec.WriteWhisperGGUF, []string{"config.json", "generation_config.json", "tokenizer.json"}},
 	ggmldec.SiglipArch:  {ggmldec.WriteSiglipGGUF, []string{"config.json", "tokenizer.json"}},
+	// PLaMo-Embedding (PlamoBiModel; WritePlamoEmbedGGUF takes no other "plamo")
+	"plamo": {ggmldec.WritePlamoEmbedGGUF, []string{"config.json", "tokenizer.model"}},
 }
 
 // finishGGMLPackage moves the package made in tmp to dir, describes it and puts it in the

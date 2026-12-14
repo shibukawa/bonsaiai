@@ -41,6 +41,18 @@ func prepareEmbed(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.SetValue("dim", m.Settings["dim"])
 		return f, nil
 	}
+	if e.NPU.Vendor == "qualcomm" && len(ps["packages"]) == 0 && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
+		// a model its recipe runs on ggml's graphs on the HTP (qualcomm.ggml): its ggml-hexagon
+		// package (model.gguf, config.json, tokenizer.model); else QNN's below
+		if dir, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
+			f.Set("ggml", dir)
+			f.SetValue("name", e.Base.Name)
+			f.SetValue("backend", llm.BackendQNN)
+			f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.CurrentRecipe
+			return f, nil
+		}
+		fmt.Fprintf(cmp.Or[io.Writer](e.Log, io.Discard), "%s: no package for ggml's graphs on the HTP here or in the sources: its QNN packages\n", e.Base.Name)
+	}
 	if e.NPU.AMD() && len(ps["packages"]) == 0 {
 		// AMD's NPU: an export of tools/amd/iron_plamo_embed.py, from the sources or made
 		// with IRON (the CPU interpreter runs no embedding model)
@@ -97,6 +109,13 @@ func loadEmbed(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 			fmt.Fprintf(e.Log, "ready: %s on the CPU, embeddings of %d dimensions\n", f.Values["name"], m.Dim())
 		}
 		return bridge.Wrap["embed"](&staticEmbedder{m: m, name: f.Values["name"], model: e.Model}), nil
+	}
+	if dir := f.Path("ggml"); dir != "" {
+		em, err := chat.LoadEmbedderGGML(ctx, dir, f.Values["name"], e.Log)
+		if err != nil {
+			return nil, err
+		}
+		return bridge.Wrap["embed"](&embedder{e: em, model: e.Model}), nil
 	}
 	if dir := f.Path("export"); dir != "" {
 		em, err := chat.LoadEmbedderAMD(ctx, dir, f.Values["name"], e.Log)
