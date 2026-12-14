@@ -123,6 +123,8 @@ type wGraph struct {
 	pos    ggml.Tensor // the decoder's cache rows (I64)
 	mask   ggml.Tensor
 	logits ggml.Tensor
+	// Cohere's: the cross attention's mask of the clip's positions, the rope's position
+	xmask, rpos ggml.Tensor
 }
 
 // OpenWhisper loads a WriteWhisperGGUF file onto be.

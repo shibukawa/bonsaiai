@@ -91,6 +91,9 @@ type ops struct {
 	softMax     func(Context, Tensor) Tensor
 	swigluOAI   func(Context, Tensor, Tensor, float32, float32) Tensor
 	faSetSinks  func(Tensor, Tensor)
+	conv2dDir   func(Context, Tensor, Tensor, int32, int32, int32, int32, int32, int32) Tensor
+	conv2dDwDir func(Context, Tensor, Tensor, int32, int32, int32, int32, int32, int32) Tensor
+	geluErf     func(Context, Tensor) Tensor
 }
 
 func (o *ops) bind(base *dl.Library) error {
@@ -165,6 +168,9 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.softMax, "ggml_soft_max"},
 		{&o.swigluOAI, "ggml_swiglu_oai"},
 		{&o.faSetSinks, "ggml_flash_attn_ext_set_sinks"},
+		{&o.conv2dDir, "ggml_conv_2d_direct"},
+		{&o.conv2dDwDir, "ggml_conv_2d_dw_direct"},
+		{&o.geluErf, "ggml_gelu_erf"},
 	}
 	for _, b := range binds {
 		if err := base.Bind(b.fptr, b.name); err != nil {
@@ -339,6 +345,19 @@ func (c *Ctx) SoftMax(a Tensor) Tensor { return c.L.softMax(c.C, a) }
 func (c *Ctx) SwiGLUOAI(gate, up Tensor, alpha, limit float32) Tensor {
 	return c.L.swigluOAI(c.C, gate, up, alpha, limit)
 }
+
+// Conv2DDirect is ggml_conv_2d_direct: kernel [KW, KH, IC, OC] over data [W, H, C, N].
+func (c *Ctx) Conv2DDirect(kernel, data Tensor, s0, s1, p0, p1, d0, d1 int) Tensor {
+	return c.L.conv2dDir(c.C, kernel, data, int32(s0), int32(s1), int32(p0), int32(p1), int32(d0), int32(d1))
+}
+
+// Conv2DDwDirect is ggml_conv_2d_dw_direct: a depthwise kernel [KW, KH, 1, C] over data [W, H, C, N].
+func (c *Ctx) Conv2DDwDirect(kernel, data Tensor, s0, s1, p0, p1, d0, d1 int) Tensor {
+	return c.L.conv2dDwDir(c.C, kernel, data, int32(s0), int32(s1), int32(p0), int32(p1), int32(d0), int32(d1))
+}
+
+// GELUErf is ggml_gelu_erf: the exact GELU (torch's default).
+func (c *Ctx) GELUErf(a Tensor) Tensor { return c.L.geluErf(c.C, a) }
 
 // Graph makes a graph of up to nodes nodes with the outputs given.
 func (c *Ctx) Graph(nodes int, outs ...Tensor) Graph {

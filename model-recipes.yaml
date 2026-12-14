@@ -1061,6 +1061,10 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: &d1omni-parts {format: int8, seqs: [512], vision_format: fp16, image: 512x512, audio_format: fp16, frames: 3000}
+      # the text model on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), as
+      # d1-2B's; the vision and audio encoders on QNN (its package's); QNN's packages kept as the
+      # fallback. 1: Q8_0 of llama.cpp b13041, with config.json and calibration.json
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); as d1-2B's,
       # and the audio encoder's format and frames
@@ -1112,6 +1116,10 @@ models:
       # a Chinese full stop a comma; docs/design/audio-models.md). No version: compiled on the
       # device, not packaged
       convert: {format: int8}
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.Cohere), QNN's
+      # programs kept as the fallback. 1: Q8_0, written by ggmldec.WriteCohereGGUF (llama.cpp's
+      # converter takes no Cohere Transcribe), the batch norms folded into the depthwise kernels
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
   cohere-transcribe-2.0-nano: *cohere-transcribe
   whisper-large-v3-turbo:
     qualcomm:
@@ -1490,7 +1498,7 @@ models:
       version: 4
       # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/vision/depth, "!internal/vision/depth/multi.go", "!internal/vision/depth/backends.go", internal/vision/depth/mil, internal/imagegen/milpart]
+      code: [internal/vision/depth, "!internal/vision/depth/multi.go", "!internal/vision/depth/backends.go", "!internal/vision/depth/ggml.go", internal/vision/depth/mil, internal/imagegen/milpart]
       convert: {format: fp16}
       prebuild:
         # the ViT (DINOv2) from coreai-build's h14g program gives a wrong depth on the M2: DA3-BASE's
@@ -1519,6 +1527,10 @@ models:
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
+      # the ViT on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.DinoViT),
+      # the head the export's program; QNN's programs alone where ggml's libraries are not found.
+      # 1: the backbone in Q8_0 (the layer scales folded), written by ggmldec.WriteDinoGGUF
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
     intel:
       convert: {format: fp16}

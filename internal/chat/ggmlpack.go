@@ -146,7 +146,11 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 	// the models llama.cpp's converter does not take: written here, in q8_0 (ggmldec's writers),
 	// with the checkpoint's files their loaders read
 	raw, _ := os.ReadFile(filepath.Join(ck, "config.json"))
-	if w, ok := ggmlWriters[modelType(raw)]; ok {
+	w, ok := ggmlWriters[modelType(raw)]
+	if !ok {
+		w, ok = ggmlFamilyWriters[m.Family]
+	}
+	if ok {
 		if g.Quant != "q8_0" || g.Embedding != "" || len(g.Tensors) > 0 {
 			return "", fmt.Errorf("chat: %s: a %s package is written in q8_0 alone (its recipe's qualcomm.ggml)", m.Name, modelType(raw))
 		}
@@ -222,8 +226,18 @@ var ggmlWriters = map[string]struct {
 }{
 	ggmldec.WhisperArch: {ggmldec.WriteWhisperGGUF, []string{"config.json", "generation_config.json", "tokenizer.json"}},
 	ggmldec.SiglipArch:  {ggmldec.WriteSiglipGGUF, []string{"config.json", "tokenizer.json"}},
+	ggmldec.CohereArch:  {ggmldec.WriteCohereGGUF, []string{"config.json", "tokenizer.json"}},
 	// PLaMo-Embedding (PlamoBiModel; WritePlamoEmbedGGUF takes no other "plamo")
 	"plamo": {ggmldec.WritePlamoEmbedGGUF, []string{"config.json", "tokenizer.model"}},
+}
+
+// ggmlFamilyWriters are ggmlWriters for the checkpoints of a family whose config.json names no
+// model_type: Depth Anything 3's backbone (its head stays the export's program).
+var ggmlFamilyWriters = map[string]struct {
+	write func(dir, out string) error
+	files []string
+}{
+	"da3": {func(dir, out string) error { return ggmldec.WriteDinoGGUF(dir, "model.backbone.pretrained.", out) }, []string{"config.json"}},
 }
 
 // finishGGMLPackage moves the package made in tmp to dir, describes it and puts it in the
