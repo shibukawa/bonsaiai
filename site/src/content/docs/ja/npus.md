@@ -45,7 +45,7 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 **ヒント**
 - バッファーは固定され、スワップできません。チャットのコマンドとサーバーは、リクエストが `--idle` (5 分) 来ないと NPU のメモリを返し、次のリクエストで 1〜2 秒かけて読み直します。
 - MoE のモデルは専門家の一部だけを NPU に置き (`--expert-places`)、選ばれたほかの専門家はディスクから読みます。gpt-oss-20b は 12.2 GiB のところ 6.9 GiB で動き、Qwen4-35B-A3B は 16 GB では各層 256 のうち 48 を置きます。
-- 48 GB からの Qwen4-35B-A3B と FrogNano-4B は AMD FastFlowLM のオーバーレイで動きます (Powered by [FastFlowLM](https://github.com/ROCm/FastFlowLM))。ステップの間でアレイを組み替えないので、Qwen4-35B-A3B は毎秒 6.4 → 12.7 トークン、1024 トークンのプロンプトは 12.7 → 2.0 秒。FrogNano-4B は毎秒 20.5 トークン (下書きつきのコードの編集で 62)、2048 トークンのプロンプトが 1.24 秒 (Ryzen AI 9 365)。
+- 48 GB からの Qwen4-35B-A3B と FrogNano-4B は AMD FastFlowLM のオーバーレイで動きます (Powered by [FastFlowLM](https://github.com/ROCm/FastFlowLM))。ステップの間でアレイを組み替えないので、Qwen4-35B-A3B は毎秒 6.4 → 12.7 トークン、1442 トークンのプロンプトは 17.9 → 6.6 秒。FrogNano-4B は毎秒 21.5〜31.8 トークン (下書きつきのコードの編集で 62)、1560 トークンのプロンプトが 1.4 秒 (Ryzen AI 9 365)。
 - この NPU は演算の切り替えが重いので、ごく小さなモデルは CPU の方が速く、顔検出、小さな物体検出、OCR、音高、音符は CPU で動かします。ONNX Runtime があれば (`BONSAIAI_ONNXRUNTIME`) さらに速くなります。
 
 **まだうまくいかないこと**

@@ -34,7 +34,7 @@ import MemoryFigure from "../../components/MemoryFigure.astro";
     Each use picks the model that fits the machine, from 8 GB laptops up. Large models run a piece at a time, so they fit where they "should not".
   </Card>
   <Card title="Fast enough" icon="rocket">
-    A 512 × 512 picture in 11 s (Ryzen AI 9 365, M1), 1024 × 1024 in about 45 s on a Snapdragon X2. LFM3-1.7B chats at about 40 tokens/s on an M1, about 45 on a Snapdragon X2, 17 on a Ryzen AI. The 35B Qwen4-35B-A3B answers at about 10 tokens/s on a 16 GB M1 and 12.7 on a 48 GB Ryzen AI. Speech is transcribed at 29 to 59 times real time (M3). [All the reference values](/bonsaiai/performance/).
+    A 512 × 512 picture in 11 s (Ryzen AI 9 365, M1), 1024 × 1024 in about 45 s on a Snapdragon X2. LFM3-1.7B chats at about 40 tokens/s on an M1, about 45 on a Snapdragon X2, 31 on a Ryzen AI. The 35B Qwen4-35B-A3B answers at about 10 tokens/s on a 16 GB M1 and 12.7 on a 48 GB Ryzen AI. Speech is transcribed at 29 to 59 times real time (M3). [All the reference values](/bonsaiai/performance/).
   </Card>
   <Card title="NPU or nothing" icon="approve-check">
     A model that does not run on the NPU is an error before it runs. Nothing falls back to the CPU or the GPU behind your back.
@@ -75,7 +75,7 @@ A GPU can also move parts out to the CPU's memory (diffusers' offloading), at th
   <div class="bz-stat">
     <div class="label">Qwen4-35B-A3B on a 16 GB machine</div>
     <div class="value">8.6 GB <small>on an M1</small></div>
-    <div class="sub">35B MoE: the experts in use in memory, the rest read from the disk; 9.8–10.7 tokens/s on an M1, 5.5 on AMD (9.1 GB estimated; 12.7 tokens/s from 48 GB)</div>
+    <div class="sub">35B MoE: the experts in use in memory, the rest read from the disk; 9.8–10.7 tokens/s on an M1, 5.8–6.0 on AMD (9.1 GB estimated; 12.7 tokens/s from 48 GB)</div>
   </div>
 </div>
 
