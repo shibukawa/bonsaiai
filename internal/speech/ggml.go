@@ -2,6 +2,7 @@ package speech
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
@@ -77,6 +78,42 @@ func (t *ggmlText) Step(rows [][]float32) ([]float32, error) {
 func (t *ggmlText) Hidden() []float32 { return t.h }
 func (t *ggmlText) Pos() int          { return t.m.Pos() }
 func (t *ggmlText) Cache() int        { return t.m.Context() }
+
+// DepthFile is the depthformer's file in the package (ggmldec.WriteDepthformerGGUF's).
+const DepthFile = "depth.gguf"
+
+func (t *ggmlText) hasDepth(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, DepthFile))
+	return err == nil
+}
+
+// openDepth loads the package's depthformer on the text model's backend, as a runner.Program of
+// the converted depthformer's inputs and output.
+func (t *ggmlText) openDepth(dir string) (*ggmlDepth, error) {
+	m, err := ggmldec.OpenDepthformer(t.l, t.be, filepath.Join(dir, DepthFile))
+	if err != nil {
+		return nil, err
+	}
+	return &ggmlDepth{m: m}, nil
+}
+
+// ggmlDepth is the depthformer on ggml's graphs as a runner.Program: x and h in, the logits out.
+type ggmlDepth struct{ m *ggmldec.Depthformer }
+
+func (d *ggmlDepth) Inputs() map[string][]int {
+	c := d.m.Cfg
+	return map[string][]int{"x": {1, c.Codebooks, c.Hidden}, "h": {1, 1, c.TextHidden}}
+}
+func (d *ggmlDepth) Output() []int {
+	c := d.m.Cfg
+	return []int{1, c.Codebooks, c.Vocab}
+}
+func (d *ggmlDepth) Metadata() map[string]string { return nil }
+func (d *ggmlDepth) OnNPU() bool                 { return d.m.Splits() <= 1 }
+func (d *ggmlDepth) Run(_ context.Context, in map[string][]float32) ([]float32, error) {
+	return d.m.Pass(in["x"], in["h"])
+}
+func (d *ggmlDepth) Close() error { d.m.Close(); return nil }
 
 func (t *ggmlText) Close() error {
 	t.m.Close()

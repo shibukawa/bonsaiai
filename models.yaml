@@ -898,9 +898,13 @@ models:
       audio_tokenizer/model.safetensors: 45984a872fdcf0b94cd0ec68822bbf26f0c6fcb580cfaba0f7fa3ee60355137f
     machine: 8
     # AMD's: the NPU's pinned memory and the process's speaking 5 s (a Ryzen AI 9 365, 2026-11-19)
-    memory: {amd: 2.9, apple: 2.4}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15, model-recipes.yaml qualcomm.ggml): the text model
+    # and the depthformer on ggml's graphs, the codec decoder QNN's: 7.0 s of speech in 2.1 s (3.3-3.4x
+    # real time, 24 ms a frame), the system's commit charge 3.1-3.5 GB; on QNN alone 1.8-1.9x (43
+    # ms a frame), 4.3 GB. bytes: the QNN package and the ggml-hexagon package's 1.56 GB
+    memory: {amd: 2.9, apple: 2.4, intel: 2.9, qualcomm: 3.5}
     # AMD: the export for the NPU unpacked (as Hugging Face holds it; packed in the sources)
-    bytes: {amd: 3.20e9, apple: 2.67e9, qualcomm: 3.92e9}
+    bytes: {amd: 3.20e9, apple: 2.67e9, qualcomm: 5.48e9}
     about: "LFM3-Audio-2B speaking a text (24 kHz WAV): its text model in 8 bit tables, the depthformer and the codec decoder in fp16; shares LFM3-Audio-2B's download"
   supertonic-3:
     family: supertonic

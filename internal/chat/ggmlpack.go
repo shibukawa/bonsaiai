@@ -233,7 +233,22 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 			return "", err
 		}
 	}
+	if x, ok := ggmlExtras[m.Family]; ok {
+		if err := x(ck, tmp, log); err != nil {
+			return "", fmt.Errorf("chat: %s: %w", m.Name, err)
+		}
+	}
 	return finishGGMLPackage(p, m, tmp, dir, log)
+}
+
+// ggmlExtras write what a family's package holds besides the text model llama.cpp's tools write:
+// LFM3-Audio-2B-TTS's depthformer (depth.gguf, ggmldec.WriteDepthformerGGUF), which its speech
+// output runs on ggml's graphs beside the text model.
+var ggmlExtras = map[string]func(ck, tmp string, log io.Writer) error{
+	"lfm3-audio-tts": func(ck, tmp string, log io.Writer) error {
+		fmt.Fprintln(log, "writing the depthformer as a GGUF (q8_0)")
+		return ggmldec.WriteDepthformerGGUF(ck, filepath.Join(tmp, "depth.gguf"))
+	},
 }
 
 // ggmlWriter writes a checkpoint as model.gguf, the checkpoint's files a package holds beside it,

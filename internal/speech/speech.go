@@ -189,7 +189,14 @@ func load(ctx context.Context, c Config, ggmlDir string) (*Synth, error) {
 		s.sess = sess
 		s.closers = append(s.closers, cl)
 	}
-	if s.dprog, err = open(c.Depth); err != nil {
+	if t, ok := s.sess.(*ggmlText); ok && t.hasDepth(ggmlDir) {
+		// the depthformer on ggml's graphs too (depth.gguf of the package), on the text model's
+		// backend: no QNN program called between its steps
+		if s.dprog, err = t.openDepth(ggmlDir); err != nil {
+			s.Close()
+			return nil, err
+		}
+	} else if s.dprog, err = open(c.Depth); err != nil {
 		s.Close()
 		return nil, err
 	}

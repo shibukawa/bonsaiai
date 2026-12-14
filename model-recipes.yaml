@@ -1166,10 +1166,11 @@ models:
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: &lfm3tts-parts {format: int8, cache: 2048, seqs: [1, 64], depth_format: fp16, codec_format: fp16, codec_frames: 64}
       # its text model on ggml's graphs (docs/design/qualcomm-hexagon.md, ggmldec.LFM3's StepRows:
-      # rows in, the final hidden state out), the depthformer and the codec decoder QNN's from the
+      # rows in, the final hidden state out), the codec decoder QNN's from the
       # package above; QNN's packages where ggml's libraries are not found. 1: LFM3-1.7B's
-      # quantization (Q8_0, the MLP's up and gate Q4_0)
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
+      # quantization (Q8_0, the MLP's up and gate Q4_0). 2: the depthformer too (depth.gguf, Q8_0,
+      # ggmldec.WriteDepthformerGGUF), on the text model's backend; the codec decoder QNN's
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); the text
       # model's KV cache (the TTS prompt and about two minutes of 80 ms frames), its programs'
