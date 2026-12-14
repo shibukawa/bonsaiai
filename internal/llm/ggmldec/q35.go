@@ -6,8 +6,6 @@ package ggmldec
 import (
 	"fmt"
 	"math"
-	"runtime"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/ggml"
@@ -201,41 +199,9 @@ func (m *Q35) loadWeights() error {
 			m.hasMTP = true
 		}
 	}
-	c, err := m.l.NewCtx(len(names)+1, 1)
-	if err != nil {
-		return err
-	}
-	m.wctx = c
-	for _, n := range names {
-		t, _ := m.file.Lookup(n)
-		ne := make([]int64, 4)
-		for i := range ne {
-			ne[i] = 1
-		}
-		for i, d := range t.Shape {
-			ne[len(t.Shape)-1-i] = int64(d)
-		}
-		switch len(t.Shape) {
-		case 1:
-			m.w[n] = c.New1D(ggml.Type(t.Type), ne[0])
-		case 2:
-			m.w[n] = c.New2D(ggml.Type(t.Type), ne[0], ne[1])
-		default:
-			m.w[n] = c.New4D(ggml.Type(t.Type), ne[0], ne[1], ne[2], ne[3])
-		}
-	}
-	if m.wbuf, err = c.Alloc(m.be); err != nil {
-		return err
-	}
-	m.l.MarkWeights(m.wbuf)
-	for _, n := range names {
-		b, err := m.file.Bytes(n)
-		if err != nil {
-			return err
-		}
-		ggml.Set(m.l, m.w[n], b)
-	}
-	return nil
+	var err error
+	m.wctx, m.wbuf, m.w, err = loadTensors(m.l, m.be, m.file, names)
+	return err
 }
 
 func isMTP(name string, layers int) bool {
@@ -329,40 +295,9 @@ func (m *Q35) Close() {
 	m.file.Close()
 }
 
-// embed reads the tokens' rows of the embedding (on the host: the table is Q6_K, its copy on
-// the device is the output layer's), the rows in parallel (2048 one by one took 25-65 ms).
+// embed reads the tokens' rows of the embedding (embedRows).
 func (m *Q35) embed(toks []int32) ([]float32, error) {
-	h := m.Cfg.Hidden
-	out := make([]float32, h*len(toks))
-	for _, t := range toks {
-		if t < 0 || int(t) >= m.Cfg.Vocab {
-			return nil, fmt.Errorf("ggmldec: token %d out of the vocabulary", t)
-		}
-	}
-	workers := min(len(toks), runtime.GOMAXPROCS(0))
-	errs := make([]error, workers)
-	var wg sync.WaitGroup
-	for w := range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := w; i < len(toks); i += workers {
-				row, err := m.file.Float32Range("token_embd.weight", int(toks[i])*h, int(toks[i]+1)*h)
-				if err != nil {
-					errs[w] = err
-					return
-				}
-				copy(out[i*h:], row)
-			}
-		}()
-	}
-	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return embedRows(m.file, m.Cfg.Hidden, m.Cfg.Vocab, toks)
 }
 
 // UBatch is the most rows one graph reads: ggml-hexagon fails to plan some kernels past 1024
@@ -700,18 +635,7 @@ func (b *builder) positions() []int32 {
 }
 
 // mask is causal over the cache's positions [lo, kv) (f16 0 or -inf).
-func (b *builder) mask() []uint16 {
-	m := make([]uint16, b.kv*b.n)
-	for i := range b.n {
-		for j := range b.lo {
-			m[i*b.kv+j] = 0xfc00
-		}
-		for j := b.start + i + 1; j < b.kv; j++ {
-			m[i*b.kv+j] = 0xfc00
-		}
-	}
-	return m
-}
+func (b *builder) mask() []uint16 { return causalMask(b.n, b.kv, 0, b.start, b.lo, 0) }
 
 func (b *builder) indices() []int64 {
 	x := make([]int64, b.n)
