@@ -222,6 +222,7 @@ var ggmlWriters = map[string]struct {
 }{
 	ggmldec.WhisperArch: {ggmldec.WriteWhisperGGUF, []string{"config.json", "generation_config.json", "tokenizer.json"}},
 	ggmldec.SiglipArch:  {ggmldec.WriteSiglipGGUF, []string{"config.json", "tokenizer.json"}},
+	ggmldec.CohereArch:  {ggmldec.WriteCohereGGUF, []string{"config.json", "tokenizer.json"}},
 	// PLaMo-Embedding (PlamoBiModel; WritePlamoEmbedGGUF takes no other "plamo")
 	"plamo": {ggmldec.WritePlamoEmbedGGUF, []string{"config.json", "tokenizer.model"}},
 }
