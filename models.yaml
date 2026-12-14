@@ -2155,8 +2155,9 @@ models:
   # image encoder and its prompt's mask decoder; sha256 names each file. The encoder runs on
   # AMD's NPU from an export of tools/amd/iron_efficientsam.py made on the first run, on Apple's
   # Neural Engine and Intel's NPU converted from its ONNX file on the first run (M3: 0.4 s for S,
-  # all on the Neural Engine; docs/design/vision-models.md), elsewhere on the CPU (ONNX Runtime, else bonsaiai's
-  # evaluator); the decoder on the host, per prompt
+  # all on the Neural Engine; docs/design/vision-models.md), on Qualcomm's HTP on ggml's graphs
+  # (model-recipes.yaml qualcomm.ggml: the ggml-hexagon package), elsewhere on the CPU (ONNX
+  # Runtime, else bonsaiai's evaluator); the decoder on the host, per prompt
   EfficientSAM-Ti:
     family: efficientsam
     tag: ti
@@ -2176,15 +2177,19 @@ models:
         encoder: efficientsam_ti_encoder-r1-fp16-1024.mlpackage/v5 sha256:1adeb550311b9e68819958aa1933dbc2dc8335cc5445a5419c05d15b250309d2
     license: {id: apache-2.0, url: "https://github.com/yformer/EfficientSAM/blob/main/LICENSE", class: open}
     sha256: {efficientsam_ti_encoder.onnx: 84ed466ffcc5c1f8d08409bc34a23bb364ab2c15e402cb12d4335a42be0e0951, efficientsam_ti_decoder.onnx: a62f8fa5ea080447c0689418d69e58f1e83e0b7adf9c142e2bd9bcc8045c0b11}
-    # Qualcomm's Hexagon NPU lowers the encoder's Core ML package: 0.43 s a picture (Ti) where the
-    # CPU (bonsaiai's own executor) takes 13.4 s, the same mask (2026-12-06)
+    # Qualcomm's Hexagon NPU: the encoder on ggml's graphs, 90-124 ms (Ti) and 160-178 ms (S) where
+    # QNN's program lowered from the Core ML package takes 128-153 and 304-339 ms; the masks' IoU
+    # 0.98-0.999 (2026-12-15). The decoder on the host takes 250-350 ms either way
     device: {amd: npu, qualcomm: npu}
     machine: 8
     # AMD: 118 MiB pinned on the NPU and 274 MiB of the process (the decoder in float64)
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 0.4, apple: 0.5}
-    bytes: {amd: 0.03e9, apple: 0.03e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15): the encoder on ggml's graphs, the system's commit
+    # charge 0.42-0.46 GB over the idle's (QNN's program 0.19-0.45 GB). bytes: the ggml-hexagon
+    # package (11 MB) and the decoder's ONNX file (17 MB)
+    memory: {amd: 0.4, apple: 0.5, intel: 0.5, qualcomm: 0.5}
+    bytes: {amd: 0.03e9, apple: 0.03e9, qualcomm: 0.03e9}
     about: "EfficientSAM-Ti: the mask of the thing a point or a box picks in a picture (Segment Anything's prompts); a ViT-Tiny at 1024 x 1024, 10M parameters"
   EfficientSAM-S:
     hub:
@@ -2206,8 +2211,11 @@ models:
     # AMD: 158 MiB on the NPU and 267 MiB of the process
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 0.45, apple: 0.5}
-    bytes: {amd: 0.07e9, apple: 0.06e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15): the encoder on ggml's graphs, the commit charge
+    # 0.52 GB over the idle's (QNN's program 0.44-0.67 GB). bytes: the ggml-hexagon package (32 MB)
+    # and the decoder's ONNX file (17 MB)
+    memory: {amd: 0.45, apple: 0.5, intel: 0.5, qualcomm: 0.55}
+    bytes: {amd: 0.07e9, apple: 0.06e9, qualcomm: 0.05e9}
     about: "EfficientSAM-S: the same with a ViT-Small, closer masks, about 3 times the work"
 
 categories:

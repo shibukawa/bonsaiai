@@ -1724,8 +1724,13 @@ models:
       # loaded in 7 s against 33 s, 0.28 against 0.71 GB at its peak; Ti 2 s against 19 s
       prebuilt: true
       archs: [h14g]
-      code: [internal/vision/segment, internal/onnx]
+      code: [internal/vision/segment, "!internal/vision/segment/ggml.go", internal/onnx]
       convert: {format: fp16}
+    qualcomm:
+      # the image encoder on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md,
+      # ggmldec.ESAMEncoder), the decoder the host's (its ONNX file); else QNN's program (the Core
+      # ML package lowered on the device). 1: Q8_0, written by ggmldec.WriteEfficientSAMGGUF
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     amd:
       # (3: the decoder's part file in the export (segment.DecoderPart): a run reads no ONNX file, 2026-12-04)
       version: 3
