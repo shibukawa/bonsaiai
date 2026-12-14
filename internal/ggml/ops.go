@@ -18,6 +18,9 @@ const (
 	RopeNeoX = 2
 	// RopeIMRoPE is interleaved multi-section rope (Qwen3.5's).
 	RopeIMRoPE = 40
+	// RopeMRoPE is multi-section rope: the halves of a head (NeoX's pairs), each section of pairs
+	// turned by its own position (Qwen2-VL's).
+	RopeMRoPE = 8
 )
 
 // ops are the graph operations of ggml-base the models use (ggml.h at the pinned commit).
@@ -304,6 +307,14 @@ type Rope struct {
 func (c *Ctx) RopeMulti(a, pos Tensor, r *Rope) Tensor {
 	s := r.Sections
 	return c.L.ropeMulti(c.C, a, pos, nil, int32(r.Dims), &s, int32(r.Mode), int32(r.CtxOrig),
+		r.FreqBase, r.FreqScale, r.ExtFactor, r.AttnFactor, r.BetaFast, r.BetaSlow)
+}
+
+// RopeMultiFactors is RopeMulti with factors dividing each pair's frequency (F32 of Dims/2):
+// FLUX's rope of four axes, each its frequencies from 1, as sections of one head (RopeMRoPE).
+func (c *Ctx) RopeMultiFactors(a, pos, factors Tensor, r *Rope) Tensor {
+	s := r.Sections
+	return c.L.ropeMulti(c.C, a, pos, factors, int32(r.Dims), &s, int32(r.Mode), int32(r.CtxOrig),
 		r.FreqBase, r.FreqScale, r.ExtFactor, r.AttnFactor, r.BetaFast, r.BetaSlow)
 }
 
