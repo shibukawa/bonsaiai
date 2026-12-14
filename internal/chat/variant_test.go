@@ -14,7 +14,8 @@ func TestBuiltinVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, ok := Lookup("LFM3-1.7B")
-	if !ok || m.Run.Tier != "none" || m.Memory != 2.2 || m.Variants[16].Run.Tier != "auto" {
+	// Memory is the largest of the vendors' (Qualcomm's 3.3 on ggml's graphs); Apple's changes with the variant
+	if !ok || m.Run.Tier != "none" || m.Memory != 3.3 || m.MemoryFor("apple") != 1.7 || m.Variants[16].Run.Tier != "auto" {
 		t.Fatalf("as defined: %+v", m)
 	}
 	for _, c := range []struct {
@@ -23,19 +24,19 @@ func TestBuiltinVariants(t *testing.T) {
 		memory         float64
 		family, tagged string
 	}{
-		{8, "none", 2.2, "LFM3-1.7B", "LFM3-1.7B"},
+		{8, "none", 1.7, "LFM3-1.7B", "LFM3-1.7B"},
 		{16, "auto", 3.1, "LFM3-1.7B", "LFM3-1.7B"},
 		{64, "auto", 3.1, "LFM3-1.7B", "LFM3-1.7B"},
 	} {
 		t.Setenv(MemoryEnv, strconv.Itoa(c.machine))
 		got, ok, err := lookupFor("LFM3-1.7B", nil)
-		if !ok || err != nil || got.Run.Tier != c.tier || got.Memory != c.memory {
-			t.Errorf("%d GB, by name: %+v %v", c.machine, got.Run, got.Memory)
+		if !ok || err != nil || got.Run.Tier != c.tier || got.MemoryFor("apple") != c.memory {
+			t.Errorf("%d GB, by name: %+v %v", c.machine, got.Run, got.MemoryBy)
 		}
 		for _, name := range []string{"lfm3", "lfm3:1.7b"} {
 			p, _, ok, err := Pick(name, c.machine)
-			if !ok || err != nil || p.Name != c.family || p.Run.Tier != c.tier || p.Memory != c.memory {
-				t.Errorf("%d GB, %s: %s %+v %v (%v)", c.machine, name, p.Name, p.Run, p.Memory, err)
+			if !ok || err != nil || p.Name != c.family || p.Run.Tier != c.tier || p.MemoryFor("apple") != c.memory {
+				t.Errorf("%d GB, %s: %s %+v %v (%v)", c.machine, name, p.Name, p.Run, p.MemoryBy, err)
 			}
 		}
 	}
@@ -171,7 +172,7 @@ models:
 		t.Errorf("on 32 GB: %+v", got)
 	}
 	d, _ := Lookup("my-lfm")
-	if d.Run != (Run{Tier: "none", Format: "lut6", Paged: 1024}) || len(d.Variants) != 2 || d.Memory != 2.2 {
+	if d.Run != (Run{Tier: "none", Format: "lut6", Paged: 1024}) || len(d.Variants) != 2 || d.Memory != 3.3 { // the largest of the vendors' (Qualcomm's)
 		t.Errorf("like: %+v %+v %v", d.Run, d.Variants, d.Memory)
 	}
 }

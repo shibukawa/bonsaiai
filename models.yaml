@@ -184,14 +184,25 @@ models:
     # 2.64 + 0.21 GiB, 3.1 GB (an M1 made to load it, --tier 2048): over what a machine of 8 GB
     # has for models, so none there (tier: none; --tier auto has it, docs/design/memory-and-power.md), and from 16 GB on
     # an M2 or later (an M1 never loads it, docs/design/apple-coreai.md)
+    # Snapdragon X2 Plus (2026-12-14, model-recipes.yaml qualcomm.ggml): the ggml-hexagon package
+    # (Q8_0, the MLP's up and gate Q4_0: KL 0.064 against the BF16 GGUF) on ggml's graphs, the
+    # prompt's drafts: 57.6-59.3 tokens/s for a 300 token answer (the machine 359-401 mJ a token,
+    # the NPU 51-54), a prompt of 2375 tokens in 0.8 s (4.7 mJ a token). On QNN (qnn-v81, where
+    # ggml's libraries are not found): 36.1-36.2 tokens/s (479-490 mJ, the NPU 54-55), the prompt
+    # in 3.1 s (10.6-11.3 mJ). agentbench's 22 Go problems (dev): 14 solved in 34.6 min on ggml, 15
+    # in 54.1 min on QNN
+    # Qualcomm (the same machine, 32 GB, the system's commit charge at its peak, that prompt and
+    # its answer): 3.3 GB on ggml's graphs (a cache of 32768 positions); on QNN 7.9 GB
     machine: 8
-    memory: {amd: 2.2, apple: 1.7}
+    memory: {amd: 2.2, apple: 1.7, qualcomm: 3.3}
     tier: none
     variants:
       16: {memory: {apple: 3.1, M1: 1.7}, tier: auto}
-    bytes: {amd: 2.28e9, apple: 3.13e9, M1: 1.86e9}
+    # bytes: Qualcomm's the ggml-hexagon package (version 1: model.gguf and tokenizer.json), 1.49
+    # GB for every HTP; the QNN packages (qnn-v73, qnn-v81, version 3) 8.1 GB
+    bytes: {amd: 2.28e9, apple: 3.13e9, M1: 1.86e9, qualcomm: 1.49e9}
     features: [tools, thinking]
-    about: "Liquid AI's 1.7B model, text only, in 6 bit tables: small and fast enough to run behind an agent such as OpenCode"
+    about: "Liquid AI's 1.7B model, text only, in 6 bit tables: small and fast enough to run behind an agent such as OpenCode; on a Snapdragon its GGUF in 8 bits (the MLP's up and gate in 4) on ggml's graphs BonsaiAI builds (ggml's Hexagon backend)"
   LFM3-VL-2B:
     family: lfm3-vl
     tag: 2b
