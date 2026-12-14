@@ -57,6 +57,9 @@ type ops struct {
 	gegluSplit   func(Context, Tensor, Tensor) Tensor
 	gelu         func(Context, Tensor) Tensor
 	tanh         func(Context, Tensor) Tensor
+	conv1d       func(Context, Tensor, Tensor, int32, int32, int32) Tensor
+	norm         func(Context, Tensor, float32) Tensor
+	cast         func(Context, Tensor, Type) Tensor
 	ssmConv      func(Context, Tensor, Tensor) Tensor
 	gatedDelta   func(Context, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool) Tensor
 	ropeMulti    func(Context, Tensor, Tensor, Tensor, int32, *[4]int32, int32, int32, float32, float32, float32, float32, float32, float32) Tensor
@@ -122,6 +125,9 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.gegluSplit, "ggml_geglu_split"},
 		{&o.gelu, "ggml_gelu"},
 		{&o.tanh, "ggml_tanh"},
+		{&o.conv1d, "ggml_conv_1d"},
+		{&o.norm, "ggml_norm"},
+		{&o.cast, "ggml_cast"},
 		{&o.ssmConv, "ggml_ssm_conv"},
 		{&o.gatedDelta, "ggml_gated_delta_net_ext"},
 		{&o.ropeMulti, "ggml_rope_multi"},
@@ -225,6 +231,19 @@ func (c *Ctx) GeGLU(gate, up Tensor) Tensor { return c.L.gegluSplit(c.C, gate, u
 
 // GELU is ggml_gelu (the tanh approximation).
 func (c *Ctx) GELU(a Tensor) Tensor { return c.L.gelu(c.C, a) }
+
+// Conv1D is ggml_conv_1d: kernel (K, IC, OC) over data (L, IC), out (OL, OC); stride s,
+// padding p, dilation d.
+func (c *Ctx) Conv1D(kernel, data Tensor, s, p, d int) Tensor {
+	return c.L.conv1d(c.C, kernel, data, int32(s), int32(p), int32(d))
+}
+
+// Norm is ggml_norm: each row less its mean, over its standard deviation (LayerNorm without its
+// weight and bias).
+func (c *Ctx) Norm(a Tensor, eps float32) Tensor { return c.L.norm(c.C, a, eps) }
+
+// Cast is ggml_cast: a's values as type t.
+func (c *Ctx) Cast(a Tensor, t Type) Tensor { return c.L.cast(c.C, a, t) }
 
 // Tanh is ggml_tanh.
 func (c *Ctx) Tanh(a Tensor) Tensor { return c.L.tanh(c.C, a) }

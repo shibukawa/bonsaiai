@@ -6,6 +6,7 @@ package engine
 
 import (
 	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/chat"
 	"io"
 
 	"github.com/shibukawa/bonsaiai/ai/speech/internal/bridge"
@@ -19,7 +20,7 @@ var _ = [1]struct{}{}[speechwire.TranscribeRate-whisper.SampleRate]
 
 func init() {
 	t := bridge.Roles["transcribe"]
-	t.Prepare, t.Load, t.Parts = prepareTranscribe, loadTranscribe, partsTranscribe
+	t.Prepare, t.Load, t.Parts, t.Usable = prepareTranscribe, loadTranscribe, partsTranscribe, chat.GGMLRecordUsable
 	s := bridge.Roles["speak"]
 	s.Prepare, s.Load, s.Parts = prepareSpeak, loadSpeak, partsSpeak
 }

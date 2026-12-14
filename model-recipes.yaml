@@ -1070,7 +1070,7 @@ models:
   cohere-transcribe-2.0: &cohere-transcribe
     apple:
       version: 1
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/cohereasr, "!internal/llm/cohereasr/features.go", "!internal/llm/cohereasr/vocab.go", "!internal/llm/cohereasr/subsample.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/cohere.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/iron_cohere.go", "!internal/transcribe/timestamps.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/cohereasr, "!internal/llm/cohereasr/features.go", "!internal/llm/cohereasr/vocab.go", "!internal/llm/cohereasr/subsample.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/ggml.go", "!internal/transcribe/cohere.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/iron_cohere.go", "!internal/transcribe/timestamps.go"]
       # a lut's values by k-means over the weights' range (the format is the architecture's, lut8)
       convert: {format: lut8, quant: kmeans-minmax}
     amd:
@@ -1101,13 +1101,17 @@ models:
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.Whisper), QNN's
+      # package kept as the fallback
+      # 1: Q8_0, written by ggmldec.WriteWhisperGGUF (llama.cpp's converter takes no Whisper)
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # (no part split at its attention, so no mass program: the bytes of version 1)
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
       # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/whisper, "!internal/llm/whisper/features.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/cohere.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/iron_cohere.go", "!internal/transcribe/timestamps.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/whisper, "!internal/llm/whisper/features.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/ggml.go", "!internal/transcribe/cohere.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/iron_cohere.go", "!internal/transcribe/timestamps.go"]
       prebuild:
         # the h14g prebuilts give the same text as the device's compile on the M2 but load 4 to 5
         # times slower (372 s against 78 s, the same memory at its peak, 2026-11-28): nothing gained

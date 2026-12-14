@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -11,8 +12,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/llamacpp"
+	"github.com/shibukawa/bonsaiai/internal/llm/ggmldec"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 	ggmltools "github.com/shibukawa/bonsaiai/tools/ggml"
@@ -107,23 +110,6 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 	if _, err := llamacpp.Of(g.Release, g.Commit); err != nil {
 		return "", err
 	}
-	tools := cache.Sub("tools", "llama.cpp")
-	src, err := llamacpp.Source(ctx, g.Commit, tools, log)
-	if err != nil {
-		return "", err
-	}
-	quantize, err := llamacpp.Quantize(ctx, g.Release, tools, log)
-	if err != nil {
-		return "", err
-	}
-	py, err := llamacpp.Python(ctx)
-	if err != nil {
-		return "", err
-	}
-	scripts, err := ggmltools.Extract(cache.Sub("tools", "ggml"))
-	if err != nil {
-		return "", err
-	}
 	ck := RepoDir(m.Source())
 	if _, err := fetch(ctx, m.Source(), "config.json", log); err != nil {
 		return "", err
@@ -157,6 +143,39 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 		}
 		return nil
 	}
+	if raw, err := os.ReadFile(filepath.Join(ck, "config.json")); err == nil && modelType(raw) == ggmldec.WhisperArch {
+		// Whisper, which llama.cpp's converter does not take: written here (ggmldec.WriteWhisperGGUF)
+		if g.Quant != "q8_0" || g.Embedding != "" || len(g.Tensors) > 0 {
+			return "", fmt.Errorf("chat: %s: a Whisper package is written in q8_0 alone (its recipe's qualcomm.ggml)", m.Name)
+		}
+		fmt.Fprintf(log, "%s: writing the checkpoint as a GGUF (q8_0)\n", m.Name)
+		if err := ggmldec.WriteWhisperGGUF(ck, filepath.Join(tmp, GGMLFile)); err != nil {
+			return "", err
+		}
+		for _, f := range []string{"config.json", "generation_config.json", "tokenizer.json"} {
+			if err := copyFile(filepath.Join(ck, f), filepath.Join(tmp, f)); err != nil {
+				return "", err
+			}
+		}
+		return finishGGMLPackage(p, m, tmp, dir, log)
+	}
+	tools := cache.Sub("tools", "llama.cpp")
+	src, err := llamacpp.Source(ctx, g.Commit, tools, log)
+	if err != nil {
+		return "", err
+	}
+	quantize, err := llamacpp.Quantize(ctx, g.Release, tools, log)
+	if err != nil {
+		return "", err
+	}
+	py, err := llamacpp.Python(ctx)
+	if err != nil {
+		return "", err
+	}
+	scripts, err := ggmltools.Extract(cache.Sub("tools", "ggml"))
+	if err != nil {
+		return "", err
+	}
 	bf16 := filepath.Join(tmp, "model-bf16.gguf")
 	if err := run("converting the checkpoint to a GGUF (llama.cpp "+g.Release+")", "convert.log",
 		py, "-s", "-E", filepath.Join(scripts, "convert_nofuse.py"), src, ck, "--outtype", "bf16", "--outfile", bf16); err != nil {
@@ -185,6 +204,12 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 			return "", err
 		}
 	}
+	return finishGGMLPackage(p, m, tmp, dir, log)
+}
+
+// finishGGMLPackage moves the package made in tmp to dir, describes it and puts it in the
+// sources written back to.
+func finishGGMLPackage(p place, m Model, tmp, dir string, log io.Writer) (string, error) {
 	if err := replaceDir(tmp, dir); err != nil {
 		return "", err
 	}
@@ -222,4 +247,40 @@ func ggmlTokenizerFiles(dir string) []string {
 		}
 	}
 	return ggmlTokenizers[0]
+}
+
+// GGMLRecordUsable refuses a role's record (of a model other than a chat model, whose records
+// CurrentRecipe checks) when its model is not where its recipe runs it now: QNN's packages where
+// it runs on ggml's graphs here (qualcomm.ggml and ggml's libraries found), or ggml's package
+// (Files "ggml") where they are not; prepared again, it moves. Records of programs converted by
+// hand and AMD's exports are left.
+func GGMLRecordUsable(f airole.Files) error {
+	name := f.Values["name"]
+	if name == "" || f.Path("export") != "" || f.Path("iron") != "" || f.Values[ValueGiven] != "" {
+		return nil
+	}
+	m, ok := Lookup(name)
+	if !ok {
+		return nil
+	}
+	onGGML := f.Path("ggml") != ""
+	want := GGMLRecipeOf(m) != nil && GGMLHere()
+	switch {
+	case onGGML && !want:
+		return fmt.Errorf("%s was prepared for ggml's graphs, which do not run here now", name)
+	case !onGGML && want:
+		return fmt.Errorf("%s was prepared for QNN, and its recipe runs it on ggml's graphs here now", name)
+	case onGGML:
+		return CurrentRecipe(f)
+	}
+	return nil
+}
+
+// modelType is config.json's model_type ("" when it has none).
+func modelType(raw []byte) string {
+	var c struct {
+		ModelType string `json:"model_type"`
+	}
+	json.Unmarshal(raw, &c)
+	return c.ModelType
 }
