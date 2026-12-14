@@ -9,7 +9,7 @@ NPU はそれぞれ違います。何で計算するか、どの圧縮した重�
 |---|---|---|---|---|
 | 計算の型 | fp16 | int8、int16、bf16。XDNA2 は BFP16 も | fp16 (量子化モデルは int8) | fp16。16 ビットの活性化に int8 の重み |
 | Bonsai AI Engine が使う重み | 4・6・8 ビットの表、int8 | 4・6・8 ビット、MXFP4、BFP16 | int4、int8 | int8、fp16 |
-| Bonsai AI Engine が渡すもの | Go で書いた Core AI のプログラム | AMD の IRON で作ったカーネル。Qwen4-35B-A3B (48 GB から) と FrogNano-4B は AMD FastFlowLM のオーバーレイ | Go で書いた OpenVINO IR | Go で下ろした QNN のグラフ |
+| Bonsai AI Engine が渡すもの | Go で書いた Core AI のプログラム | AMD の IRON で作ったカーネル。Qwen4-35B-A3B (48 GB から) と FrogNano-4B は AMD FastFlowLM のオーバーレイ | Go で書いた OpenVINO IR | Go で下ろした QNN のグラフ。言語モデルの多くは ggml-hexagon (llama.cpp のカーネル) に移行中 |
 | コンパイル | Mac の上で、初回の読み込み時 | 前もって、変換する機械で | ドライバーが、初回の読み込み時 | ドライバーが初回の読み込み時。チャットのモデルは前もって |
 
 ## Apple (M1 以降)
@@ -68,6 +68,8 @@ XDNA1 は NPU で動くプログラムの形が違います (full ELF がなく�
 - 実機で動かしたのは Core Ultra 5 135U (Meteor Lake) の Windows 11 1 台だけで、`bonsaiai-dev report`、チャット (LFM3-1.7B)、エージェント、翻訳 (PLaMo 3 Translate 0.8B) です。Linux の実機、ほかの世代 (Lunar Lake、Arrow Lake、Panther Lake など)、ほかのモデル (画像生成を含む) は、模擬のドライバーと OpenVINO の CPU で確かめただけです。報告を歓迎します ([インストール](/bonsaiai/ja/install/#intel-core-ultra-linuxwindows))。
 
 ## Qualcomm Snapdragon X (Windows on Arm)
+
+Hexagon NPU のしくみと、2 つの道 (QNN と ggml-hexagon) を使い分ける理由: [Snapdragon と Hexagon](/bonsaiai/ja/architecture/qualcomm/)。
 
 **重み。** HTP が受け付けるのは、1 行に 1 つのスケールの int8 と int4 の重み (ブロックごとのスケールは不可)。チャット、翻訳、音声合成の文のモデル、画像生成の文の符号器と DiT は、16 ビットの活性化に int8 の重みで、活性化の範囲は変換のときに較正します。Cohere Transcribe は重みだけ int8。画像認識、音声の符号器、VAE、音楽、音高、音符、効果音は fp16 です。int4 は小さなモデルには粗すぎます。
 
