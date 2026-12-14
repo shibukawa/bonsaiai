@@ -754,10 +754,16 @@ models:
     # AMD's: the NPU's pinned memory and the process's of 88 s of speech (a Ryzen AI 9 365, 2026-11-19)
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 2.2, apple: 1.2}
+    # Snapdragon X2 Plus (2026-12-14, model-recipes.yaml qualcomm.ggml): the ggml-hexagon package
+    # (Q8_0; against the CPU device's graphs KL 0.0005, the same transcripts as QNN's fp16) on
+    # ggml's graphs: 53.2 s of speech in 0.80-0.82 s (66x real time, the machine 24-26 J), 2.8 s in
+    # 0.36-0.39 s; the system's commit charge 1.4 GB. On QNN (qnn-v81, where ggml's libraries are
+    # not found): 2.14-2.19 s (24x, 32-36 J) and 1.00-1.03 s, 2.4 GB
+    memory: {amd: 2.2, apple: 1.2, qualcomm: 1.4}
     # AMD: the export for the NPU unpacked (as Hugging Face holds it; packed in the sources)
-    bytes: {amd: 1.11e9, apple: 0.97e9, qualcomm: 1.79e9}
-    about: "OpenAI's Whisper large-v3-turbo: transcription of 99 languages, with timestamps, in 8 bit tables"
+    # bytes: Qualcomm's the ggml-hexagon package (version 1), 0.88 GB; the QNN package 1.79 GB
+    bytes: {amd: 1.11e9, apple: 0.97e9, qualcomm: 0.88e9}
+    about: "OpenAI's Whisper large-v3-turbo: transcription of 99 languages, with timestamps, in 8 bit tables; on a Snapdragon in 8 bits on ggml's graphs BonsaiAI builds (ggml's Hexagon backend)"
   cohere-transcribe-2.0:
     family: cohere-transcribe
     tag: "2.0"
