@@ -302,6 +302,18 @@ func (m *decoder) embed(toks []int32) ([]float32, error) {
 // model's final hidden state of the last row: its full attention layers read the call's rows
 // both ways (decMask).
 func (m *decoder) run(emb []float32, toks []int32, all, dec bool) ([]float32, error) {
+	return m.runMode(emb, toks, all, dec, false)
+}
+
+// StepRows reads the rows emb (the hidden size each: embeddings the host made, LFM3-Audio's
+// speech feedback) causally after the cache's positions and returns the final hidden state
+// (normed) of the last row, not the logits: the speech output's text model (internal/speech).
+func (m *decoder) StepRows(emb []float32) ([]float32, error) {
+	return m.runMode(emb, nil, false, false, true)
+}
+
+// runMode is run, with hid the final hidden state of the last row out in place of the logits.
+func (m *decoder) runMode(emb []float32, toks []int32, all, dec, hid bool) ([]float32, error) {
 	n := len(emb) / m.sh.Hidden
 	if n == 0 || m.pos+n > m.ctx {
 		return nil, fmt.Errorf("ggmldec: %d rows at position %d of %d", n, m.pos, m.ctx)
@@ -309,7 +321,7 @@ func (m *decoder) run(emb []float32, toks []int32, all, dec bool) ([]float32, er
 	st := &m.Stats
 	st.Calls++
 	t1 := time.Now()
-	gr, fresh, err := m.graph(n, all, dec)
+	gr, fresh, err := m.graph(n, all, dec, hid)
 	if err != nil {
 		return nil, err
 	}
@@ -373,8 +385,8 @@ var swaViews = true
 // dKey is what a graph is built for: its rows, the cache rows its attention reads, every row's
 // logits or the last's, a decision model's hidden state.
 type dKey struct {
-	n, kv    int
-	all, dec bool
+	n, kv         int
+	all, dec, hid bool
 }
 
 type dGraph struct {
@@ -398,9 +410,9 @@ func (m *decoder) swaRows(n, kv int) int {
 
 // graph returns the graph for n rows at the cache's position: the last one again when its
 // shape is the same, else a new one (allocated before use).
-func (m *decoder) graph(n int, all, dec bool) (*dGraph, bool, error) {
+func (m *decoder) graph(n int, all, dec, hid bool) (*dGraph, bool, error) {
 	kv := min(m.ctx, (m.pos+n+kvPad-1)/kvPad*kvPad)
-	key := dKey{n, kv, all, dec}
+	key := dKey{n, kv, all, dec, hid}
 	if m.last != nil && m.last.key == key {
 		return m.last, false, nil
 	}
@@ -409,7 +421,7 @@ func (m *decoder) graph(n int, all, dec bool) (*dGraph, bool, error) {
 		return nil, false, err
 	}
 	g := c.Graph(graphNodes)
-	b := &dBuilder{m: m, c: c, g: g, n: n, kv: kv, swaLen: m.swaRows(n, kv), saveRows: all && n <= CheckRowsN, dec: dec}
+	b := &dBuilder{m: m, c: c, g: g, n: n, kv: kv, swaLen: m.swaRows(n, kv), saveRows: all && n <= CheckRowsN, dec: dec, hid: hid}
 	logits := m.arch.build(b, all)
 	c.Expand(g, c.Output(logits))
 	if m.last != nil {
@@ -432,6 +444,8 @@ type dBuilder struct {
 	saveRows bool
 	// dec: a decision model's call, its final hidden state of the last row out (decoder.run)
 	dec bool
+	// hid: a causal call with the final hidden state of the last row out (StepRows)
+	hid bool
 
 	inEmb, inPos, inMask, inMaskS, inIdx ggml.Tensor
 	// inRows is an architecture's own input by token (rowInputs), nil for none

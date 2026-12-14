@@ -100,7 +100,10 @@ type Sampling struct {
 }
 
 // Load loads the programs.
-func Load(ctx context.Context, c Config) (*Synth, error) {
+func Load(ctx context.Context, c Config) (*Synth, error) { return load(ctx, c, "") }
+
+// load is Load, the text model the ggml-hexagon package's at ggmlDir when given (LoadGGML).
+func load(ctx context.Context, c Config, ggmlDir string) (*Synth, error) {
 	logf := func(format string, args ...any) {
 		if c.Log != nil {
 			fmt.Fprintf(c.Log, format+"\n", args...)
@@ -168,6 +171,16 @@ func Load(ctx context.Context, c Config) (*Synth, error) {
 				return nil, err
 			}
 		}
+		if ggmlDir != "" {
+			t, err := openGGMLText(ctx, ggmlDir)
+			if err != nil {
+				s.Close()
+				return nil, err
+			}
+			s.sess = t
+			s.closers = append(s.closers, t)
+			break
+		}
 		sess, cl, err := runner.OpenSession(ctx, s.dev, c.Text, s.text)
 		if err != nil {
 			s.Close()
@@ -176,7 +189,14 @@ func Load(ctx context.Context, c Config) (*Synth, error) {
 		s.sess = sess
 		s.closers = append(s.closers, cl)
 	}
-	if s.dprog, err = open(c.Depth); err != nil {
+	if t, ok := s.sess.(*ggmlText); ok && t.hasDepth(ggmlDir) {
+		// the depthformer on ggml's graphs too (depth.gguf of the package), on the text model's
+		// backend: no QNN program called between its steps
+		if s.dprog, err = t.openDepth(ggmlDir); err != nil {
+			s.Close()
+			return nil, err
+		}
+	} else if s.dprog, err = open(c.Depth); err != nil {
 		s.Close()
 		return nil, err
 	}

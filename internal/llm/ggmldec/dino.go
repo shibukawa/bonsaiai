@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"path/filepath"
 	"slices"
@@ -35,7 +36,7 @@ func WriteDinoGGUF(dir, prefix, out string) error {
 		return err
 	}
 	defer st.Close()
-	return WriteDinoGGUFFrom(stSource{st}, prefix, out, nil)
+	return WriteDinoGGUFFrom(stSource{st}, prefix, out, nil, nil)
 }
 
 // DinoSource is a checkpoint's tensors: their names, and a tensor's values and shape.
@@ -59,9 +60,12 @@ func (s stSource) Tensor(name string) ([]float32, []int, error) {
 // WriteDinoGGUFFrom is WriteDinoGGUF of a checkpoint src, the tensors of extra besides (by their
 // names in the GGUF, from their names in src: MoGe-2's projections and scale head) in Q8_0 when
 // matrices, else F32.
-func WriteDinoGGUFFrom(src DinoSource, prefix, out string, extra map[string]string) error {
+func WriteDinoGGUFFrom(src DinoSource, prefix, out string, extra, kv map[string]string) error {
 	var w gguf.Writer
 	w.KV("general.architecture", DinoArch)
+	for _, k := range slices.Sorted(maps.Keys(kv)) {
+		w.KV(DinoArch+"."+k, kv[k])
+	}
 	add := func(name string, shape []int, q bool, v func() ([]float32, error)) error {
 		n := 1
 		for _, d := range shape {
@@ -205,6 +209,11 @@ type DinoConfig struct {
 	OutLayers                        []int
 	AltStart, QKNormStart, RopeStart int
 	CatToken                         bool
+	// MoGe-2's encoder after the backbone (MoGeDim > 0): the out layers' features through their
+	// output projections, summed, MoGeDim wide; in the class token's row the scale head (dims
+	// MoGeScale, ReLU between) of the last feature's class token, zeros after
+	MoGeDim   int
+	MoGeScale []int
 }
 
 // Tokens is the class token and the patches.
@@ -230,6 +239,7 @@ type DinoViT struct {
 }
 
 type dinoGraph struct {
+	zeros                      ggml.Tensor // MoGe-2's row 0 after the scale head's outputs
 	c                          *ggml.Ctx
 	g                          ggml.Graph
 	in, pos, rows, cols, fl, y ggml.Tensor
@@ -347,6 +357,9 @@ func (m *DinoViT) Features(patches []float32) ([]float32, error) {
 	g := m.g
 	ggml.Set(m.l, g.in, patches)
 	ggml.Set(m.l, g.pos, m.pos)
+	if g.zeros != nil {
+		ggml.Set(m.l, g.zeros, make([]float32, g.zeros.Ne[0]))
+	}
 	if g.rows != nil {
 		ggml.Set(m.l, g.rows, g.rowsV)
 		ggml.Set(m.l, g.cols, g.colsV)
@@ -446,15 +459,49 @@ func (m *DinoViT) build() error {
 			feats = append(feats, nx)
 		}
 	}
-	y := feats[0]
-	for _, f := range feats[1:] {
-		y = c.Concat(y, f, 0)
+	var y ggml.Tensor
+	if cfg.MoGeDim > 0 {
+		y = m.moge(c, g, feats)
+	} else {
+		y = feats[0]
+		for _, f := range feats[1:] {
+			y = c.Concat(y, f, 0)
+		}
 	}
 	y = c.Cont(y)
 	c.Expand(gr, c.Output(y))
 	g.y = y
 	m.g = g
 	return m.sch.Alloc(gr)
+}
+
+// moge is MoGe-2's encoder after the backbone (moge's mil.Vit): the projections' sum, the scale
+// head's outputs in row 0.
+func (m *DinoViT) moge(c *ggml.Ctx, g *dinoGraph, feats []ggml.Tensor) ggml.Tensor {
+	cfg := m.Cfg
+	dim, e, n := int64(cfg.MoGeDim), int64(cfg.Hidden), int64(cfg.Tokens())
+	var f ggml.Tensor
+	for i, nx := range feats {
+		p := fmt.Sprintf("output_projections.%d.", i)
+		y := c.Add(c.MulMat(m.wt(p+"weight"), nx), m.wt(p+"bias"))
+		if f == nil {
+			f = y
+		} else {
+			f = c.Add(f, y)
+		}
+	}
+	last := feats[len(feats)-1]
+	h := c.View2D(last, e, 1, last.Nb[1], 0) // the class token's
+	for j := 0; j+1 < len(cfg.MoGeScale); j++ {
+		p := fmt.Sprintf("scale_head.%d.", 2*j)
+		h = c.Add(c.MulMat(m.wt(p+"weight"), h), m.wt(p+"bias"))
+		if j+2 < len(cfg.MoGeScale) {
+			h = c.ReLU(h)
+		}
+	}
+	g.zeros = c.Input(c.New2D(ggml.F32, dim-h.Ne[0], 1))
+	row0 := c.Concat(h, g.zeros, 0)
+	return c.Concat(row0, c.View2D(f, dim, n-1, f.Nb[1], f.Nb[1]), 1)
 }
 
 // Splits is the graph's parts by backend (1: all on the device).

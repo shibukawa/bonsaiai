@@ -94,6 +94,7 @@ type ops struct {
 	conv2dDir   func(Context, Tensor, Tensor, int32, int32, int32, int32, int32, int32) Tensor
 	conv2dDwDir func(Context, Tensor, Tensor, int32, int32, int32, int32, int32, int32) Tensor
 	geluErf     func(Context, Tensor) Tensor
+	relu        func(Context, Tensor) Tensor
 }
 
 func (o *ops) bind(base *dl.Library) error {
@@ -171,6 +172,7 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.conv2dDir, "ggml_conv_2d_direct"},
 		{&o.conv2dDwDir, "ggml_conv_2d_dw_direct"},
 		{&o.geluErf, "ggml_gelu_erf"},
+		{&o.relu, "ggml_relu"},
 	}
 	for _, b := range binds {
 		if err := base.Bind(b.fptr, b.name); err != nil {
@@ -358,6 +360,9 @@ func (c *Ctx) Conv2DDwDirect(kernel, data Tensor, s0, s1, p0, p1, d0, d1 int) Te
 
 // GELUErf is ggml_gelu_erf: the exact GELU (torch's default).
 func (c *Ctx) GELUErf(a Tensor) Tensor { return c.L.geluErf(c.C, a) }
+
+// ReLU is ggml_relu.
+func (c *Ctx) ReLU(a Tensor) Tensor { return c.L.relu(c.C, a) }
 
 // Graph makes a graph of up to nodes nodes with the outputs given.
 func (c *Ctx) Graph(nodes int, outs ...Tensor) Graph {
