@@ -1165,6 +1165,12 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: &lfm3tts-parts {format: int8, cache: 2048, seqs: [1, 64], depth_format: fp16, codec_format: fp16, codec_frames: 64}
+      # its text model on ggml's graphs (docs/design/qualcomm-hexagon.md, ggmldec.LFM3's StepRows:
+      # rows in, the final hidden state out), the codec decoder QNN's from the
+      # package above; QNN's packages where ggml's libraries are not found. 1: LFM3-1.7B's
+      # quantization (Q8_0, the MLP's up and gate Q4_0). 2: the depthformer too (depth.gguf, Q8_0,
+      # ggmldec.WriteDepthformerGGUF), on the text model's backend; the codec decoder QNN's
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); the text
       # model's KV cache (the TTS prompt and about two minutes of 80 ms frames), its programs'
@@ -1176,7 +1182,7 @@ models:
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go", "!internal/speech/ggml.go"]
     amd:
       # 3: text/ without the text model's copy of the tokenizer and the chat's format
       version: 5

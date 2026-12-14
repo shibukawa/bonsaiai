@@ -22,7 +22,7 @@ func init() {
 	t := bridge.Roles["transcribe"]
 	t.Prepare, t.Load, t.Parts, t.Usable = prepareTranscribe, loadTranscribe, partsTranscribe, chat.GGMLRecordUsable
 	s := bridge.Roles["speak"]
-	s.Prepare, s.Load, s.Parts = prepareSpeak, loadSpeak, partsSpeak
+	s.Prepare, s.Load, s.Parts, s.Usable = prepareSpeak, loadSpeak, partsSpeak, chat.GGMLRecordUsable
 }
 
 // first is the first of ps, "" for none.
