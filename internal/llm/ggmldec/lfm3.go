@@ -159,8 +159,8 @@ func (m *LFM3) build(b *dBuilder, all bool) ggml.Tensor {
 		x = c.Add(h, cur)
 	}
 	x = b.norm(x, b.m.w["output_norm.weight"])
-	if b.dec {
-		return x // a decision model's final hidden state (Decide)
+	if b.dec || b.hid {
+		return x // a decision model's final hidden state (Decide), or StepRows's
 	}
 	return c.MulMat(b.head(), x)
 }
