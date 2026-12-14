@@ -118,3 +118,17 @@ func causalMask(n, cols, base, start, lo, window int) []uint16 {
 	}
 	return m
 }
+
+// decMask is a decision model's mask of its full attention layers (llama.cpp's
+// LLAMA_NON_CAUSAL_TYPE_DENSE_ONLY): every one of the n rows from start sees all of them and the
+// positions before, none past them.
+func decMask(n, cols, start int) []uint16 {
+	m := make([]uint16, cols*n)
+	for i := range n {
+		row := m[i*cols : (i+1)*cols]
+		for j := start + n; j < cols; j++ {
+			row[j] = maskInf
+		}
+	}
+	return m
+}

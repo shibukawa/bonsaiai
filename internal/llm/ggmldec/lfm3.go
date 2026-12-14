@@ -159,6 +159,9 @@ func (m *LFM3) build(b *dBuilder, all bool) ggml.Tensor {
 		x = c.Add(h, cur)
 	}
 	x = b.norm(x, b.m.w["output_norm.weight"])
+	if b.dec {
+		return x // a decision model's final hidden state (Decide)
+	}
 	return c.MulMat(b.head(), x)
 }
 
@@ -220,4 +223,39 @@ func (m *LFM3) shortConv(b *dBuilder, il int, x ggml.Tensor) ggml.Tensor {
 	conv := c.SSMConv(convIn, b.wt(il, "shortconv.conv.weight")) // [h, n, 1]
 	y := c.Mul(cg, c.Reshape2D(conv, h, n))
 	return c.MulMat(b.wt(il, "shortconv.out_proj.weight"), c.Scale(y, inScale))
+}
+
+// Decide reads the rows x (n of Hidden: the tokens' embeddings, an image's rows among them) from
+// position 0 as a d1 decision model reads its prompt, its full attention layers both ways and
+// the others causally, and returns the final hidden state (normed) of the last row: the host
+// multiplies it by the output layer's rows of the answers' labels (internal/systemone). The
+// prompt is one call, UBatch rows at most; the cache holds nothing after it.
+func (m *LFM3) Decide(x []float32) ([]float32, error) {
+	n := len(x) / m.Cfg.Hidden
+	if n*m.Cfg.Hidden != len(x) || n == 0 || n > min(UBatch, m.ctx) {
+		return nil, fmt.Errorf("ggmldec: a decision's prompt of %d rows (%d at most)", n, min(UBatch, m.ctx))
+	}
+	m.Reset()
+	defer m.Reset()
+	return m.run(x, nil, false, true)
+}
+
+// TokenRow is token t's row of the embedding table, HeadRow its row of the output layer (the
+// embedding's when they are tied), read from the file.
+func (m *LFM3) TokenRow(t int32) ([]float32, error) { return m.row("token_embd.weight", t) }
+
+// HeadRow is token t's row of the output layer (TokenRow).
+func (m *LFM3) HeadRow(t int32) ([]float32, error) {
+	if _, ok := m.file.Lookup("output.weight"); ok {
+		return m.row("output.weight", t)
+	}
+	return m.row("token_embd.weight", t)
+}
+
+func (m *LFM3) row(name string, t int32) ([]float32, error) {
+	if t < 0 || int(t) >= m.Cfg.Vocab {
+		return nil, fmt.Errorf("ggmldec: token %d out of the vocabulary", t)
+	}
+	h := m.Cfg.Hidden
+	return m.file.Float32Range(name, int(t)*h, int(t+1)*h)
 }

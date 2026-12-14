@@ -247,15 +247,28 @@ func (m *decoder) forward(toks []int32, all bool) ([]float32, error) {
 	if m.pos+n > m.ctx {
 		return nil, fmt.Errorf("ggmldec: %d tokens past the cache's %d positions", m.pos+n, m.ctx)
 	}
-	st := &m.Stats
-	st.Calls++
 	t0 := time.Now()
 	emb, err := embedRows(m.file, m.sh.Hidden, m.sh.Vocab, toks)
 	if err != nil {
 		return nil, err
 	}
+	m.Stats.Embed += time.Since(t0)
+	return m.run(emb, toks, all, false)
+}
+
+// run reads the rows emb (of the tokens toks; nil when the rows are given) after the cache's
+// positions and returns the logits of the last row (every row with all), or with dec a decision
+// model's final hidden state of the last row: its full attention layers read the call's rows
+// both ways (decMask).
+func (m *decoder) run(emb []float32, toks []int32, all, dec bool) ([]float32, error) {
+	n := len(emb) / m.sh.Hidden
+	if n == 0 || m.pos+n > m.ctx {
+		return nil, fmt.Errorf("ggmldec: %d rows at position %d of %d", n, m.pos, m.ctx)
+	}
+	st := &m.Stats
+	st.Calls++
 	t1 := time.Now()
-	gr, fresh, err := m.graph(n, all)
+	gr, fresh, err := m.graph(n, all, dec)
 	if err != nil {
 		return nil, err
 	}
@@ -270,12 +283,16 @@ func (m *decoder) forward(toks []int32, all bool) ([]float32, error) {
 	b.start = m.pos
 	ggml.Set(m.l, b.inEmb, emb)
 	ggml.Set(m.l, b.inPos, b.positions())
-	ggml.Set(m.l, b.inMask, causalMask(n, b.kv, 0, b.start, 0, 0))
+	if dec {
+		ggml.Set(m.l, b.inMask, decMask(n, b.kv, b.start))
+	} else {
+		ggml.Set(m.l, b.inMask, causalMask(n, b.kv, 0, b.start, 0, 0))
+	}
 	if b.inMaskS != nil {
 		ggml.Set(m.l, b.inMaskS, causalMask(n, b.swaLen, b.kv-b.swaLen, b.start, 0, m.sh.Window))
 	}
 	ggml.Set(m.l, b.inIdx, b.indices())
-	if r, ok := m.arch.(rowInputs); ok {
+	if r, ok := m.arch.(rowInputs); ok && toks != nil {
 		if err := r.setRows(b, toks); err != nil {
 			return nil, err
 		}
@@ -287,14 +304,9 @@ func (m *decoder) forward(toks []int32, all bool) ([]float32, error) {
 	st.Splits = m.sched.Splits()
 	st.Nodes = m.l.Nodes(gr.g)
 	t5 := time.Now()
-	rows := 1
-	if all {
-		rows = n
-	}
-	out := make([]float32, rows*m.sh.Vocab)
+	out := make([]float32, gr.logits.Ne[0]*gr.logits.Ne[1])
 	ggml.Get(m.l, gr.logits, out)
 	t6 := time.Now()
-	st.Embed += t1.Sub(t0)
 	st.Build += t2.Sub(t1)
 	st.Alloc += t3.Sub(t2)
 	st.Set += t4.Sub(t3)
@@ -317,8 +329,15 @@ const inScale = 64
 // the whole cache, for tests)
 var swaViews = true
 
+// dKey is what a graph is built for: its rows, the cache rows its attention reads, every row's
+// logits or the last's, a decision model's hidden state.
+type dKey struct {
+	n, kv    int
+	all, dec bool
+}
+
 type dGraph struct {
-	key    graphKey
+	key    dKey
 	c      *ggml.Ctx
 	g      ggml.Graph
 	b      *dBuilder
@@ -338,9 +357,9 @@ func (m *decoder) swaRows(n, kv int) int {
 
 // graph returns the graph for n rows at the cache's position: the last one again when its
 // shape is the same, else a new one (allocated before use).
-func (m *decoder) graph(n int, all bool) (*dGraph, bool, error) {
+func (m *decoder) graph(n int, all, dec bool) (*dGraph, bool, error) {
 	kv := min(m.ctx, (m.pos+n+kvPad-1)/kvPad*kvPad)
-	key := graphKey{n, kv, all}
+	key := dKey{n, kv, all, dec}
 	if m.last != nil && m.last.key == key {
 		return m.last, false, nil
 	}
@@ -349,7 +368,7 @@ func (m *decoder) graph(n int, all bool) (*dGraph, bool, error) {
 		return nil, false, err
 	}
 	g := c.Graph(graphNodes)
-	b := &dBuilder{m: m, c: c, g: g, n: n, kv: kv, swaLen: m.swaRows(n, kv), saveRows: all && n <= CheckRowsN}
+	b := &dBuilder{m: m, c: c, g: g, n: n, kv: kv, swaLen: m.swaRows(n, kv), saveRows: all && n <= CheckRowsN, dec: dec}
 	logits := m.arch.build(b, all)
 	c.Expand(g, c.Output(logits))
 	if m.last != nil {
@@ -370,6 +389,8 @@ type dBuilder struct {
 	start int
 	// saveRows: a check's graph, the convolutions' inputs kept (decoder.pend)
 	saveRows bool
+	// dec: a decision model's call, its final hidden state of the last row out (decoder.run)
+	dec bool
 
 	inEmb, inPos, inMask, inMaskS, inIdx ggml.Tensor
 	// inRows is an architecture's own input by token (rowInputs), nil for none
