@@ -112,7 +112,7 @@ func OpenLFM3(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*LFM3, error)
 		sh.KVDim = append(sh.KVDim, cfg.HeadDim*cfg.KVHeads[il])
 		sh.Conv = append(sh.Conv, cfg.Conv(il))
 	}
-	d, err := openDecoder(l, be, f, ctx, sh)
+	d, err := openDecoder(l, be, f, ctx, sh, nil)
 	if err != nil {
 		return nil, err
 	}

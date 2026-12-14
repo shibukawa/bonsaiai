@@ -23,6 +23,7 @@ var (
 	_ ggmlLM = (*ggmldec.Q35)(nil)
 	_ ggmlLM = (*ggmldec.LFM3)(nil)
 	_ ggmlLM = (*ggmldec.PLaMo3)(nil)
+	_ ggmlLM = (*ggmldec.Gemma4)(nil)
 )
 
 // ggmlLM is a model of ggmldec.
@@ -66,6 +67,9 @@ func openGGML(l *ggml.Lib, be ggml.Backend, path string, n int) (ggmlLM, string,
 	case "plamo3":
 		m, err := ggmldec.OpenPLaMo3(l, be, path, n)
 		return m, arch, err
+	case "gemma4":
+		m, err := ggmldec.OpenGemma4(l, be, path, n)
+		return m, arch, err
 	}
 	return nil, "", fmt.Errorf("chat: %s: no graphs of ggml for architecture %q (internal/llm/ggmldec)", path, arch)
 }
@@ -75,8 +79,8 @@ func (g *ggmlModel) Close() {
 	g.l.Close(g.be)
 }
 
-// loadGGML loads the GGUF at c.GGML (a dense Qwen3.5's converted with the merges off, an LFM3's
-// or a PLaMo 3's) onto the HTP.
+// loadGGML loads the GGUF at c.GGML (a dense Qwen3.5's converted with the merges off, an
+// LFM3's, a PLaMo 3's or a Gemma 4's) onto the HTP.
 func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 	logf := func(format string, args ...any) {
 		if c.Log != nil {

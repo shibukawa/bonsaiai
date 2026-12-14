@@ -118,7 +118,7 @@ func OpenPLaMo3(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*PLaMo3, er
 	for il := range cfg.Layers {
 		sh.KVDim = append(sh.KVDim, cfg.HeadDim*cfg.KVHeads[il])
 	}
-	d, err := openDecoder(l, be, f, ctx, sh)
+	d, err := openDecoder(l, be, f, ctx, sh, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -54,6 +54,9 @@ type ops struct {
 	softplus     func(Context, Tensor) Tensor
 	swigluSplit  func(Context, Tensor, Tensor) Tensor
 	swiglu       func(Context, Tensor) Tensor
+	gegluSplit   func(Context, Tensor, Tensor) Tensor
+	gelu         func(Context, Tensor) Tensor
+	tanh         func(Context, Tensor) Tensor
 	ssmConv      func(Context, Tensor, Tensor) Tensor
 	gatedDelta   func(Context, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool) Tensor
 	ropeMulti    func(Context, Tensor, Tensor, Tensor, int32, *[4]int32, int32, int32, float32, float32, float32, float32, float32, float32) Tensor
@@ -116,6 +119,9 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.softplus, "ggml_softplus"},
 		{&o.swigluSplit, "ggml_swiglu_split"},
 		{&o.swiglu, "ggml_swiglu"},
+		{&o.gegluSplit, "ggml_geglu_split"},
+		{&o.gelu, "ggml_gelu"},
+		{&o.tanh, "ggml_tanh"},
 		{&o.ssmConv, "ggml_ssm_conv"},
 		{&o.gatedDelta, "ggml_gated_delta_net_ext"},
 		{&o.ropeMulti, "ggml_rope_multi"},
@@ -213,6 +219,15 @@ func (c *Ctx) SiLU(a Tensor) Tensor          { return c.L.silu(c.C, a) }
 func (c *Ctx) Sigmoid(a Tensor) Tensor       { return c.L.sigmoid(c.C, a) }
 func (c *Ctx) Softplus(a Tensor) Tensor      { return c.L.softplus(c.C, a) }
 func (c *Ctx) SwiGLU(gate, up Tensor) Tensor { return c.L.swigluSplit(c.C, gate, up) }
+
+// GeGLU is ggml_geglu_split: gelu(gate) * up (GELU's tanh approximation).
+func (c *Ctx) GeGLU(gate, up Tensor) Tensor { return c.L.gegluSplit(c.C, gate, up) }
+
+// GELU is ggml_gelu (the tanh approximation).
+func (c *Ctx) GELU(a Tensor) Tensor { return c.L.gelu(c.C, a) }
+
+// Tanh is ggml_tanh.
+func (c *Ctx) Tanh(a Tensor) Tensor { return c.L.tanh(c.C, a) }
 
 // SwiGLUHalves is ggml_swiglu: a's rows' first halves the gate, their second halves the up.
 func (c *Ctx) SwiGLUHalves(a Tensor) Tensor        { return c.L.swiglu(c.C, a) }

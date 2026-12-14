@@ -24,12 +24,29 @@ type shape struct {
 	// SWA marks the sliding window attention layers, of Window positions
 	SWA    []bool
 	Window int
+	// KVFrom is each layer's source of keys and values when it reads another's and writes none
+	// (Gemma 4's shared layers); nil or -1 for its own
+	KVFrom []int
+}
+
+// kvFrom is the layer whose keys and values layer il reads, -1 its own.
+func (sh *shape) kvFrom(il int) int {
+	if sh.KVFrom == nil {
+		return -1
+	}
+	return sh.KVFrom[il]
 }
 
 // archGraph builds an architecture's graph of one call on a decoder's builder: the logits of
 // the last row (every row with all).
 type archGraph interface {
 	build(b *dBuilder, all bool) ggml.Tensor
+}
+
+// rowInputs is an archGraph with inputs of its own by token besides the embedding's rows, set
+// before each call (Gemma 4's per-layer embeddings).
+type rowInputs interface {
+	setRows(b *dBuilder, toks []int32) error
 }
 
 // decoder is a model's trunk on one backend, what LFM3 and PLaMo 3 share: weights, the
@@ -68,15 +85,21 @@ type decoder struct {
 	Stats Stats
 }
 
-func (m *decoder) stats() Stats { return m.Stats }
+func (m *decoder) stats() Stats     { return m.Stats }
+func (m *decoder) statsRef() *Stats { return &m.Stats }
 
-// openDecoder loads the file's weights onto be and makes the state of ctx positions; start
-// warms it up once arch can build (its weights are the decoder's).
-func openDecoder(l *ggml.Lib, be ggml.Backend, f *gguf.File, ctx int, sh shape) (*decoder, error) {
+// openDecoder loads the file's weights onto be (but those skip names: read on the host, or
+// unused) and makes the state of ctx positions; start warms it up once arch can build (its
+// weights are the decoder's).
+func openDecoder(l *ggml.Lib, be ggml.Backend, f *gguf.File, ctx int, sh shape, skip func(string) bool) (*decoder, error) {
 	m := &decoder{sh: sh, l: l, be: be, ctx: ctx, file: f,
 		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, pend: map[int]ggml.Tensor{}}
+	names := f.Names()
+	if skip != nil {
+		names = slices.DeleteFunc(names, skip)
+	}
 	var err error
-	if m.wctx, m.wbuf, m.w, err = loadTensors(l, be, f, f.Names()); err != nil {
+	if m.wctx, m.wbuf, m.w, err = loadTensors(l, be, f, names); err != nil {
 		m.Close()
 		return nil, err
 	}
@@ -139,7 +162,7 @@ func (m *decoder) makeState() error {
 			w := int64(sh.ConvW)
 			m.conv[il] = c.New1D(ggml.F32, w*int64(sh.Hidden))
 			m.pend[il] = c.New1D(ggml.F32, (w+CheckRowsN)*int64(sh.Hidden))
-		} else if kv := int64(sh.KVDim[il]); kv > 0 {
+		} else if kv := int64(sh.KVDim[il]); kv > 0 && sh.kvFrom(il) < 0 {
 			m.kc[il] = c.New2D(ggml.F16, kv, int64(m.ctx))
 			m.vc[il] = c.New2D(ggml.F16, kv, int64(m.ctx))
 		}
@@ -252,6 +275,11 @@ func (m *decoder) forward(toks []int32, all bool) ([]float32, error) {
 		ggml.Set(m.l, b.inMaskS, causalMask(n, b.swaLen, b.kv-b.swaLen, b.start, 0, m.sh.Window))
 	}
 	ggml.Set(m.l, b.inIdx, b.indices())
+	if r, ok := m.arch.(rowInputs); ok {
+		if err := r.setRows(b, toks); err != nil {
+			return nil, err
+		}
+	}
 	t4 := time.Now()
 	if err := m.sched.Compute(gr.g); err != nil {
 		return nil, err
@@ -344,6 +372,11 @@ type dBuilder struct {
 	saveRows bool
 
 	inEmb, inPos, inMask, inMaskS, inIdx ggml.Tensor
+	// inRows is an architecture's own input by token (rowInputs), nil for none
+	inRows ggml.Tensor
+	// kw, vw are each layer's cache after this call's rows are written, for the layers that
+	// read it (shape.KVFrom)
+	kw, vw map[int]ggml.Tensor
 }
 
 func (b *dBuilder) wt(il int, name string) ggml.Tensor {
@@ -400,24 +433,43 @@ func (b *dBuilder) inputs() {
 
 // attend writes layer il's keys and values (hd a head, rotated already) at the call's positions
 // and returns the attention of q (hd, heads, n) over the cache up to them (a sliding window
-// layer's over its window): (hd, heads, n).
+// layer's over its window), scaled by 1/sqrt(hd): (hd, heads, n).
 func (b *dBuilder) attend(il int, q, k, v ggml.Tensor, hd, nkv int64) ggml.Tensor {
+	return b.attendScaled(il, q, k, v, hd, nkv, float32(1/math.Sqrt(float64(hd))))
+}
+
+// attendScaled is attend with the scores scaled by scale. A layer that reads another's cache
+// (shape.KVFrom) takes nil k and v and writes nothing; its q may be the call's last rows alone.
+func (b *dBuilder) attendScaled(il int, q, k, v ggml.Tensor, hd, nkv int64, scale float32) ggml.Tensor {
 	c, n, l := b.c, int64(b.n), b.m.l
-	kc := c.SetRows(b.m.kc[il], c.Reshape2D(k, hd*nkv, n), b.inIdx)
-	vc := c.SetRows(b.m.vc[il], c.Reshape2D(v, hd*nkv, n), b.inIdx)
-	b.side(kc)
-	b.side(vc)
+	var kc, vc ggml.Tensor
+	if src := b.m.sh.kvFrom(il); src >= 0 {
+		kc, vc = b.kw[src], b.vw[src]
+	} else {
+		kc = c.SetRows(b.m.kc[il], c.Reshape2D(k, hd*nkv, n), b.inIdx)
+		vc = c.SetRows(b.m.vc[il], c.Reshape2D(v, hd*nkv, n), b.inIdx)
+		b.side(kc)
+		b.side(vc)
+		if b.kw == nil {
+			b.kw, b.vw = map[int]ggml.Tensor{}, map[int]ggml.Tensor{}
+		}
+		b.kw[il], b.vw[il] = kc, vc
+	}
 	f16 := l.RowSize(ggml.F16, hd)
 	from, rows, mask := int64(0), int64(b.kv), b.inMask
 	if b.m.sh.SWA[il] {
 		from, rows, mask = int64(b.kv-b.swaLen), int64(b.swaLen), b.inMaskS
 	}
+	qn := q.Ne[2]
+	if qn < n {
+		mask = b.lastRows(mask, qn) // the call's last rows alone
+	}
 	off := uintptr(from) * f16 * uintptr(nkv)
 	kview := c.View3D(kc, hd, nkv, rows, f16, f16*uintptr(nkv), off)
 	vview := c.View3D(vc, hd, nkv, rows, f16, f16*uintptr(nkv), off)
 	o := c.FlashAttn(c.Permute(q, 0, 2, 1, 3), c.Permute(kview, 0, 2, 1, 3), c.Permute(vview, 0, 2, 1, 3),
-		mask, float32(1/math.Sqrt(float64(hd))))
-	return c.Reshape3D(o, hd, q.Ne[1], n)
+		mask, scale)
+	return c.Reshape3D(o, hd, q.Ne[1], qn)
 }
 
 // head is the output layer (the embedding's when tied).

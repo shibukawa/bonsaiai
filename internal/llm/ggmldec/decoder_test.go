@@ -180,15 +180,24 @@ func speed(t *testing.T, m testLM, p, gen, reps int) {
 		}
 		return em.Measure(f)
 	}
+	st, _ := m.(interface{ stats() Stats })
 	for rep := range reps {
 		m.Reset()
 		var logits []float32
+		if st != nil {
+			*st.(interface{ statsRef() *Stats }).statsRef() = Stats{}
+		}
 		ps, err := measure(func() (err error) {
 			logits, err = m.Forward(prompt, false)
 			return err
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if st != nil {
+			s := st.stats()
+			t.Logf("run %d: the prompt's host phases: embed %v, build %v, alloc %v, set %v, compute %v, fetch %v (%d graphs)",
+				rep, s.Embed, s.Build, s.Alloc, s.Set, s.Compute, s.Fetch, s.Calls)
 		}
 		ds, err := measure(func() (err error) {
 			for range gen {

@@ -308,10 +308,17 @@ models:
     # the process's 0.45 GiB; the download is the converted export (5.09 GB, its per-layer
     # embedding table in int8), packed to 4.78 GB. Apple (an M2, 2026-11-17): the converted Core AI
     # export (1.73 GB) and the tables (3.17 GB, the per-layer embeddings in int8), 4.94 GB with the tokenizer
-    memory: {amd: 2.4, apple: 2.3}
-    bytes: {amd: 7.59e9, apple: 4.89e9}
+    # Snapdragon X2 Plus (2026-12-14, model-recipes.yaml qualcomm.ggml): the ggml-hexagon package
+    # (Q8_0: KL 0.006 against the BF16 GGUF) on ggml's graphs: 35.3-35.8 tokens/s for a 300 token
+    # answer (the machine 675-740 mJ a token, the NPU 71), a prompt of 2630 tokens in 1.1-1.2 s
+    # (6-8 mJ a token); the system's commit charge at its peak 4.6 GB. On QNN (qnn-v81, where
+    # ggml's libraries are not found): 33.3-33.4 tokens/s (615-638 mJ, the NPU 48), the prompt in
+    # 2.6 s (8.2 mJ a token), 8.5 GB
+    memory: {amd: 2.4, apple: 2.3, qualcomm: 4.6}
+    # bytes: Qualcomm's the ggml-hexagon package (version 1), 4.99 GB; the QNN package 6.08 GB
+    bytes: {amd: 7.59e9, apple: 4.89e9, qualcomm: 4.99e9}
     features: [tools, thinking]
-    about: "Google's Gemma 4 E2B, instruction tuned: its text model in 6 bit tables (the download has the vision and audio parts too, which are not converted)"
+    about: "Google's Gemma 4 E2B, instruction tuned: its text model in 6 bit tables (the download has the vision and audio parts too, which are not converted); on a Snapdragon its GGUF in 8 bits on ggml's graphs BonsaiAI builds (ggml's Hexagon backend)"
   gpt-oss-20b:
     family: gpt-oss
     tag: 20b
