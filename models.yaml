@@ -2007,8 +2007,13 @@ models:
     machine: 16
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 2.6, apple: 1.4}
-    bytes: {amd: 8.21e9, intel: 1.3e9, apple: 6.73e9, qualcomm: 8.64e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15, model-recipes.yaml qualcomm.ggml): the encoder on
+    # ggml's graphs, the neck and heads the QNN package's: a picture of 700 x 700 in 1.88-1.95 s (the
+    # encoder 0.43 s), the system's commit charge 1.1 GB; on QNN alone 2.24-2.27 s (0.89-0.92 s),
+    # its ViT compiled on each first load (12 min). bytes: the QNN package and the ggml-hexagon
+    # package's 0.34 GB
+    memory: {amd: 2.6, apple: 1.4, intel: 2.6, qualcomm: 2.6}
+    bytes: {amd: 8.21e9, intel: 1.3e9, apple: 6.73e9, qualcomm: 8.98e9}
     about: "MoGe-2 ViT-L: metric depth without the focal length (solved), points, normals and a mask"
   moge-2-vits:
     family: moge
@@ -2038,8 +2043,12 @@ models:
     machine: 8
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 1.9, apple: 0.8}
-    bytes: {amd: 2.52e9, intel: 0.14e9, apple: 1.37e9, qualcomm: 1.79e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15, model-recipes.yaml qualcomm.ggml): the encoder on
+    # ggml's graphs, the neck and heads the QNN package's: a picture of 700 x 700 in 1.40-1.55 s (the
+    # encoder 0.09-0.11 s), the system's commit charge 1.5-2.0 GB; on QNN alone 1.62-1.72 s (0.13
+    # s), 1.6-1.7 GB. bytes: the QNN package and the ggml-hexagon package's 0.03 GB
+    memory: {amd: 1.9, apple: 0.8, intel: 1.9, qualcomm: 2.0}
+    bytes: {amd: 2.52e9, intel: 0.14e9, apple: 1.37e9, qualcomm: 1.82e9}
     about: "MoGe-2 ViT-S: metric depth, points, normals and a mask"
   YuNet:
     family: yunet

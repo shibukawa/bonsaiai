@@ -1540,6 +1540,11 @@ models:
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
+      # the encoder (the ViT, the projections, the scale head) on ggml's graphs BonsaiAI builds
+      # (docs/design/qualcomm-hexagon.md, ggmldec.DinoViT), the neck and heads the export's
+      # program; QNN's programs alone where ggml's libraries are not found. 1: Q8_0 (the layer
+      # scales folded), written by ggmldec.WriteMoGeGGUF from model.pt
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       # 3: version 2 in the sources took the exports of before (ailower.FormatVersion 2 kept their
@@ -1547,7 +1552,7 @@ models:
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/vision/moge, "!internal/vision/moge/backends.go", internal/vision/moge/mil, internal/vision/depth/format.go, internal/vision/depth/mil, internal/imagegen/milpart]
+      code: [internal/vision/moge, "!internal/vision/moge/backends.go", "!internal/vision/moge/ggml.go", internal/vision/moge/mil, internal/vision/depth/format.go, internal/vision/depth/mil, internal/imagegen/milpart]
       convert: {format: fp16}
       prebuild:
         # the dense head from coreai-build's h14g program draws a band across the depth on the M2

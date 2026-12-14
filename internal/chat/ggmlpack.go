@@ -111,6 +111,24 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 		return "", err
 	}
 	ck := RepoDir(m.Source())
+	if fw, ok := ggmlFamilyWriters[m.Family]; ok && len(fw.fetch) > 0 {
+		// a checkpoint of its own files (MoGe-2's model.pt), written here
+		for _, f := range fw.fetch {
+			if _, err := fetch(ctx, m.Source(), f, log); err != nil {
+				return "", err
+			}
+		}
+		tmp := dir + ".part"
+		os.RemoveAll(tmp)
+		if err := os.MkdirAll(tmp, 0o755); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(log, "%s: writing the checkpoint as a GGUF (q8_0)\n", m.Name)
+		if err := fw.write(ck, filepath.Join(tmp, GGMLFile)); err != nil {
+			return "", err
+		}
+		return finishGGMLPackage(p, m, tmp, dir, log)
+	}
 	if _, err := fetch(ctx, m.Source(), "config.json", log); err != nil {
 		return "", err
 	}
@@ -218,26 +236,29 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 	return finishGGMLPackage(p, m, tmp, dir, log)
 }
 
-// ggmlWriters write the checkpoints of a config.json's model_type that llama.cpp's converter does
-// not take, and name the checkpoint's files the package holds beside model.gguf.
-var ggmlWriters = map[string]struct {
+// ggmlWriter writes a checkpoint as model.gguf, the checkpoint's files a package holds beside it,
+// and the files to fetch where the checkpoint has no config.json nor safetensors (MoGe-2's model.pt).
+type ggmlWriter struct {
 	write func(dir, out string) error
 	files []string
-}{
-	ggmldec.WhisperArch: {ggmldec.WriteWhisperGGUF, []string{"config.json", "generation_config.json", "tokenizer.json"}},
-	ggmldec.SiglipArch:  {ggmldec.WriteSiglipGGUF, []string{"config.json", "tokenizer.json"}},
-	ggmldec.CohereArch:  {ggmldec.WriteCohereGGUF, []string{"config.json", "tokenizer.json"}},
+	fetch []string
+}
+
+// ggmlWriters write the checkpoints of a config.json's model_type that llama.cpp's converter does
+// not take, and name the checkpoint's files the package holds beside model.gguf.
+var ggmlWriters = map[string]ggmlWriter{
+	ggmldec.WhisperArch: {write: ggmldec.WriteWhisperGGUF, files: []string{"config.json", "generation_config.json", "tokenizer.json"}},
+	ggmldec.SiglipArch:  {write: ggmldec.WriteSiglipGGUF, files: []string{"config.json", "tokenizer.json"}},
+	ggmldec.CohereArch:  {write: ggmldec.WriteCohereGGUF, files: []string{"config.json", "tokenizer.json"}},
 	// PLaMo-Embedding (PlamoBiModel; WritePlamoEmbedGGUF takes no other "plamo")
-	"plamo": {ggmldec.WritePlamoEmbedGGUF, []string{"config.json", "tokenizer.model"}},
+	"plamo": {write: ggmldec.WritePlamoEmbedGGUF, files: []string{"config.json", "tokenizer.model"}},
 }
 
 // ggmlFamilyWriters are ggmlWriters for the checkpoints of a family whose config.json names no
 // model_type: Depth Anything 3's backbone (its head stays the export's program).
-var ggmlFamilyWriters = map[string]struct {
-	write func(dir, out string) error
-	files []string
-}{
-	"da3": {func(dir, out string) error { return ggmldec.WriteDinoGGUF(dir, "model.backbone.pretrained.", out) }, []string{"config.json"}},
+var ggmlFamilyWriters = map[string]ggmlWriter{
+	"da3":  {func(dir, out string) error { return ggmldec.WriteDinoGGUF(dir, "model.backbone.pretrained.", out) }, []string{"config.json"}, nil},
+	"moge": {func(dir, out string) error { return ggmldec.WriteMoGeGGUF(filepath.Join(dir, "model.pt"), out) }, nil, []string{"model.pt"}},
 }
 
 // finishGGMLPackage moves the package made in tmp to dir, describes it and puts it in the
