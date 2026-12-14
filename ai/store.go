@@ -293,11 +293,9 @@ func (s Store) find(key string, npu airole.NPU, want catalog.Model, revision int
 		if f := r.missing(); f != "" {
 			continue
 		}
-		if usable != nil {
-			if err := usable(r.Files); err != nil {
-				unusable = err
-				continue
-			}
+		if err := r.usable(usable); err != nil {
+			unusable = err
+			continue
 		}
 		if !r.compiled() {
 			compiledAs(m, target, key, want, r)
@@ -321,7 +319,7 @@ func (s Store) find(key string, npu airole.NPU, want catalog.Model, revision int
 			}
 			r = r.clone()
 			r.absolute(root)
-			if r.missing() == "" && (usable == nil || usable(r.Files) == nil) {
+			if r.missing() == "" && r.usable(usable) == nil {
 				return located{record: r, root: root, bundle: bundle}, nil
 			}
 		}
@@ -339,6 +337,23 @@ func (s Store) find(key string, npu airole.NPU, want catalog.Model, revision int
 		return located{}, fmt.Errorf("%w: %s (%s) was prepared by an earlier bonsaiai, which left part of it to its first use (the app's Plan and its Run prepare it)", ErrNotPrepared, key, want.Name)
 	}
 	return located{}, fmt.Errorf("%w: %s (the app's Plan and its Run prepare it)", ErrNotPrepared, key)
+}
+
+// usable is the role's Usable of r's files (nil: usable), a record made before its role named
+// the model in it (chat.GGMLRecordUsable) given its record's.
+func (r *record) usable(usable func(airole.Files) error) error {
+	if usable == nil {
+		return nil
+	}
+	f := r.Files
+	if f.Values["name"] == "" {
+		f.Values = maps.Clone(f.Values)
+		if f.Values == nil {
+			f.Values = map[string]string{}
+		}
+		f.Values["name"] = r.Model
+	}
+	return usable(f)
 }
 
 // compiledAs marks r compiled for this program when another use's record of the same model in

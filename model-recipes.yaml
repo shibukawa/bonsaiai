@@ -1550,6 +1550,10 @@ models:
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.Siglip), QNN's
+      # packages where ggml's libraries are not found
+      # 1: Q8_0, written by ggmldec.WriteSiglipGGUF (llama.cpp's converter takes no SigLIP 2)
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 5
@@ -1557,7 +1561,7 @@ models:
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/vision/siglip, "!internal/vision/siglip/labels.go", "!internal/vision/siglip/backends.go", internal/vision/siglip/mil, internal/imagegen/milpart]
+      code: [internal/vision/siglip, "!internal/vision/siglip/labels.go", "!internal/vision/siglip/backends.go", "!internal/vision/siglip/ggml.go", internal/vision/siglip/mil, internal/imagegen/milpart]
       prebuild:
         # the vision encoder's h14g prebuilt gives the same labels as the device's compile on the
         # M2 but loads slower (siglip2-base: 62 s against 18 s, 2026-11-28): nothing gained (the
