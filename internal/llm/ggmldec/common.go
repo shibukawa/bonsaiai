@@ -57,6 +57,12 @@ func loadTensors(l *ggml.Lib, be ggml.Backend, f *gguf.File, names []string) (*g
 // Q6_K, its copy on the device the output layer's), the rows in parallel (2048 one by one took
 // 25-65 ms).
 func embedRows(f *gguf.File, hidden, vocab int, toks []int32) ([]float32, error) {
+	return tableRows(f, "token_embd.weight", hidden, vocab, toks)
+}
+
+// tableRows reads the tokens' rows (of width values) of the file's table name on the host, the
+// rows in parallel.
+func tableRows(f *gguf.File, name string, hidden, vocab int, toks []int32) ([]float32, error) {
 	out := make([]float32, hidden*len(toks))
 	for _, t := range toks {
 		if t < 0 || int(t) >= vocab {
@@ -71,7 +77,7 @@ func embedRows(f *gguf.File, hidden, vocab int, toks []int32) ([]float32, error)
 		go func() {
 			defer wg.Done()
 			for i := w; i < len(toks); i += workers {
-				row, err := f.Float32Range("token_embd.weight", int(toks[i])*hidden, int(toks[i]+1)*hidden)
+				row, err := f.Float32Range(name, int(toks[i])*hidden, int(toks[i]+1)*hidden)
 				if err != nil {
 					errs[w] = err
 					return
