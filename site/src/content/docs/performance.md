@@ -15,30 +15,30 @@ Prefill is reading the prompt; decode is writing the answer. Both in tokens a se
 
 | Model | M1 | M2 / M3 | Ryzen AI 9 365 | Snapdragon X2 Plus |
 |---|---|---|---|---|
-| LFM3-1.7B | about 40 | 65 on an M3 (52 without the block drafter) | 31 | about 46 |
-| Gemma 4 E2B | 24.0–24.5 | 53 on an M3 (35 without the block drafter) | 10.8 | 31 |
+| LFM3-1.7B | about 40 | mean 64 on an M3 (48–69) | 31 | about 46 |
+| Gemma 4 E2B | 24.0–24.5 | mean 47 on an M3 (33–55) | 10.8 | 31 |
 | PLaMo 3 Translate 0.8B | 38–44 | | 27 | 57–66 |
 | FrogNano-4B (code) | 18.1–18.5 | 21.6–25.9 on an M2 | 21.5–31.8 (62 on an edit, with drafts from the prompt) | 22–26 |
 | Qwen4-35B-A3B, 16 GB | 9.8–10.7 | | 5.8–6.0 | |
 | Qwen4-35B-A3B, 48 GB | | | 12.7 | |
 
-- The M3's numbers are the mean over Japanese, English and code. The block drafter (DFlash-style) gains most on code; short Japanese answers are a little slower with it.
+- The M3's LFM3-1.7B and Gemma 4 E2B (2026-12-14): 150 tokens of answer to a Japanese, an English and a code request through bonsaiai-chat's defaults (thinking on, temperature 0.1), four rounds. Both draft with a block drafter (DFlash-style), so the speed changes with the answer. Measured by the test tools, greedy and without thinking, the mean over Japanese, English and code is 65 for LFM3-1.7B (52 without the drafter) and 53 for Gemma 4 E2B (35).
 - The Ryzen AI 9 365's column (2026-12-14): bonsaiai-chat with the prompt cache off, 150 tokens of answer to a Japanese, an English and a code request (PLaMo 3 Translate 0.8B: translations of a Japanese and an English paragraph). FrogNano-4B's range is Japanese 21.5 to English 31.8. Qwen4-35B-A3B's 16 GB row ran under a memory limit of 12 GB, its experts' file out of the page cache before each run.
 
 ### Prefill
 
 The prompt's length and time in brackets.
 
-| Model | M1 | M2 | Ryzen AI 9 365 | Snapdragon X2 Plus |
+| Model | M1 | M2 / M3 | Ryzen AI 9 365 | Snapdragon X2 Plus |
 |---|---|---|---|---|
-| LFM3-1.7B | about 1300 (5508 tokens, 4.2 s) | | about 930 (1620 tokens, 1.7–1.8 s) | about 1100 (5508 tokens, 5.0–5.2 s) |
-| Gemma 4 E2B | about 1700 (4249 tokens, 2.4–2.7 s) | | about 1600 (1649 tokens, 1.0–1.1 s) | about 1300 (4054 tokens, 3.2 s) |
+| LFM3-1.7B | about 1300 (5508 tokens, 4.2 s) | about 1800 on an M3 (1627 tokens, 0.9–1.0 s) | about 930 (1620 tokens, 1.7–1.8 s) | about 1100 (5508 tokens, 5.0–5.2 s) |
+| Gemma 4 E2B | about 1700 (4249 tokens, 2.4–2.7 s) | about 4200 on an M3 (1664 tokens, 0.4 s) | about 1600 (1649 tokens, 1.0–1.1 s) | about 1300 (4054 tokens, 3.2 s) |
 | PLaMo 3 Translate 0.8B | | | about 2000 (1649 tokens, 0.8 s) | |
-| FrogNano-4B | about 110 (2080 tokens, 18.7 s) | about 540 (2041 tokens, 3.8 s) | about 1100 (1560 tokens, 1.4 s) | about 390 (2512 tokens, 6.1–6.8 s) |
+| FrogNano-4B | about 110 (2080 tokens, 18.7 s) | about 540 on an M2 (2041 tokens, 3.8 s) | about 1100 (1560 tokens, 1.4 s) | about 390 (2512 tokens, 6.1–6.8 s) |
 | Qwen4-35B-A3B, 16 GB | about 35 (840 tokens, 24 s) | | about 38 (1572 tokens, 41–42 s) | |
 | Qwen4-35B-A3B, 48 GB | | | about 210 (1572 tokens, 7.4–7.5 s) | |
 
-- The Ryzen AI 9 365's prompts: the first 9000 characters of the repository's README in English, with a request to summarize them (PLaMo 3 Translate 0.8B: the text alone, to translate).
+- The Ryzen AI 9 365's and the M3's prompts: the first 9000 characters of the repository's README in English, with a request to summarize them (PLaMo 3 Translate 0.8B: the text alone, to translate).
 - FrogNano-4B on an M1 has no program of its own for prompts (it would not fit beside the one that generates) and reads them with the generating one.
 - Qwen4-35B-A3B's experts run on the CPU on a Mac, so its prompts are bound by the CPU there.
 - Qwen4-35B-A3B from 48 GB and FrogNano-4B run on AMD FastFlowLM's overlays on AMD (Powered by [FastFlowLM](https://github.com/ROCm/FastFlowLM)).
@@ -62,11 +62,12 @@ How many times faster than real time.
 
 | Work | M1 | M3 | Snapdragon X2 Plus |
 |---|---|---|---|
-| Transcription | | 29–59 | 33 (Whisper, 27.7 s of English in 0.83 s) |
-| Music (as a stream) | 1.4 | | 2.7 |
+| Transcription | | 32 (2B), 62 (nano) | 33 (Whisper, 27.7 s of English in 0.83 s) |
+| Music (as a stream) | 1.4 | 2.1–2.2 | 2.7 |
 | Speech, LFM3-Audio | | | 3 |
 | Speech, Supertonic 3 | | | 20 |
 
+- The M3's transcription: Cohere Transcribe 2.0 read 133 s of English (the README read by macOS's `say`) in 4.1–4.2 s with the 2B and 2.1–2.2 s with nano. Music: 30 s in 13–14 s (2026-12-14).
 - Supertonic 3 speaks about 80 times faster than real time on the Neural Engine.
 - On a Ryzen AI 9 365, 2.6 s of speech is transcribed in 1.0 s.
 - Sound effects: 30 s take about 3 minutes at 100 steps on an M3.
