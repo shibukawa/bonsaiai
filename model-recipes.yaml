@@ -228,7 +228,7 @@ models:
       finish: [{tokenizer: [text/tokenizer.json]}]
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01); qnn.go and the VAE's stages as one program (ranges.go), Qualcomm's (2026-12-06)
-      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", "!internal/imagegen/flux2klein/qnn.go", internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
+      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", "!internal/imagegen/flux2klein/qnn.go", "!internal/imagegen/flux2klein/ggml.go", internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
       # lut8 both (moved from flux2klein's defaults, 2026-12-03): Qwen3-VL-8B's attention sink
       # came out NaN at int8 on the Neural Engine (qwenimage's), and Chroma's (FLUX.1's) DiT put
       # infinities in its later blocks at per-row int8 (docs/design/image-apple.md); the settings
@@ -267,6 +267,12 @@ models:
     # Qualcomm's Hexagon NPU (converted on the machine, flux2klein.ConvertQNN): Core ML packages
     # that qnnlower lowers as they load
     qualcomm:
+      # Qwen3's layers, context_embedder and the DiT on ggml's graphs BonsaiAI builds
+      # (docs/design/qualcomm-hexagon.md, ggmldec.Flux2, flux2klein.OpenGGML), the VAE QNN's
+      # programs of the package below; else that package alone. 1: Q8_0, written by
+      # ggmldec.WriteFlux2GGUF. On machines of 32 GB and more alone: the commit charge 13.7 GB
+      # (the weights 6.8 GB, the VAE's two programs held) where QNN's took 3.5 (the user, 2026-12-15)
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, memory: 32}
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       # (version 2: the files of its edit role too, image-edit beside image; version 1 held the

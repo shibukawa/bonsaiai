@@ -105,6 +105,8 @@ type Qualcomm struct {
 //   - Tensors: the types of tensors by name (--tensor-type NAME=TYPE)
 //   - Context: the positions the cache holds when it runs (32768 when 0); not of the package,
 //     so not in GGMLFingerprint
+//   - Memory: the machine's memory in GB it runs on ggml's graphs from (chat.MachineMemory),
+//     QNN's packages on one of less (none: every machine); not of the package either
 type QualcommGGML struct {
 	Version   int               `yaml:"version"`
 	Release   string            `yaml:"release"`
@@ -113,6 +115,7 @@ type QualcommGGML struct {
 	Embedding string            `yaml:"embedding,omitempty"`
 	Tensors   map[string]string `yaml:"tensors,omitempty"`
 	Context   int               `yaml:"context,omitempty" json:"-"`
+	Memory    int               `yaml:"memory,omitempty" json:"-"`
 }
 
 var (

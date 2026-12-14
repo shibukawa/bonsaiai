@@ -1552,6 +1552,10 @@ models:
     # 1024 x 1024 on an M1, 4.9 GB (in the VAE's stages: 3.8 GiB of the process and 0.8 GiB on the
     # Neural Engine; 3.1 GB at 512 x 512), measured (docs/design/image-apple.md, docs/design/image-models.md)
     # M3: 3.92 GB at most over the eight sizes, the programs compiled on the device (2026-11-30)
+    # Qualcomm: QNN's programs (a machine of less than 32 GB). From 32 GB the text encoder and the
+    # DiT run on ggml's graphs (model-recipes.yaml qualcomm.ggml): the system's commit charge 13.7
+    # GB at 1024 x 1024 (a Snapdragon X2 Plus, 2026-12-15), the ggml-hexagon package's 6.8 GB
+    # downloaded beside the QNN package (its VAE's programs)
     memory: {amd: 3.9, apple: 4.9, M3: 3.9, qualcomm: 5.1}
     # AMD: the export for the NPU unpacked (as Hugging Face holds it). Apple: the
     # export of the eight sizes and the edits below, one for every chip but the M1

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"image"
+	"maps"
 	"path/filepath"
 	"slices"
 
@@ -20,7 +21,7 @@ import (
 // (flux2klein.PrepareQNN, model-recipes.yaml qualcomm.convert) of every size of models.yaml's
 // npu.qualcomm and every edit whose patches the DiT's rows hold (flux2klein.QNNEdits).
 
-func prepareKleinQNN(e airole.PrepareEnv) (f airole.Files, err error) {
+func prepareKleinQNN(e airole.PrepareEnv, edit bool) (f airole.Files, err error) {
 	m := e.Model
 	as, err := flux2klein.NPUAspects(m, "qualcomm", "")
 	if err != nil {
@@ -29,12 +30,45 @@ func prepareKleinQNN(e airole.PrepareEnv) (f airole.Files, err error) {
 	s := flux2klein.QNNSetup{Dir: filepath.Join(chat.ModelsDir(), "FLUX.2-klein"), Repo: e.Base.Repo, Name: e.Base.Name, Log: e.Log,
 		QNNOptions: flux2klein.QNNOptions{Sizes: aspect.SizesOf(as),
 			TextFormat: m.Settings[imagegen.SettingTextFormat], DitFormat: m.Settings[imagegen.SettingDitFormat]}}
+	if chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
+		// the text encoder and the DiT on ggml's graphs (qualcomm.ggml): its ggml-hexagon package,
+		// the VAE the programs of the export converted here already or of the model's QNN package
+		// (nothing compiled here for them); without the ggml package, QNN's alone
+		var qf airole.Files
+		if dir := flux2klein.QNNExportHere(s); dir != "" {
+			qf.Set("export", dir)
+		} else if pf, ok := chat.QNNPackageFiles(e, kleinRole(edit)); ok && pf.Path("export") != "" {
+			qf = pf
+		}
+		if qf.Path("export") != "" {
+			if g, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
+				f = qf
+				f.Set("ggml", g)
+				f.SetValue("name", e.Base.Name)
+				f.SetValue("backend", llm.BackendQNN)
+				f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.GGMLRecordUsable
+				return f, nil
+			}
+			logfOf(e.Log)("%s: no package for ggml's graphs on the HTP here or in the sources: its QNN programs", e.Base.Name)
+			qf.SetValue("name", e.Base.Name)
+			return qf, nil
+		}
+	}
 	dir, err := flux2klein.PrepareQNN(chat.WithModel(e.Ctx, e.Base), s)
 	if err != nil {
 		return f, err
 	}
 	f.Set("export", dir)
+	f.SetValue("name", e.Base.Name) // chat.GGMLRecordUsable
 	return f, nil
+}
+
+// kleinRole is the role that prepares FLUX.2 klein's edits or its text to image.
+func kleinRole(edit bool) string {
+	if edit {
+		return "image-edit"
+	}
+	return "image"
 }
 
 // partsKleinQNN are the parts a prepare downloads for the Hexagon NPU: the checkpoint's files
@@ -76,4 +110,20 @@ func openQNN(ctx context.Context, e airole.LoadEnv) (*bonsaiai.Device, error) {
 		opts = append(opts, bonsaiai.WithCacheDir(e.Cache))
 	}
 	return bonsaiai.Open(ctx, opts...)
+}
+
+// usableImage is currentExport, then chat.GGMLRecordUsable: an export of FLUX.2 klein for the
+// Hexagon NPU (the programs QNN lowers) counted as its QNN programs, not as an export given by
+// hand, so that a record of them moves to ggml's graphs where its recipe runs them there.
+func usableImage(f airole.Files) error {
+	if err := currentExport(f); err != nil || f.Values[valueGiven] != "" {
+		return err
+	}
+	if dir := f.Path("export"); dir != "" {
+		if m, err := flux2klein.ReadProgramManifest(dir); err == nil && m.Backend == llm.BackendQNN {
+			f.Paths = maps.Clone(f.Paths)
+			delete(f.Paths, "export")
+		}
+	}
+	return chat.GGMLRecordUsable(f)
 }

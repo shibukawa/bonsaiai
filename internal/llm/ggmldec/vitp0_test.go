@@ -22,7 +22,7 @@ func TestViTP0(t *testing.T) {
 		t.Skip("VITP0 or " + ggml.EnvDir + " not set")
 	}
 	layers, d, n := envInt("VITP0_LAYERS", 24), envInt("VITP0_HIDDEN", 1024), envInt("VITP0_TOKENS", 1297)
-	heads, ff, pin := max(d/64, 1), 4*d, 640
+	heads, ff, pin := max(d/envInt("VITP0_HEADDIM", 64), 1), 4*d, 640
 	path := filepath.Join(t.TempDir(), "vit.gguf")
 	var w gguf.Writer
 	w.KV("general.architecture", SiglipArch)

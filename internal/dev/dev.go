@@ -77,6 +77,7 @@ var Keys = map[string]string{
 	"ggml":              "DIR: on a Snapdragon, a chat model from a folder of model.gguf and tokenizer.json on ggml's graphs BonsaiAI builds (ggml's Hexagon backend, BONSAIAI_GGML_LIB's libraries), in place of its QNN programs",
 	"ggml.context":      "N: the positions the cache of a model on ggml's graphs holds (32768)",
 	"ggml.device":       "NAME: ggml's device a model on ggml's graphs runs on (HTP0; CPU for comparing)",
+	"ggml.trace":        "on: each call of FLUX.2 klein's graphs on ggml logged, its time and the scheduler's splits",
 	"ggml.drafts":       "0: a model on ggml's graphs generates without checking drafts",
 	"ggml.mtp":          "1: a model on ggml's graphs drafts with its multi-token prediction layer too (off: from the prompt alone)",
 	"ggml.mtp.drafts":   "N: the multi-token prediction layer's drafts a check of a model on ggml's graphs reads (1 to 3, 1)",

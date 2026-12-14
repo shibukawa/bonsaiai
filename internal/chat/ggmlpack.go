@@ -27,13 +27,19 @@ import (
 // as its recipe says (qualcomm.ggml), the same for every generation of HTP.
 const GGMLPackKind = "ggml-hexagon-package"
 
-// GGMLRecipeOf is model m's qualcomm.ggml: nil when it runs on QNN alone.
+// GGMLRecipeOf is model m's qualcomm.ggml: nil when it runs on QNN alone, as on a machine of less
+// memory than the recipe's (FLUX.2 klein's 32 GB: its text encoder and DiT on the HTP took 13.7 GB
+// of commit charge where QNN's took 3.5).
 func GGMLRecipeOf(m Model) *recipe.QualcommGGML {
 	rf, err := recipe.Get()
 	if err != nil {
 		return nil
 	}
-	return rf.QualcommGGMLOf(recipeName(m))
+	g := rf.QualcommGGMLOf(recipeName(m))
+	if g != nil && g.Memory > 0 && MachineMemory() < g.Memory {
+		return nil
+	}
+	return g
 }
 
 func recipeName(m Model) string {
@@ -286,6 +292,13 @@ var ggmlWriters = map[string]ggmlWriter{
 var ggmlFamilyWriters = map[string]ggmlWriter{
 	"da3":  {write: func(dir, out string) error { return ggmldec.WriteDinoGGUF(dir, "model.backbone.pretrained.", out) }, files: []string{"config.json"}},
 	"moge": {write: func(dir, out string) error { return ggmldec.WriteMoGeGGUF(filepath.Join(dir, "model.pt"), out) }, fetch: []string{"model.pt"}},
+	// FLUX.2 klein's text encoder (Qwen3's layers up to the DiT's last tap) and DiT, from the
+	// Diffusers repository's transformer and text_encoder (its VAE stays QNN's programs)
+	"flux2-klein": {
+		write: ggmldec.WriteFlux2GGUF,
+		fetch: []string{"transformer/config.json", "transformer/diffusion_pytorch_model.safetensors", "text_encoder/config.json",
+			"text_encoder/model.safetensors.index.json", "text_encoder/model-00001-of-00002.safetensors", "text_encoder/model-00002-of-00002.safetensors"},
+	},
 	// EfficientSAM's image encoder, from the ONNX file of the model's size its sha256 names
 	"efficientsam": {
 		pick: func(m Model) []string {
