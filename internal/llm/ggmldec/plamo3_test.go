@@ -56,7 +56,7 @@ func TestPLaMo3Quality(t *testing.T) {
 	if ref == "" {
 		t.Skip("BONSAIAI_TEST_PLAMO3_REF not set")
 	}
-	m, tok := plamo3(t, "HTP0", 4096)
+	m, tok := plamo3(t, "", 4096)
 	prompt := tok.Encode(plamo3Text)
 	prompt = prompt[:min(len(prompt), envInt("PLAMO3_QUALITY_ROWS", 320))]
 	quality(t, "PLAMO3", m, ref, prompt, openPLaMo3)

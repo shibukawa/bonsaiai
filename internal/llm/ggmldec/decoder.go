@@ -68,6 +68,8 @@ type decoder struct {
 	Stats Stats
 }
 
+func (m *decoder) stats() Stats { return m.Stats }
+
 // openDecoder loads the file's weights onto be and makes the state of ctx positions; start
 // warms it up once arch can build (its weights are the decoder's).
 func openDecoder(l *ggml.Lib, be ggml.Backend, f *gguf.File, ctx int, sh shape) (*decoder, error) {

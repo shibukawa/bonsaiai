@@ -203,6 +203,10 @@ func speed(t *testing.T, m testLM, p, gen, reps int) {
 		}
 		t.Logf("run %d: prompt %d in %v (%.0f tokens/s): %s", rep, p, ps.Time, float64(p)/ps.Time.Seconds(), ps.PerItem(p))
 		t.Logf("run %d: %d generated at %.1f tokens/s: %s", rep, gen, float64(gen)/ds.Time.Seconds(), ds.PerItem(gen))
+		if s, ok := m.(interface{ stats() Stats }); ok {
+			st := s.stats()
+			t.Logf("run %d: splits %d, nodes %d", rep, st.Splits, st.Nodes)
+		}
 	}
 }
 
