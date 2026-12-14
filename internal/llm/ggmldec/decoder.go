@@ -60,15 +60,16 @@ type decoder struct {
 	ctx  int // positions the cache holds
 	pos  int
 
-	file *gguf.File
-	wctx *ggml.Ctx
-	wbuf ggml.Buffer
-	w    map[string]ggml.Tensor
-	sctx *ggml.Ctx
-	sbuf ggml.Buffer
-	kc   map[int]ggml.Tensor // [KVDim, ctx] f16
-	vc   map[int]ggml.Tensor
-	conv map[int]ggml.Tensor // [ConvW*Hidden] f32: (ConvW, Hidden), the rows before
+	file   *gguf.File
+	rowSrc func(int32) ([]float32, bool) // negative tokens' rows (SetRowSource)
+	wctx   *ggml.Ctx
+	wbuf   ggml.Buffer
+	w      map[string]ggml.Tensor
+	sctx   *ggml.Ctx
+	sbuf   ggml.Buffer
+	kc     map[int]ggml.Tensor // [KVDim, ctx] f16
+	vc     map[int]ggml.Tensor
+	conv   map[int]ggml.Tensor // [ConvW*Hidden] f32: (ConvW, Hidden), the rows before
 	// a check's convolution inputs, the window before its rows and its rows (ConvW+rows,
 	// Hidden), for Commit to keep a prefix
 	pend  map[int]ggml.Tensor
@@ -248,12 +249,52 @@ func (m *decoder) forward(toks []int32, all bool) ([]float32, error) {
 		return nil, fmt.Errorf("ggmldec: %d tokens past the cache's %d positions", m.pos+n, m.ctx)
 	}
 	t0 := time.Now()
-	emb, err := embedRows(m.file, m.sh.Hidden, m.sh.Vocab, toks)
+	emb, err := m.embed(toks)
 	if err != nil {
 		return nil, err
 	}
 	m.Stats.Embed += time.Since(t0)
 	return m.run(emb, toks, all, false)
+}
+
+// SetRowSource gives the rows of negative tokens, read in place of the token table's: an image's
+// or a clip's embeddings (the chat engine's ids of them).
+func (m *decoder) SetRowSource(f func(int32) ([]float32, bool)) { m.rowSrc = f }
+
+// embed is the tokens' rows: the token table's, a negative token's from the row source.
+func (m *decoder) embed(toks []int32) ([]float32, error) {
+	if m.rowSrc == nil || !slices.ContainsFunc(toks, func(t int32) bool { return t < 0 }) {
+		return embedRows(m.file, m.sh.Hidden, m.sh.Vocab, toks)
+	}
+	h := m.sh.Hidden
+	var ids []int32
+	for _, t := range toks {
+		if t >= 0 {
+			ids = append(ids, t)
+		}
+	}
+	var rows []float32
+	if len(ids) > 0 {
+		var err error
+		if rows, err = embedRows(m.file, h, m.sh.Vocab, ids); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]float32, h*len(toks))
+	j := 0
+	for i, t := range toks {
+		if t >= 0 {
+			copy(out[i*h:(i+1)*h], rows[j*h:(j+1)*h])
+			j++
+			continue
+		}
+		r, ok := m.rowSrc(t)
+		if !ok || len(r) != h {
+			return nil, fmt.Errorf("ggmldec: no row of %d values for token %d (an image or a clip no longer kept)", h, t)
+		}
+		copy(out[i*h:(i+1)*h], r)
+	}
+	return out, nil
 }
 
 // run reads the rows emb (of the tokens toks; nil when the rows are given) after the cache's

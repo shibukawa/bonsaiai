@@ -610,3 +610,12 @@ func lowbitHere(ctx context.Context, s Setup, name string) bool {
 	lb, err := takeLowbit(ctx, s, m)
 	return err == nil && lb != nil && lb.here
 }
+
+// QNNEncoders is the Config of the package of the chat model s asks for compiled for this
+// machine's HTP (here, or from a source; nothing converted), for its encoders (Vision, Audio)
+// and the config.json beside them, of a model whose text model runs on ggml's graphs. It
+// reports whether there is such a package with an encoder.
+func QNNEncoders(ctx context.Context, s Setup) (Config, bool) {
+	c, ok := qnnPrebuilt(ctx, s, llm.BackendQNN)
+	return c, ok && len(c.Vision)+len(c.Audio) > 0
+}

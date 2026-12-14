@@ -372,18 +372,6 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.SetValue(chat.ValueGiven, "true") // not of the recipe: chat.CurrentRecipe leaves them
 		return f, nil
 	}
-	if e.NPU.Vendor == "qualcomm" && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
-		// a model its recipe runs on ggml's graphs on the HTP (qualcomm.ggml): its ggml-hexagon
-		// package, here or from the sources; else its QNN packages below
-		if dir, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
-			f.Set("ggml", dir)
-			f.SetValue("name", e.Base.Name)
-			f.SetValue("backend", llm.BackendQNN)
-			f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.CurrentRecipe
-			return f, nil
-		}
-		fmt.Fprintf(cmp.Or[io.Writer](e.Log, io.Discard), "%s: no package for ggml's graphs on the HTP here or in the sources: its QNN packages\n", e.Base.Name)
-	}
 	if e.NPU.AMD() {
 		// AMD's NPU runs an export of IRON instead of the programs of the other NPUs: that of
 		// the model it was made from, found by its name (the export of the memory it runs as)
@@ -417,10 +405,38 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	if err != nil {
 		return f, err
 	}
-	c, err := chat.Prepare(e.Ctx, chat.Setup{Dir: e.Dir, Repo: m.Source(), Arch: m.Arch, Name: e.Base.Name,
+	setup := chat.Setup{Dir: e.Dir, Repo: m.Source(), Arch: m.Arch, Name: e.Base.Name,
 		Context: m.Run.Context, Paged: m.Run.Paged, Shortest: shortest, Prefill: chat.PrefillFor(e.Base.Name, m.Source(), e.NPU.Format, m.Run.Prefill, m.RunsOn), Format: m.Run.Format,
 		Codes: set["codes"], CodesHash: m.Run.Codes, FormatFor: split(cmp.Or(set["format_for"], m.Run.FormatFor)),
-		Draft: draft, MTP: cmp.Or(set["mtp"], chat.MTPAuto), Tiers: tiers, Backend: e.NPU.Device, Experts: m.Run.Experts, Log: e.Log})
+		Draft: draft, MTP: cmp.Or(set["mtp"], chat.MTPAuto), Tiers: tiers, Backend: e.NPU.Device, Experts: m.Run.Experts, Log: e.Log}
+	if e.NPU.Vendor == "qualcomm" && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
+		// a model its recipe runs on ggml's graphs on the HTP (qualcomm.ggml): its ggml-hexagon
+		// package, here or from the sources; a model that reads images or clips, its encoders QNN's
+		// programs from its QNN package (chat.QNNEncoders, nothing converted). Else QNN's below
+		media := slices.Contains(e.Base.Features, "vision") || slices.Contains(e.Base.Features, "audio")
+		var enc chat.Config
+		ok := !media
+		if media {
+			enc, ok = chat.QNNEncoders(e.Ctx, setup)
+		}
+		if dir, found := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); found && ok {
+			f.Set("ggml", dir)
+			if media {
+				f.Set("config", enc.ModelConfig)
+				f.Set("vision", enc.Vision...)
+				f.Set("audio", enc.Audio...)
+			}
+			f.SetValue("name", e.Base.Name)
+			f.SetValue("backend", llm.BackendQNN)
+			f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.CurrentRecipe
+			return f, nil
+		} else if found {
+			fmt.Fprintf(cmp.Or[io.Writer](e.Log, io.Discard), "%s: no QNN package of its encoders here or in the sources: its QNN packages\n", e.Base.Name)
+		} else {
+			fmt.Fprintf(cmp.Or[io.Writer](e.Log, io.Discard), "%s: no package for ggml's graphs on the HTP here or in the sources: its QNN packages\n", e.Base.Name)
+		}
+	}
+	c, err := chat.Prepare(e.Ctx, setup)
 	if err != nil {
 		return f, err
 	}
@@ -452,7 +468,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	if m.Run.KV != "" {
 		f.SetValue("kv", m.Run.KV) // the format of its caches on the host, for the memory it runs as
 	}
-	f.SetValue("recipe", chat.RecipeFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
+	f.SetValue("recipe", chat.ProgramsFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
 	if c.Rotated {
 		f.SetValue("rotated", "true")
 	}

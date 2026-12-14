@@ -39,6 +39,9 @@ type flmSession struct {
 	pause, pauseN int     // drafting chances left to the lookup and decode steps, and the next pause's
 	drafter       bool
 	drafterFailed error
+	// media: the model reads images' and clips' rows for their negative ids (ggml's graphs with
+	// encoders, loadGGMLEncoders)
+	media bool
 }
 
 // flmLM is a dense Qwen3.5 on AMD FastFlowLM's overlays (flmdec's F35).
@@ -327,7 +330,7 @@ func (s *flmSession) StepTokens(toks []int32) ([]float32, error) {
 	if s.m.Pos()+len(toks) > s.context {
 		return nil, fmt.Errorf("%w: %d tokens past %d, the cache holds %d", ErrContext, len(toks), s.m.Pos(), s.context)
 	}
-	if slices.ContainsFunc(toks, func(t int32) bool { return t < 0 }) {
+	if !s.media && slices.ContainsFunc(toks, func(t int32) bool { return t < 0 }) {
 		return nil, errors.New("chat: the overlay's model reads no images")
 	}
 	ctx := context.Background()
