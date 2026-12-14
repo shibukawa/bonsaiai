@@ -47,12 +47,14 @@ The prompt's length and time in brackets.
 
 Seconds for a picture.
 
-| Model, size | M1 | Ryzen AI 9 365 | Snapdragon X2 Plus |
-|---|---|---|---|
-| FLUX.2 klein 4B, 512 × 512 | 11 | 11 | |
-| FLUX.2 klein 4B, 1024 × 1024 | 41 | 29 | 45 |
-| FLUX.3 klein, 512 × 512 | | 32 | |
-| Ming-Image-0.2-Design, 1024 × 1024 | | 113 | |
+| Model, size | M1 | M3 | Ryzen AI 9 365 | Snapdragon X2 Plus |
+|---|---|---|---|---|
+| FLUX.2 klein 4B, 512 × 512 | 11 | 10–11 | 11 | |
+| FLUX.2 klein 4B, 1024 × 1024 | 41 | 33–34 | 29 | 45 |
+| FLUX.3 klein, 512 × 512 | | | 32 | |
+| Ming-Image-0.2-Design, 1024 × 1024 | | | 113 | |
+
+The M3's on 2026-12-14, the command from start to end (its load included, after the compilation).
 
 A layer of the [layers](/bonsaiai/samples/layers/) sample (FLUX.2 klein drawing what the layer hid) takes about a minute at 1024 × 1024 on AMD; on an M3, 39 s at 512 × 512 and 89 s at 1024 × 1024.
 
