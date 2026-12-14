@@ -12,8 +12,13 @@ type Prec int32
 // PrecF32 asks for f32 accumulation.
 const PrecF32 Prec = 10
 
-// RopeIMRoPE is GGML_ROPE_TYPE_IMROPE (interleaved multi-section rope, Qwen3.5's).
-const RopeIMRoPE = 40
+// Rope modes (GGML_ROPE_TYPE_*).
+const (
+	// RopeNeoX rotates the halves of a head (GPT-NeoX's, LFM3's).
+	RopeNeoX = 2
+	// RopeIMRoPE is interleaved multi-section rope (Qwen3.5's).
+	RopeIMRoPE = 40
+)
 
 // ops are the graph operations of ggml-base the models use (ggml.h at the pinned commit).
 type ops struct {
@@ -51,6 +56,7 @@ type ops struct {
 	ssmConv      func(Context, Tensor, Tensor) Tensor
 	gatedDelta   func(Context, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool) Tensor
 	ropeMulti    func(Context, Tensor, Tensor, Tensor, int32, *[4]int32, int32, int32, float32, float32, float32, float32, float32, float32) Tensor
+	ropeExt      func(Context, Tensor, Tensor, Tensor, int32, int32, int32, float32, float32, float32, float32, float32, float32) Tensor
 	flashAttnExt func(Context, Tensor, Tensor, Tensor, Tensor, float32, float32, float32) Tensor
 	precSetAcc   func(Tensor, Prec) bool
 	setRows      func(Context, Tensor, Tensor, Tensor) Tensor
@@ -111,6 +117,7 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.ssmConv, "ggml_ssm_conv"},
 		{&o.gatedDelta, "ggml_gated_delta_net_ext"},
 		{&o.ropeMulti, "ggml_rope_multi"},
+		{&o.ropeExt, "ggml_rope_ext"},
 		{&o.flashAttnExt, "ggml_flash_attn_ext"},
 		{&o.precSetAcc, "ggml_prec_set_acc"},
 		{&o.setRows, "ggml_set_rows"},
@@ -237,6 +244,13 @@ type Rope struct {
 func (c *Ctx) RopeMulti(a, pos Tensor, r *Rope) Tensor {
 	s := r.Sections
 	return c.L.ropeMulti(c.C, a, pos, nil, int32(r.Dims), &s, int32(r.Mode), int32(r.CtxOrig),
+		r.FreqBase, r.FreqScale, r.ExtFactor, r.AttnFactor, r.BetaFast, r.BetaSlow)
+}
+
+// RopeExt is ggml_rope_ext (pos: I32, a position a row); factors divide each pair's frequency
+// (F32 of Dims/2; 0 for none).
+func (c *Ctx) RopeExt(a, pos, factors Tensor, r *Rope) Tensor {
+	return c.L.ropeExt(c.C, a, pos, factors, int32(r.Dims), int32(r.Mode), int32(r.CtxOrig),
 		r.FreqBase, r.FreqScale, r.ExtFactor, r.AttnFactor, r.BetaFast, r.BetaSlow)
 }
 
