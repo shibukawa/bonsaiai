@@ -1708,6 +1708,10 @@ models:
     # together, the programs compiled on the device (2026-11-30). AMD: the NPU's drm-total-memory
     # and RssAnon + RssShmem peak at 3.6 GiB at 1024 x 1024 (2.5 GiB at 512 x 512), measured
     # (docs/design/image-amd.md)
+    # Qualcomm: QNN's programs (a machine of less than 32 GB). From 32 GB the text encoder and the
+    # DiT run on ggml's graphs (model-recipes.yaml qualcomm.ggml): the system's commit charge rose
+    # 15.0 GB at 1024 x 1024 where QNN's rose 4.2 (a Snapdragon X2 Plus, 2026-12-15), the
+    # ggml-hexagon package's 8.5 GB downloaded beside the QNN package (its VAE's programs)
     memory: {amd: 3.9, apple: 5.5, M3: 4.7, qualcomm: 4.9}
     # AMD: the export of all eight (one export, tools/amd/iron_flux3klein.py; 2026-11-18): the
     # image's rows are padded to whole rounds of 512, so every size but 512 x 512 runs 1024 x

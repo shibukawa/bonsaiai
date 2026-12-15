@@ -299,6 +299,14 @@ var ggmlFamilyWriters = map[string]ggmlWriter{
 		fetch: []string{"transformer/config.json", "transformer/diffusion_pytorch_model.safetensors", "text_encoder/config.json",
 			"text_encoder/model.safetensors.index.json", "text_encoder/model-00001-of-00002.safetensors", "text_encoder/model-00002-of-00002.safetensors"},
 	},
+	// FLUX.3 klein's text encoder (Qwen3-VL's language model up to the DiT's last tap) and DiT
+	"flux3-klein": {
+		write: ggmldec.WriteFlux3GGUF,
+		fetch: []string{"transformer/config.json", "transformer/diffusion_pytorch_model.safetensors.index.json",
+			"transformer/diffusion_pytorch_model-00001-of-00002.safetensors", "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+			"text_encoder/config.json", "text_encoder/model.safetensors.index.json", "text_encoder/model-00001-of-00002.safetensors",
+			"text_encoder/model-00002-of-00002.safetensors"},
+	},
 	// Anima's DiT, from the model's checkpoint of the repository (Anima-Turbo's, Anima-Aesthetic's)
 	"anima-turbo": animaWriter,
 	"anima":       animaWriter,
