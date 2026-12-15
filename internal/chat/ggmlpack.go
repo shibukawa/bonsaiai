@@ -14,10 +14,13 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/cache"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llamacpp"
+	"github.com/shibukawa/bonsaiai/internal/llm/cohereasr"
 	"github.com/shibukawa/bonsaiai/internal/llm/ggmldec"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
+	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	ggmltools "github.com/shibukawa/bonsaiai/tools/ggml"
 )
 
@@ -51,6 +54,12 @@ func recipeName(m Model) string {
 
 // ggmlPlace is the place of m's ggml-hexagon package and its folder here.
 func ggmlPlace(m Model) (place, string, *recipe.QualcommGGML, error) {
+	return ggmlPlaceAt(m, 0)
+}
+
+// ggmlPlaceAt is ggmlPlace of the recipe's version v of the package (0: the recipe's own), for
+// the version before it (ggml.retokenize).
+func ggmlPlaceAt(m Model, v int) (place, string, *recipe.QualcommGGML, error) {
 	rf, err := recipe.Get()
 	if err != nil {
 		return place{}, "", nil, err
@@ -58,6 +67,11 @@ func ggmlPlace(m Model) (place, string, *recipe.QualcommGGML, error) {
 	g := rf.QualcommGGMLOf(recipeName(m))
 	if g == nil {
 		return place{}, "", nil, fmt.Errorf("chat: %s has no qualcomm.ggml in model-recipes.yaml", m.Name)
+	}
+	if v > 0 {
+		gv := *g
+		gv.Version = v
+		g = &gv
 	}
 	target := cache.GGMLHexagonTarget
 	// the model's files as models.yaml names them, and how the package is made from them
@@ -112,6 +126,9 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 	p, dir, g, err := ggmlPlace(m)
 	if err != nil {
 		return "", err
+	}
+	if devenv.Value("ggml.retokenize") != "" {
+		return retokenizeGGML(ctx, m, p, dir, g, log)
 	}
 	if _, err := llamacpp.Of(g.Release, g.Commit); err != nil {
 		return "", err
@@ -357,6 +374,9 @@ var animaWriter = ggmlWriter{
 // finishGGMLPackage moves the package made in tmp to dir, describes it and puts it in the
 // sources written back to.
 func finishGGMLPackage(p place, m Model, tmp, dir string, log io.Writer) (string, error) {
+	if err := binarizeTokenizers(tmp, m); err != nil {
+		return "", fmt.Errorf("chat: %s: %w", m.Name, err)
+	}
 	if err := replaceDir(tmp, dir); err != nil {
 		return "", err
 	}
@@ -371,6 +391,61 @@ func finishGGMLPackage(p place, m Model, tmp, dir string, log io.Writer) (string
 	}
 	putConverted(p, dir, labelLog{log, filepath.Base(dir), m.Name + " (for ggml's graphs on the HTP)"})
 	return dir, nil
+}
+
+// binarizeTokenizers puts the binary file of the package's tokenizer (tokenizer.tok) in place of
+// its text, which the loaders read in its place, mapped, with no parsing at the first start
+// either: a tokenizer.json (tokenizer.WriteBinary; Cohere Transcribe's vocabulary,
+// cohereasr.WriteVocabBinary), PLaMo's tokenizer.jsonl with its tokenizer_config.json. A
+// SentencePiece model (PLaMo-Embedding's tokenizer.model) is binary already and stays.
+func binarizeTokenizers(dir string, m Model) error {
+	if src := filepath.Join(dir, "tokenizer.json"); exists(src) {
+		write := func() error { return tokenizer.WriteBinary(src, "") }
+		if m.Family == "cohere-transcribe" {
+			write = func() error { return cohereasr.WriteVocabBinary(src, "") }
+		}
+		if err := write(); err != nil {
+			return err
+		}
+		return os.Remove(src)
+	}
+	if src := filepath.Join(dir, "tokenizer.jsonl"); exists(src) {
+		if err := tokenizer.WriteBinary(src, ""); err != nil {
+			return err
+		}
+		for _, f := range []string{src, filepath.Join(dir, "tokenizer_config.json")} {
+			if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// retokenizeGGML makes m's package (place p, folder dir) from the package of the recipe's
+// version before (its folder here when that is it, else from the sources): its tokenizer as its
+// binary file (binarizeTokenizers), the rest as it is, so that no checkpoint is converted again.
+func retokenizeGGML(ctx context.Context, m Model, p place, dir string, g *recipe.QualcommGGML, log io.Writer) (string, error) {
+	if g.Version < 2 {
+		return "", fmt.Errorf("chat: %s: version %d of its ggml-hexagon package has none before it", m.Name, g.Version)
+	}
+	old, _, _, err := ggmlPlaceAt(m, g.Version-1)
+	if err != nil {
+		return "", err
+	}
+	tmp := dir + ".part"
+	os.RemoveAll(tmp)
+	if e, err := shared.ReadEntry(dir); err == nil && old.takes(e) {
+		// the folder here is the version before: moved, not copied (Qwen4's is 29 GB)
+		if err := os.Rename(dir, tmp); err != nil {
+			return "", err
+		}
+		os.Remove(filepath.Join(tmp, shared.EntryFile))
+	} else if !fetchFrom(ctx, old, tmp, newLabelLog(log, filepath.Base(dir), m.Name+" (version "+fmt.Sprint(g.Version-1)+")")) {
+		return "", fmt.Errorf("chat: %s: version %d of its ggml-hexagon package is neither here nor in the sources", m.Name, g.Version-1)
+	}
+	fmt.Fprintf(log, "%s: version %d from version %d, its tokenizer as its binary file\n", m.Name, g.Version, g.Version-1)
+	return finishGGMLPackage(p, m, tmp, dir, log)
 }
 
 func sortedKeys(m map[string]string) []string {

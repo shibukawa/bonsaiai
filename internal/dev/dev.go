@@ -78,6 +78,7 @@ var Keys = map[string]string{
 	"ggml.context":      "N: the positions the cache of a model on ggml's graphs holds (32768)",
 	"ggml.device":       "NAME: ggml's device a model on ggml's graphs runs on (HTP0; CPU for comparing)",
 	"ggml.trace":        "on: each call of FLUX.2 klein's graphs on ggml logged, its time and the scheduler's splits",
+	"ggml.retokenize":   "on: bonsaiai-dev models package's ggml-hexagon packages made from the version before theirs (here or in the sources), its tokenizer as its binary file, the rest as it is",
 	"ggml.drafts":       "0: a model on ggml's graphs generates without checking drafts",
 	"ggml.mtp":          "1: a model on ggml's graphs drafts with its multi-token prediction layer too (off: from the prompt alone)",
 	"ggml.mtp.drafts":   "N: the multi-token prediction layer's drafts a check of a model on ggml's graphs reads (1 to 3, 1)",

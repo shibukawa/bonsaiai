@@ -437,7 +437,8 @@ models:
       # 55; QNN's int8 42-44)
       # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's), ffn_up and ffn_gate Q4_0 (the user's pick,
       # 2026-12-14)
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       # drafter: Lottolabs' block drafter (internal/llm/lfm3dflash, internal/chat/dflashbuild.go): 3
@@ -491,7 +492,8 @@ models:
       # its text model on ggml's graphs (docs/design/qualcomm-hexagon.md, ggmldec.LFM3), the
       # vision encoder QNN's from the package above; QNN's packages where ggml's libraries are not
       # found. 1: LFM3-1.7B's quantization (Q8_0, the MLP's up and gate Q4_0)
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -530,7 +532,8 @@ models:
       # its text model on ggml's graphs (docs/design/qualcomm-hexagon.md, ggmldec.LFM3), the
       # audio encoder QNN's from the package above; QNN's packages where ggml's libraries are not
       # found. 1: LFM3-1.7B's quantization (Q8_0, the MLP's up and gate Q4_0)
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -581,7 +584,8 @@ models:
       # its text model on ggml's graphs (docs/design/qualcomm-hexagon.md, ggmldec.LFM3), the
       # vision and audio encoders QNN's from the package above; QNN's packages where ggml's
       # libraries are not found. 1: LFM3-1.7B's quantization (Q8_0, the MLP's up and gate Q4_0)
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -639,7 +643,8 @@ models:
       # tokens decoded: Q8_0 0.006 (35 tokens/s), Q8_0 with the MLP's up and gate in Q4_0 0.10
       # (43), Q4_0 0.46 (55); QNN's int8 0.049 against its fp16 programs (32.9)
       # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's), the per-layer embedding table read on the host
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       # drafter: a DFlash2 drafter trained with vLLM's speculators (internal/llm/dflash2,
@@ -725,7 +730,8 @@ models:
       # whole model on the HTP. 1: llama-quantize's MXFP4_MOE (the checkpoint's MXFP4 experts as
       # they are, llama.cpp's converter repacking them; the rest Q8_0); a cache of 32768 positions
       # (48 KB a position)
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: mxfp4_moe, context: 32768}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: mxfp4_moe, context: 32768}
   Qwen4-35B-A3B:
     apple:
       # the weights' formats and the tables' fitting: those Qwen3.6-35B-A3B had (out of the catalog since 2026-12-06)
@@ -845,7 +851,8 @@ models:
       # GGUF, its importance matrix; the HTP maps 16 GiB at most), the attention dense (up to the
       # indexer's 2051 tokens it chooses every key), its cache of 8192 positions; below 32 GB the
       # package above
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q3_k, context: 8192, memory: 32}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q3_k, context: 8192, memory: 32}
   FrogNano-4B:
     apple:
       # the weights' formats and the tables' fitting: Qwen3.5-4B's (out of the catalog since
@@ -908,7 +915,8 @@ models:
       # tokens 1.3 s against 7.3 (8.5 mJ a token against 48), agentbench's 22 Go problems (dev)
       # 19 against 20 in 30 against 38 minutes; KL against the BF16 GGUF 0.079
       # 1: Q4_0 of llama.cpp b13041 (GenieX v0.13.0's), the token embedding llama-quantize's Q6_K
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q4_0}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q4_0}
   plamo-3-translate-8b:
     qualcomm:
       # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One
@@ -936,7 +944,8 @@ models:
       # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's), ffn_down Q4_0
       # context: 8192 positions, as AMD's export and Apple's programs (a translation's texts and
       # its history): the 2B's commit charge 6.0 → 4.8 GB, the 8B's 12.5 → 10.5
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_down: q4_0}, context: 8192}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_down: q4_0}, context: 8192}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut4, quant: kmeans-minmax}
@@ -975,7 +984,8 @@ models:
       # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's)
       # context: 8192 positions, as AMD's export and Apple's programs (a translation's texts and
       # its history): the 2B's commit charge 6.0 → 4.8 GB, the 8B's 12.5 → 10.5
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, context: 8192}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, context: 8192}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -1013,7 +1023,8 @@ models:
       # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's)
       # context: 8192 positions, as AMD's export and Apple's programs (a translation's texts and
       # its history): the 2B's commit charge 6.0 → 4.8 GB, the 8B's 12.5 → 10.5
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, context: 8192}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, context: 8192}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -1048,7 +1059,8 @@ models:
       # Plus (2026-12-14): KL against the BF16 GGUF 0.0005 at most (the next token after 4
       # prompts), a request of 4 questions in 0.1 s against QNN's 2.1-2.2, the same answers
       # 1: Q8_0 of llama.cpp b13041 (GenieX v0.13.0's), with config.json and calibration.json
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); the
       # programs' prompt lengths, the vision encoder's format and picture size (moved from
@@ -1083,7 +1095,8 @@ models:
       # the text model on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), as
       # d1-2B's; the vision and audio encoders on QNN (its package's); QNN's packages kept as the
       # fallback. 1: Q8_0 of llama.cpp b13041, with config.json and calibration.json
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); as d1-2B's,
       # and the audio encoder's format and frames
@@ -1110,7 +1123,7 @@ models:
   cohere-transcribe-2.0: &cohere-transcribe
     apple:
       version: 1
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/cohereasr, "!internal/llm/cohereasr/features.go", "!internal/llm/cohereasr/vocab.go", "!internal/llm/cohereasr/subsample.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/ggml.go", "!internal/transcribe/cohere.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/iron_cohere.go", "!internal/transcribe/timestamps.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/cohereasr, "!internal/llm/cohereasr/features.go", "!internal/llm/cohereasr/vocab.go", "!internal/llm/cohereasr/vocabbin.go", "!internal/llm/cohereasr/subsample.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/ggml.go", "!internal/transcribe/cohere.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/iron_cohere.go", "!internal/transcribe/timestamps.go"]
       # a lut's values by k-means over the weights' range (the format is the architecture's, lut8)
       convert: {format: lut8, quant: kmeans-minmax}
     amd:
@@ -1138,7 +1151,8 @@ models:
       # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.Cohere), QNN's
       # programs kept as the fallback. 1: Q8_0, written by ggmldec.WriteCohereGGUF (llama.cpp's
       # converter takes no Cohere Transcribe), the batch norms folded into the depthwise kernels
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
   cohere-transcribe-2.0-nano: *cohere-transcribe
   whisper-large-v3-turbo:
     qualcomm:
@@ -1148,7 +1162,8 @@ models:
       # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.Whisper), QNN's
       # package kept as the fallback
       # 1: Q8_0, written by ggmldec.WriteWhisperGGUF (llama.cpp's converter takes no Whisper)
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # (no part split at its attention, so no mass program: the bytes of version 1)
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -1189,7 +1204,8 @@ models:
       # package above; QNN's packages where ggml's libraries are not found. 1: LFM3-1.7B's
       # quantization (Q8_0, the MLP's up and gate Q4_0). 2: the depthformer too (depth.gguf, Q8_0,
       # ggmldec.WriteDepthformerGGUF), on the text model's backend; the codec decoder QNN's
-      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
+      # (3: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 2 by ggml.retokenize)
+      ggml: {version: 3, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); the text
       # model's KV cache (the TTS prompt and about two minutes of 80 ms frames), its programs'
@@ -1625,7 +1641,8 @@ models:
       # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.Siglip), QNN's
       # packages where ggml's libraries are not found
       # 1: Q8_0, written by ggmldec.WriteSiglipGGUF (llama.cpp's converter takes no SigLIP 2)
-      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
+      # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 5
