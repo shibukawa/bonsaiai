@@ -471,4 +471,5 @@ BonsaiAI のエンジン (Go)
 ### P3 の波 3: QNN のままのもの (2026-12-15、Snapdragon X2 Plus)
 
 - **畳み込みのモデル** (RTMDet-tiny 21 ミリ秒、RTMO-s 30 ミリ秒、PP-OCRv6 small、実時間の 10〜13 倍の Supertonic 3): HTP での ggml の畳み込み (`ggml_conv_2d_direct`、`ggml_conv_2d_dw_direct`。カーネルは F32 でも F16 でも同じ) は、RTMDet-tiny の形 (48〜192 チャンネル、160² から 40²) の密な 3 x 3 と 1 x 1 で 97〜165 GFLOPS、5 x 5 の depthwise で 13 GFLOPS (80² の 96 チャンネルで 1 層 2.4 ミリ秒) だった。RTMDet-tiny の 8 GFLOPs は 65 ミリ秒以上かかり、モデル全体で 21 ミリ秒の QNN に負けるので、QNN のプログラムのまま。
+- **画像のモデルの VAE** (FLUX.2、FLUX.3、Anima、Ming): im2col と q8_0 の重みの行列積で (`ggml_im2col` は F32 へ。F16 へだと行列積が VTCM の見積もりに失敗して止まる)、3 x 3 の層は 128² の 512 チャンネルで 484 GFLOPS、256² の 256 で 371、512² の 128 で 237 (F16 の重みは 170)。FLUX の形のデコーダーは 1024² で約 10 TFLOP なので約 36 秒かかり、保持した QNN のプログラムの約 8 秒に負ける。1024² の層の im2col だけで 4.8 GB。QNN のまま (エクスポートがコンパイルする 8 つのアスペクト比)。
 - **Magenta RealTime 2 small:** QNN で 10 秒の音楽を 5.3 秒 (実時間の 1.9 倍)。うち 2.8 秒は SpectroStream のデコーダーで、これは畳み込みなので QNN のまま。言語モデルを ggml にしても最大 1 秒ほどしか縮まないので、QNN のまま。
