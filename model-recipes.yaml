@@ -1412,7 +1412,7 @@ models:
       finish: [{tokenizer: [text/qwen_tokenizer.json, text/t5_tokenizer.json]}]
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01); backends.go, what other NPUs do differently (Qualcomm's: 2026-12-03)
-      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", "!internal/imagegen/anima/aspect.go", "!internal/imagegen/anima/recipe.go", "!internal/imagegen/anima/backends.go", internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/hostmath]
+      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", "!internal/imagegen/anima/aspect.go", "!internal/imagegen/anima/recipe.go", "!internal/imagegen/anima/backends.go", "!internal/imagegen/anima/ggml.go", internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/hostmath]
       # format_for (optional): ["SUBSTRING=FORMAT", ...], another format for the tensors whose names
       # contain SUBSTRING (qwen.layers.N., dit.llm_adapter.blocks.N., dit.blocks.N.,
       # dit.final_layer.), the last match winning; in the export's name (docs/model-recipes.md)
@@ -1478,6 +1478,10 @@ models:
     # fp16 within 6 %, half the memory and the load), 4 blocks a program, 512 queries an attention
     # scores at a time; no version: no packages yet (docs/design/qualcomm.md section 11)
     qualcomm: &anima-qualcomm
+      # the DiT on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.Anima,
+      # anima.OpenGGML), the text encoder and the VAE QNN's programs of the package below; else
+      # that package alone. 1: Q8_0, written by ggmldec.WriteAnimaGGUF from the model's checkpoint
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
