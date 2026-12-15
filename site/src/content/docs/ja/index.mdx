@@ -34,7 +34,7 @@ import MemoryFigure from "../../../components/MemoryFigure.astro";
     用途ごとに、その機械のメモリに合うモデルを選びます。8 GB のノートから。大きなモデルは少しずつ動かすので、本来は入らないところに入ります。
   </Card>
   <Card title="そこそこ速い" icon="rocket">
-    512 × 512 の絵が 11 秒 (Ryzen AI 9 365、M1)、1024 × 1024 が Snapdragon X2 で約 45 秒。LFM3-1.7B のチャットは M1 で毎秒約 40 トークン、Snapdragon X2 で約 45、Ryzen AI で 17。35B の Qwen4-35B-A3B も 16 GB の M1 で毎秒約 10 トークン、48 GB の Ryzen AI で 12.7。音声の書き起こしは実時間の 29〜59 倍の速さ (M3)。
+    512 × 512 の絵が 11 秒 (Ryzen AI 9 365、M1)、1024 × 1024 が Snapdragon X2 で約 45 秒。LFM3-1.7B のチャットは M1 で毎秒約 40 トークン、Snapdragon X2 で約 45、Ryzen AI で 31。35B の Qwen4-35B-A3B も 16 GB の M1 で毎秒約 10 トークン、48 GB の Ryzen AI で 12.7。音声の書き起こしは実時間の 29〜59 倍の速さ (M3)。[参考値の一覧](/bonsaiai/ja/performance/)。
   </Card>
   <Card title="NPU だけで動かす" icon="approve-check">
     NPU で動かないモデルは、動かす前にエラーになります。知らないうちに CPU や GPU に回ることはありません。
@@ -75,7 +75,7 @@ GPU でも一部を CPU のメモリに逃がせます (diffusers の offload) �
   <div class="bz-stat">
     <div class="label">Qwen4-35B-A3B を 16 GB の機械で</div>
     <div class="value">8.6 GB <small>M1 で</small></div>
-    <div class="sub">35B の MoE: 使う専門家をメモリに、ほかはディスクから。M1 で毎秒 9.8〜10.7 トークン、AMD で 5.5 (9.1 GB の見積もり。48 GB からは毎秒 12.7)</div>
+    <div class="sub">35B の MoE: 使う専門家をメモリに、ほかはディスクから。M1 で毎秒 9.8〜10.7 トークン、AMD で 5.8〜6.0 (9.1 GB の見積もり。48 GB からは毎秒 12.7)</div>
   </div>
 </div>
 
