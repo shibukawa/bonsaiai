@@ -35,6 +35,8 @@ func prepareEffect(e airole.PrepareEnv) (f airole.Files, err error) {
 		if p, err = sfx.PrepareAMD(chat.WithModel(e.Ctx, e.Base), e.Base, e.Model.Settings["text-format"], e.Log); err != nil {
 			return f, err
 		}
+	} else if gf, ok, err := prepareEffectGGML(e); ok || err != nil {
+		return gf, err
 	} else {
 		backend := llm.BackendCoreML // what the CPU interpreter runs
 		if !cpu {
@@ -66,6 +68,7 @@ func prepareEffect(e airole.PrepareEnv) (f airole.Files, err error) {
 	if p.AMD {
 		f.SetValue("amd", "true")
 	}
+	addEffectGGML(e, &f)
 	return f, nil
 }
 
@@ -112,6 +115,13 @@ func loadEffect(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Close
 		g.Close()
 		return nil, err
 	}
+	if dir := f.Path("ggml"); dir != "" {
+		// the DiT on ggml's graphs (qualcomm.ggml), the other programs the package's
+		if g.gg, err = sfx.OpenGGMLDiT(ctx, dir); err != nil {
+			g.Close()
+			return nil, err
+		}
+	}
 	return bridge.Wrap["sfx"](g), nil
 }
 
@@ -126,6 +136,24 @@ type effectGenerator struct {
 	// cpu: the model's device is cpu; allow: programs placed off the NPU are run
 	cpu, allow bool
 	log        io.Writer
+	// gg, when set, is the DiT on ggml's graphs (sfx.LoadGGML in place of Load)
+	gg *sfx.GGMLDiT
+}
+
+// encode is the generator's Encode, or EncodeGGML with the text encoder's layers on ggml's graphs.
+func (g *effectGenerator) encode(ctx context.Context, prompt string, seconds float64, loaded func(string, runner.Program, time.Duration)) ([]float32, []int32, error) {
+	if g.gg != nil {
+		return g.g.EncodeGGML(prompt, seconds, g.gg)
+	}
+	return g.g.Encode(ctx, prompt, seconds, loaded)
+}
+
+// load is the generator's Load, or LoadGGML with the DiT on ggml's graphs.
+func (g *effectGenerator) load(ctx context.Context, frames int, loaded func(string, runner.Program, time.Duration)) error {
+	if g.gg != nil {
+		return g.g.LoadGGML(ctx, frames, g.gg, loaded)
+	}
+	return g.g.Load(ctx, frames, loaded)
 }
 
 func (g *effectGenerator) Model() string    { return g.model }
@@ -217,7 +245,7 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 	// the description first: the text encoder's programs are let go before the DiT's are loaded
 	tell(sound.EffectProgress{Stage: sound.EffectReading})
 	t0 := time.Now()
-	text, ids, err := g.g.Encode(ctx, prompt, seconds, pl.note)
+	text, ids, err := g.encode(ctx, prompt, seconds, pl.note)
 	if err != nil {
 		return sound.EffectSound{}, err
 	}
@@ -232,7 +260,7 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 		// a Mac's and the Hexagon NPU's longer window compiles at its first load; AMD's graphs, the CPU interpreter none
 		tell(sound.EffectProgress{Stage: sound.EffectLoading, Compiles: frames != sfx.Frames && !g.p.AMD && !g.cpu})
 		t0 = time.Now()
-		if err := g.g.Load(ctx, frames, pl.note); err != nil {
+		if err := g.load(ctx, frames, pl.note); err != nil {
 			return sound.EffectSound{}, err
 		}
 		st.Load = time.Since(t0)
@@ -268,12 +296,12 @@ func (g *effectGenerator) Warm(ctx context.Context) error {
 	defer unlock()
 	// a bar for each program it loads (and so compiles), as ai.Plan's row of it shows them
 	ctx = chain.WithLoadBars(ctx, console.LogOf(ctx, nil))
-	if _, _, err := g.g.Encode(ctx, "rain", 1, nil); err != nil {
+	if _, _, err := g.encode(ctx, "rain", 1, nil); err != nil {
 		return err
 	}
 	// the window of up to 30 seconds' functions (the default duration's); the longer window's
 	// compile at their first load (sfx.Lengths: 7 min for 60 s on an M3), not here
-	return g.g.Load(ctx, g.g.FramesFor(10), nil)
+	return g.load(ctx, g.g.FramesFor(10), nil)
 }
 
 // MaxSeconds is the longest sound the model's programs make (sfx: 60 with the Core AI
@@ -311,6 +339,10 @@ func (g *effectGenerator) Close() error {
 	if g.g != nil {
 		err = g.g.Close()
 		g.g = nil
+	}
+	if g.gg != nil {
+		g.gg.Close()
+		g.gg = nil
 	}
 	if g.dev != nil {
 		g.dev.Close()

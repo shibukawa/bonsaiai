@@ -1329,6 +1329,8 @@ models:
     # DiT's graphs in bf16 and the decoder's (4.71 GiB)
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15): the DiT and the text encoder on ggml's graphs,
+    # the commit charge 5.2 GB over the idle's at 10 s (QNN's programs 3.9 GB)
     memory: {amd: 5.0, apple: 3.0}
     # AMD: the export for the NPU unpacked (as Hugging Face holds it; packed in the sources)
     bytes: {amd: 6.83e9, apple: 5.10e9, qualcomm: 6.91e9}
