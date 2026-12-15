@@ -13,7 +13,7 @@ Commands, written in Go without cgo, that run the NPU built into the CPU (a Go l
 | Linux / Windows (Intel Core Ultra) | Level Zero (OpenVINO IR) | Done. Only some models run on the hardware so far |
 | Linux (AMD Ryzen AI) | amdxdna ioctl (exports from IRON / mlir-aie) | Done. Checked on a Ryzen AI 9 365 (Strix Point) |
 | Windows (AMD Ryzen AI) | XRT (xrtshim) | Done. Untested on Windows |
-| Windows on Arm (Qualcomm Snapdragon X) | QNN (its front end built in; the NPU driver's runtime) | Done. Checked on a Snapdragon X2 Plus: chat, translation, image generation, speech, transcription, vision ([docs/design/qualcomm.md](docs/design/qualcomm.md)) |
+| Windows on Arm (Qualcomm Snapdragon X) | llama.cpp's ggml-hexagon (GenieX's libraries, in the release) for most models; QNN (its front end built in; the NPU driver's runtime) for the rest | Done. Checked on a Snapdragon X2 Plus: chat, translation, image generation, speech, transcription, vision ([docs/design/qualcomm.md](docs/design/qualcomm.md)) |
 | WSL2 | none | Not supported (the NPU is not visible) |
 
 ## Try it

@@ -90,12 +90,19 @@ jobs:
           name=bonsaiai_${version}_${GOOS}_${GOARCH}
           mv "$out/bin" "$out/$name"
           cp LICENSE README.md README.ja.md "$out/$name/"
+          # Windows on Arm: ggml's libraries for the Hexagon NPU (GenieX's SDK at the version
+          # pinned, its SHA-256 checked), zipped after bonsaiaid.exe, which extracts them at
+          # first use (internal/ggml); their licenses are internal/ggml's, collected below. The
+          # tool runs here, not on the target
+          if [[ $GOOS/$GOARCH == windows/arm64 ]]; then
+            env -u GOOS -u GOARCH go run ./tools/ggml/bundle -append "$out/$name/bonsaiaid.exe"
+          fi
 
           # licenses/: the licenses and notices of what this platform's binaries are linked
           # from besides BonsaiAI's own code. Each package's module (MODULE@VERSION/), with the
           # files of the package's folder and of those above it (a part of a module under
           # another license has its own there); the same in this repository, for what it holds
-          # of others (Qualcomm's QnnHtp on Windows on Arm, the code made from coremltools'
+          # of others (Qualcomm's QnnHtp and GenieX's ggml on Windows on Arm, the code made from coremltools'
           # .proto); and Go's own, whose runtime and library are in every binary
           lic=$out/$name/licenses
           mkdir -p "$lic/go"

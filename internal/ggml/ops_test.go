@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// devices opens HTP0 and the CPU device, or skips without the libraries.
+// devices opens HTP0 and the CPU device, or skips without the libraries (hexagon's).
 func devices(t *testing.T) (*Lib, Backend, Backend) {
 	t.Helper()
-	if os.Getenv(EnvDir) == "" {
+	if os.Getenv(EnvDir) == "" && os.Getenv("BONSAIAI_TEST_GGML_BUNDLE") == "" {
 		t.Skipf("%s not set", EnvDir)
 	}
 	l, err := Load("")

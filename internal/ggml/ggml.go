@@ -18,7 +18,8 @@ import (
 )
 
 // EnvDir names the folder of the host libraries (and the DSP files beside ggml-hexagon) in
-// development; releases extract theirs from the zip after the binary.
+// development (go run ./tools/ggml/bundle -dir DIR makes one); releases extract theirs from the zip
+// after bonsaiaid (native.go).
 const EnvDir = "BONSAIAI_GGML_LIB"
 
 // Type is ggml's enum ggml_type.
@@ -113,14 +114,20 @@ var (
 	loadErr  error
 )
 
-// Load loads the libraries once a process, from dir or else EnvDir.
+// Load loads the libraries once a process, from dir, else EnvDir, else the zip a release appends
+// to bonsaiaid (bundleDir).
 func Load(dir string) (*Lib, error) {
 	loadOnce.Do(func() {
 		if dir == "" {
 			dir = os.Getenv(EnvDir)
 		}
 		if dir == "" {
-			loadErr = fmt.Errorf("ggml: no library folder (set %s)", EnvDir)
+			if dir, loadErr = bundleDir(); loadErr != nil {
+				return
+			}
+		}
+		if dir == "" {
+			loadErr = fmt.Errorf("ggml: no libraries (none appended to this release's bonsaiaid; set %s)", EnvDir)
 			return
 		}
 		loaded, loadErr = load(dir)

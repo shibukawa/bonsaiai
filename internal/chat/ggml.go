@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/audio"
@@ -227,20 +229,29 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 	return e, nil
 }
 
-// GGMLHere reports whether ggml's graphs can run here: ggml's libraries are found (ggml.EnvDir in
-// development) and BONSAIAI_DEV does not say ggml=off. A model whose recipe runs it on them
-// (qualcomm.ggml) runs on QNN where they cannot.
+// GGMLHere reports whether ggml's graphs can run here: on Windows on Arm, ggml's libraries load
+// (ggml.Load: ggml.EnvDir's in development, a release's from the zip after bonsaiaid) with the
+// DSP side's catalog beside them, and BONSAIAI_DEV does not say ggml=off. A model whose recipe
+// runs it on them (qualcomm.ggml) runs on QNN where they cannot: without the Visual C++ runtime
+// (MSVCP140.dll), the NPU's driver (libcdsprpc.dll) or OpenCL.dll, which they link.
 func GGMLHere() bool {
 	if devenv.Value("ggml") == "off" {
 		return false
 	}
-	dir := os.Getenv(ggml.EnvDir)
-	if dir == "" {
+	return ggmlLoads()
+}
+
+var ggmlLoads = sync.OnceValue(func() bool {
+	if runtime.GOOS != "windows" || runtime.GOARCH != "arm64" {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(dir, "libggml-htp.cat"))
+	l, err := ggml.Load("")
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(l.Dir, "libggml-htp.cat"))
 	return err == nil
-}
+})
 
 // loadGGMLEncoders loads a model's image and audio encoders as QNN's programs (c.Vision, c.Audio:
 // the model's QNN package's, its config.json c.ModelConfig) beside its text model on ggml's
