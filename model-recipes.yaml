@@ -840,6 +840,12 @@ models:
       # and more, of 1 below; the experts and the n-gram table from their own entries, qnnMoE)
       # 2: the prompt's program of 32 rows (prompt_rows), the 128 of version 1 too large
       version: 2
+      # on 32 GB and more, ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md,
+      # ggmldec.Qwen4): every layer on the HTP, the experts in Q3_K (ggmldec.WriteQwen4GGUF: unsloth's
+      # GGUF, its importance matrix; the HTP maps 16 GiB at most), the attention dense (up to the
+      # indexer's 2051 tokens it chooses every key), its cache of 8192 positions; below 32 GB the
+      # package above
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q3_k, context: 8192, memory: 32}
   FrogNano-4B:
     apple:
       # the weights' formats and the tables' fitting: Qwen3.5-4B's (out of the catalog since

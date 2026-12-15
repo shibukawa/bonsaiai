@@ -321,6 +321,9 @@ var ggmlFamilyWriters = map[string]ggmlWriter{
 		fetch: []string{"transformer/config.json", "transformer/diffusion_pytorch_model.safetensors", "text_encoder/config.json",
 			"text_encoder/model.safetensors.index.json", "text_encoder/model-00001-of-00002.safetensors", "text_encoder/model-00002-of-00002.safetensors"},
 	},
+	// Qwen4-35B-A3B: unsloth's GGUF (llama.cpp's converter takes no Qwen4), its experts in Q3_K,
+	// read by ranges; the release's compatible tokenizer beside it (its own is tiktoken's)
+	"qwen4": {write: ggmldec.WriteQwen4GGUF, fetch: []string{"tokenizer-compat/tokenizer.json"}},
 	// Anima's DiT, from the model's checkpoint of the repository (Anima-Turbo's, Anima-Aesthetic's)
 	"anima-turbo": animaWriter,
 	"anima":       animaWriter,

@@ -12,6 +12,11 @@ import (
 // loadTensors makes a tensor on be of each of the file's tensors named and copies the file's
 // bytes in unchanged, the buffer marked as weights.
 func loadTensors(l *ggml.Lib, be ggml.Backend, f *gguf.File, names []string) (*ggml.Ctx, ggml.Buffer, map[string]ggml.Tensor, error) {
+	return loadTensorsWith(l, func(c *ggml.Ctx) (ggml.Buffer, error) { return c.Alloc(be) }, f, names)
+}
+
+// loadTensorsWith is loadTensors with the buffer alloc gives (a buffer type's: ggml.Ctx.AllocIn).
+func loadTensorsWith(l *ggml.Lib, alloc func(*ggml.Ctx) (ggml.Buffer, error), f *gguf.File, names []string) (*ggml.Ctx, ggml.Buffer, map[string]ggml.Tensor, error) {
 	c, err := l.NewCtx(len(names)+1, 1)
 	if err != nil {
 		return nil, 0, nil, err
@@ -35,7 +40,7 @@ func loadTensors(l *ggml.Lib, be ggml.Backend, f *gguf.File, names []string) (*g
 			w[n] = c.New4D(ggml.Type(t.Type), ne[0], ne[1], ne[2], ne[3])
 		}
 	}
-	buf, err := c.Alloc(be)
+	buf, err := alloc(c)
 	if err != nil {
 		c.Free()
 		return nil, 0, nil, err
