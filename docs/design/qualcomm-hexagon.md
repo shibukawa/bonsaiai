@@ -325,4 +325,9 @@ Each wave: A/B against QNN (speed, memory, then quality), then switch the recipe
   - The MTP layer (llama.cpp's `graph_mtp`: the trunk's final streams normed and the next token's embedding, projected, layer 40's attention and experts between its mixers, its own output mixer) runs on the CPU, the HTP's mapping being full. Its first draft is right 91 % of the time; 2 drafts give 1.58 accepted a step.
   - Costs: a step 54.5 ms, a draft 8.4, a check of 2 rows 87.7, of 4 rows 91.8, a commit of 2 of 4 about 18 more. Each row's 8 experts are its own, so a check costs 1.7 steps, not about one as in a dense model.
   - In chat (200 tokens of Go, warm): 17.1–19.8 tokens/s with 3 drafts, 16.7–17.5 with 2, 16.6–17.5 with the prompt's drafts alone (`ggml.mtp=0`). Chat takes 3 by default.
-- **Not yet:** the indexer past 2051 tokens (the context is 8192 for now).
+- **The sparse attention's indexer** (2026-12-16; llama.cpp's `build_qsa_sel`, `internal/llm/qwen4`'s `indexer.go`):
+  - Each attention layer writes its rows' raw indexer keys to a cache of its own (f16, 128 a position). Past 2048 positions (the cache's length rounded up to 256), a block's key is the mean of its 4 cells' raw keys, normed and rotated at its first position. It is made anew each call from that cache, with no state of its own to put back after a check or to import with a prompt.
+  - Scoring uses the HTP's `ggml_lightning_indexer` (the heads' relu(q·k) over √128, the blocks a row cannot see at -inf). `ggml_top_k` picks the 512 best blocks, and `ggml_top_k_mask` turns them and the row's unfinished block into the attention's mask, with the causal one under it.
+  - With the indexer forced on within the dense context the logits are dense attention's (KL 0.000).
+  - A password at the start of a prompt is found at 8K tokens (read at 213 tokens/s, then 12.6 generated) and at 24K (136 tokens/s, 11.5). QNN read 2.5K tokens at 17 tokens/s.
+  - The cache is 32768 positions (`context: 32768`). The caches past 8192 positions take the weights' room on the HTP (`Qwen4HTPBytes`), so 7 layers run on the CPU, not 6.

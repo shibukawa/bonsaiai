@@ -109,6 +109,9 @@ type ops struct {
 	repeat      func(Context, Tensor, Tensor) Tensor
 	hcPreGated  func(Context, Tensor, Tensor, float32) Tensor
 	hcPost      func(Context, Tensor, Tensor, Tensor, Tensor) Tensor
+	lightning   func(Context, Tensor, Tensor, Tensor, Tensor) Tensor
+	topK        func(Context, Tensor, int32) Tensor
+	topKMask    func(Context, Tensor, Tensor, Tensor, Tensor, Tensor) Tensor
 }
 
 func (o *ops) bind(base *dl.Library) error {
@@ -198,6 +201,9 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.repeat, "ggml_repeat"},
 		{&o.hcPreGated, "ggml_dsv4_hc_pre_gated"},
 		{&o.hcPost, "ggml_dsv4_hc_post"},
+		{&o.lightning, "ggml_lightning_indexer"},
+		{&o.topK, "ggml_top_k"},
+		{&o.topKMask, "ggml_top_k_mask"},
 	}
 	for _, b := range binds {
 		if err := base.Bind(b.fptr, b.name); err != nil {
@@ -557,3 +563,21 @@ func (l *Lib) ClearBuffer(b Buffer, v uint8) { l.bufferClear(b, v) }
 
 // Copy copies a tensor's data into another of the same size (within or across buffers).
 func (l *Lib) Copy(src, dst Tensor) { l.tensorCopy(src, dst) }
+
+// LightningIndexer is ggml_lightning_indexer, a sparse attention's scores of its blocks: q
+// [D, heads, rows], k [D, 1, blocks], weights [heads, rows] (prescaled), mask [blocks, rows] f16;
+// [blocks, rows], each the sum over the heads of weight times relu(q·k), plus the mask.
+func (c *Ctx) LightningIndexer(q, k, weights, mask Tensor) Tensor {
+	return c.L.lightning(c.C, q, k, weights, mask)
+}
+
+// TopK is ggml_top_k: the indices (I32) of each row's k largest values, in no order.
+func (c *Ctx) TopK(a Tensor, k int) Tensor { return c.L.topK(c.C, a, int32(k)) }
+
+// TopKMask is ggml_top_k_mask, an attention mask of picks: mask [cells, rows] (broadcast) where a
+// cell belongs to a live pick of the row (top [n, rows] of score [picks, rows], live above -inf;
+// blocks [members, picks] each pick's cells) or to extra [n, rows] (cells kept without a pick),
+// -inf elsewhere; cells out of range skipped.
+func (c *Ctx) TopKMask(mask, top, score, blocks, extra Tensor) Tensor {
+	return c.L.topKMask(c.C, mask, top, score, blocks, extra)
+}

@@ -847,12 +847,12 @@ models:
       # 2: the prompt's program of 32 rows (prompt_rows), the 128 of version 1 too large
       version: 2
       # on 32 GB and more, ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md,
-      # ggmldec.Qwen4): every layer on the HTP, the experts in Q3_K (ggmldec.WriteQwen4GGUF: unsloth's
-      # GGUF, its importance matrix; the HTP maps 16 GiB at most), the attention dense (up to the
-      # indexer's 2051 tokens it chooses every key), its cache of 8192 positions; below 32 GB the
-      # package above
+      # ggmldec.Qwen4): the experts in Q3_K (ggmldec.WriteQwen4GGUF: unsloth's GGUF, its importance
+      # matrix; the HTP maps 16 GiB at most, the first layers on the CPU), the sparse attention's
+      # indexer past 2051 tokens, a cache of 32768 positions (7 layers on the CPU; 6 with 8192);
+      # below 32 GB the package above
       # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
-      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q3_k, context: 8192, memory: 32}
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q3_k, context: 32768, memory: 32}
   FrogNano-4B:
     apple:
       # the weights' formats and the tables' fitting: Qwen3.5-4B's (out of the catalog since

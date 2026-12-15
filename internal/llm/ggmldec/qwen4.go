@@ -34,7 +34,13 @@ type Qwen4Config struct {
 	PLELayer, PLEHeads, PLEDim, PLEN, PLEPerGram, PLEConvK int
 	PLEEOS                                                 int32
 	PLEMult, PLEOffsets, PLEVocabs                         []uint64
+	// the sparse attention's indexer: its heads of IdxDim, the cells it keeps (IdxTopK, in blocks
+	// of Compress cells), past which a query attends to its best blocks and its unfinished one
+	IdxHeads, IdxDim, IdxTopK, Compress int
 }
+
+// DenseContext is the positions up to which the indexer keeps every block (dense attention).
+func (c *Qwen4Config) DenseContext() int { return c.IdxTopK + c.Compress - 1 }
 
 // ConvChannels is the channels of the Gated DeltaNet's short convolution: q, k and v.
 func (c *Qwen4Config) ConvChannels() int { return 2*c.KHeads*c.State + c.VHeads*c.State }
@@ -62,6 +68,10 @@ func readQwen4Config(f *gguf.File) (Qwen4Config, error) {
 		PLELayer: -1,
 	}
 	c.Layers = num("block_count") - num("nextn_predict_layers")
+	c.IdxHeads, c.IdxDim, c.IdxTopK = num("attention.indexer.head_count"), num("attention.indexer.key_length"), num("attention.indexer.top_k")
+	for _, r := range arr("attention.compress_ratios") {
+		c.Compress = max(c.Compress, int(r))
+	}
 	eps, _ := f.Number(k("attention.layer_norm_rms_epsilon"))
 	c.Eps = float32(eps)
 	fb, _ := f.Number(k("rope.freq_base"))
@@ -110,6 +120,9 @@ func readQwen4Config(f *gguf.File) (Qwen4Config, error) {
 		return c, fmt.Errorf("ggmldec: no token_embd.weight")
 	}
 	c.Vocab = emb.Shape[0]
+	if c.IdxHeads == 0 || c.IdxDim == 0 || c.Compress < 2 || c.IdxTopK%c.Compress != 0 {
+		return c, fmt.Errorf("ggmldec: qwen4exp's indexer: %d heads of %d, %d cells in blocks of %d", c.IdxHeads, c.IdxDim, c.IdxTopK, c.Compress)
+	}
 	if c.Hidden == 0 || c.Layers <= 0 || c.HeadDim == 0 || c.State == 0 || c.HC < 2 || c.HCRank == 0 || c.Experts == 0 || c.ExpertsUsed == 0 {
 		return c, fmt.Errorf("ggmldec: not a qwen4exp GGUF (hidden %d, %d layers, %d streams, %d of %d experts)", c.Hidden, c.Layers, c.HC, c.ExpertsUsed, c.Experts)
 	}
@@ -124,6 +137,9 @@ func readQwen4Config(f *gguf.File) (Qwen4Config, error) {
 // device a call, where the experts alone on the CPU took two a layer; a CPU layer takes about 4.5
 // ms, an HTP one 1.2).
 var Qwen4HTPBytes int64 = 13500 << 20
+
+// qwen4ForceSparse runs the indexer within the dense context too (tests: it must keep every key).
+var qwen4ForceSparse bool
 
 // Qwen4CPUThreads are the CPU backend's threads (0: ggml's default; 8 thrashed beside the HTP's).
 var Qwen4CPUThreads = 0
@@ -170,6 +186,7 @@ type Qwen4 struct {
 	Placement     string
 
 	kc, vc map[int]ggml.Tensor // [HeadDim*KVHeads, ctx] f16
+	kidx   map[int]ggml.Tensor // the indexer's raw keys [IdxDim, ctx] f16, by trunk attention layer
 	conv   map[int]ggml.Tensor // [(ConvK-1)*ConvChannels] f32
 	ssm    map[int]ggml.Tensor // [State*State*VHeads] f32
 	// pleWin is the n-gram embedding's convolution's rows before the next token ([HC*Hidden,
@@ -212,7 +229,7 @@ func OpenQwen4(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Qwen4, erro
 		return nil, err
 	}
 	m := &Qwen4{Cfg: cfg, l: l, ctx: ctx, file: f, w: map[string]ggml.Tensor{},
-		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, ssm: map[int]ggml.Tensor{},
+		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, kidx: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, ssm: map[int]ggml.Tensor{},
 		bconv: map[int]ggml.Tensor{}, bssm: map[int]ggml.Tensor{}, pend: map[int]*q4pend{}}
 	m.rope = ggml.Rope{Dims: cfg.RopeDims, Sections: cfg.Sections, Mode: ggml.RopeIMRoPE, CtxOrig: cfg.CtxTrain,
 		FreqBase: cfg.FreqBase, FreqScale: 1, ExtFactor: 0, AttnFactor: 1, BetaFast: 32, BetaSlow: 1}
@@ -296,7 +313,7 @@ func (m *Qwen4) warmUp() error {
 		return err
 	}
 	g := c.Graph(graphNodes)
-	b := &q4builder{m: m, c: c, g: g, n: n, kv: m.ctx}
+	b := &q4builder{m: m, c: c, g: g, n: n, kv: m.ctx, sparse: m.ctx > m.Cfg.IdxTopK || qwen4ForceSparse}
 	lg, _ := b.build(false)
 	c.Expand(g, c.Output(lg))
 	err = m.sched.Reserve(g)
@@ -348,13 +365,25 @@ func (m *Qwen4) loadWeights() error {
 			head += size(n)
 		}
 	}
+	// the caches past 8192 positions (what the budget was found with) take its room: the attention
+	// layers' keys and values and the indexer's raw keys, all f16
+	budget := Qwen4HTPBytes
+	if m.ctx > 8192 {
+		attn := 0
+		for il := range cfg.Layers {
+			if !cfg.Recurrent[il] {
+				attn++
+			}
+		}
+		budget -= int64(m.ctx-8192) * int64(attn) * int64(2*(2*cfg.HeadDim*cfg.KVHeads+cfg.IdxDim))
+	}
 	// from the last layer back, the last session first (it holds the output layer)
 	m.on = make([]int, cfg.Layers+1) // the MTP layer's (cfg.Layers) the CPU
 	d := len(m.devs) - 1
 	m.head = d
 	used := head
 	for il := cfg.Layers - 1; il >= 0; il-- {
-		for d > 0 && used+byLayer[il] > Qwen4HTPBytes {
+		for d > 0 && used+byLayer[il] > budget {
 			d--
 			used = 0
 		}
@@ -479,6 +508,7 @@ func (m *Qwen4) makeState() error {
 		} else {
 			m.kc[il] = at(il).New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
 			m.vc[il] = at(il).New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
+			m.kidx[il] = at(il).New2D(ggml.F16, int64(cfg.IdxDim), int64(m.ctx))
 		}
 	}
 	if m.hasMTP {
@@ -679,6 +709,9 @@ func (m *Qwen4) forward(toks []int32, all bool) ([]float32, error) {
 	ggml.Set(m.l, b.inPos, b.positions())
 	ggml.Set(m.l, b.inMask, causalMask(b.n, b.kv, 0, b.start, 0, 0))
 	ggml.Set(m.l, b.inIdx, b.indices())
+	if b.sparse {
+		b.setSparse()
+	}
 	t4 := time.Now()
 	if err := m.sched.Compute(gr.g); err != nil {
 		return nil, err
@@ -743,7 +776,7 @@ func (m *Qwen4) graph(n int, all bool) (*q4graph, bool, error) {
 		return nil, false, err
 	}
 	g := c.Graph(graphNodes)
-	b := &q4builder{m: m, c: c, g: g, n: n, kv: kv, saveRows: all && n <= CheckRowsN}
+	b := &q4builder{m: m, c: c, g: g, n: n, kv: kv, saveRows: all && n <= CheckRowsN, sparse: kv > m.Cfg.IdxTopK || qwen4ForceSparse}
 	logits, hidden := b.build(all)
 	c.Expand(g, c.Output(logits))
 	if hidden != nil {
@@ -769,6 +802,11 @@ type q4builder struct {
 	saveRows bool
 
 	inEmb, inPle, inPos, inMask, inIdx ggml.Tensor
+	// sparse: the indexer chooses the attention's keys (kv past the dense context); its inputs:
+	// the blocks' rope positions, their visibility a row, their cells, each row's unfinished
+	// block's cells, the heads' weights
+	sparse                                         bool
+	inPoolPos, inPoolMask, inPoolIdx, inTail, inIW ggml.Tensor
 }
 
 func (b *q4builder) wt(il int, name string) ggml.Tensor {
@@ -847,6 +885,14 @@ func (b *q4builder) build(all bool) (logits, hidden ggml.Tensor) {
 		b.inPle = c.Input(c.New2D(ggml.F32, int64(cfg.PLEDim*cfg.PLEHeads), n))
 	}
 	b.inPos = c.Input(c.New1D(ggml.I32, 4*n))
+	if b.sparse {
+		cp, P := int64(cfg.Compress), int64(b.kv/cfg.Compress)
+		b.inPoolPos = c.Input(c.New1D(ggml.I32, 4*P))
+		b.inPoolMask = c.Input(c.New2D(ggml.F16, P, n))
+		b.inPoolIdx = c.Input(c.New2D(ggml.I32, cp, P))
+		b.inTail = c.Input(c.New2D(ggml.I32, cp-1, n))
+		b.inIW = c.Input(c.New2D(ggml.F32, int64(cfg.IdxHeads), n))
+	}
 	b.inMask = c.Input(c.New2D(ggml.F16, int64(b.kv), n))
 	b.inIdx = c.Input(c.New1D(ggml.I64, n))
 	wide := c.New3D(ggml.F32, E, HC, n) // the streams' shape (Repeat's)
@@ -944,6 +990,10 @@ func (b *q4builder) attention(il int, x ggml.Tensor) ggml.Tensor {
 	v = c.Reshape3D(v, hd, nkv, n)
 	q = c.RopeMulti(q, b.inPos, &b.m.rope)
 	k = c.RopeMulti(k, b.inPos, &b.m.rope)
+	mask := b.inMask
+	if ki, ok := b.m.kidx[il]; ok {
+		mask = b.indexer(il, x, ki, n)
+	}
 
 	kc := c.SetRows(b.m.kc[il], c.Reshape2D(k, hd*nkv, n), b.inIdx)
 	vc := c.SetRows(b.m.vc[il], c.Reshape2D(v, hd*nkv, n), b.inIdx)
@@ -954,10 +1004,48 @@ func (b *q4builder) attention(il int, x ggml.Tensor) ggml.Tensor {
 	kview := c.View3D(kc, hd, nkv, kv, f16, f16*uintptr(nkv), 0)
 	vview := c.View3D(vc, hd, nkv, kv, f16, f16*uintptr(nkv), 0)
 	o := c.FlashAttn(c.Permute(q, 0, 2, 1, 3), c.Permute(kview, 0, 2, 1, 3), c.Permute(vview, 0, 2, 1, 3),
-		b.inMask, float32(1/math.Sqrt(float64(hd))))
+		mask, float32(1/math.Sqrt(float64(hd))))
 	o = c.Reshape2D(o, hd*nh, n)
 	o = c.Mul(o, c.Sigmoid(gate))
 	return c.MulMat(b.wt(il, "attn_output.weight"), o)
+}
+
+// indexer is attention layer il's sparse attention indexer (Qwen4's QSA: llama.cpp's
+// build_qsa_sel, internal/llm/qwen4's indexer.go) on its input x: the rows' raw keys written to
+// the layer's cache ki at their positions, and, past the dense context, the attention's mask of
+// the keys each row keeps: the cells of its IdxTopK/Compress best complete blocks and of its own
+// unfinished block. A block's key is the mean of its cells' raw keys, normed and rotated at its
+// first position, made anew each call from the cache (no state of its own: a check's rows or an
+// imported prefix need nothing more); a block's score the heads' relu(q·k) summed over
+// sqrt(IdxDim). Within the dense context the mask is the causal one.
+func (b *q4builder) indexer(il int, x, ki ggml.Tensor, n int64) ggml.Tensor {
+	c, cfg := b.c, &b.m.Cfg
+	D := int64(cfg.IdxDim)
+	raw := c.MulMat(b.wt(il, "indexer.k_proj.weight"), x) // [D, n]
+	kc := c.SetRows(ki, raw, b.inIdx)
+	b.side(kc)
+	if !b.sparse {
+		return b.inMask
+	}
+	cp, P := int64(cfg.Compress), int64(b.kv/cfg.Compress)
+	// the blocks' keys: the mean of each block's cells, normed, rotated at its first position
+	cells := c.Reshape3D(c.Cast(c.View2D(kc, D, cp*P, kc.Nb[1], 0), ggml.F32), D, cp, P)
+	var sum ggml.Tensor
+	for j := range cp {
+		v := c.View2D(cells, D, P, cells.Nb[2], uintptr(j)*cells.Nb[1])
+		if sum == nil {
+			sum = c.Cont(v)
+		} else {
+			sum = c.Add(sum, v)
+		}
+	}
+	pooled := b.norm(c.Scale(sum, 1/float32(cp)), b.wt(il, "indexer.k_norm.weight"))
+	pooled = c.RopeMulti(c.Reshape3D(pooled, D, 1, P), b.inPoolPos, &b.m.rope)
+	q := c.Reshape3D(c.MulMat(b.wt(il, "indexer.q_proj.weight"), x), D, int64(cfg.IdxHeads), n)
+	q = c.RopeMulti(b.norm(q, b.wt(il, "indexer.q_norm.weight")), b.inPos, &b.m.rope)
+	score := c.LightningIndexer(q, pooled, b.inIW, b.inPoolMask) // [P, n]
+	top := c.TopK(score, min(int(P), cfg.IdxTopK/cfg.Compress))
+	return c.TopKMask(b.inMask, top, score, b.inPoolIdx, b.inTail)
 }
 
 // linear is a Gated DeltaNet layer (llama.cpp's build_layer_attn_linear): Qwen3.5's (Q35.linear)
@@ -1051,6 +1139,55 @@ func (b *q4builder) positions() []int32 {
 		}
 	}
 	return p
+}
+
+// setSparse sets the indexer's inputs of the rows from b.start: the blocks' first positions (rope's,
+// section-major), each row's complete blocks (0, else -inf), the blocks' cells, each row's
+// unfinished block's cells up to itself (b.kv where none: out of range, skipped), the heads'
+// weights 1/sqrt(IdxDim).
+func (b *q4builder) setSparse() {
+	m, cfg := b.m, &b.m.Cfg
+	cp, P, n := cfg.Compress, b.kv/cfg.Compress, b.n
+	pos := make([]int32, 4*P)
+	idx := make([]int32, cp*P)
+	for j := range P {
+		for s := range 3 {
+			pos[s*P+j] = int32(j * cp)
+		}
+		for k := range cp {
+			idx[j*cp+k] = int32(j*cp + k)
+		}
+	}
+	mask := make([]uint16, P*n)
+	tail := make([]int32, (cp-1)*n)
+	for i := range n {
+		p := b.start + i
+		count := p + 1
+		row := mask[i*P : (i+1)*P]
+		for j := range row {
+			if (j+1)*cp > count {
+				row[j] = maskInf
+			}
+		}
+		t := tail[i*(cp-1) : (i+1)*(cp-1)]
+		for k := range t {
+			t[k] = int32(b.kv)
+		}
+		if count%cp != 0 {
+			for k, c := 0, p/cp*cp; c <= p; k, c = k+1, c+1 {
+				t[k] = int32(c)
+			}
+		}
+	}
+	w := make([]float32, cfg.IdxHeads*n)
+	for i := range w {
+		w[i] = float32(1 / math.Sqrt(float64(cfg.IdxDim)))
+	}
+	ggml.Set(m.l, b.inPoolPos, pos)
+	ggml.Set(m.l, b.inPoolMask, mask)
+	ggml.Set(m.l, b.inPoolIdx, idx)
+	ggml.Set(m.l, b.inTail, tail)
+	ggml.Set(m.l, b.inIW, w)
 }
 
 func (b *q4builder) indices() []int64 {
