@@ -72,3 +72,148 @@ func TestQwen4Shapes(t *testing.T) {
 		t.Logf("%d rows at %d: %v (build %v alloc %v compute %v)", n, q.Pos()-n, time.Since(t0).Round(time.Millisecond), st.Build, st.Alloc, st.Compute)
 	}
 }
+
+// TestQwen4Check checks the next token and three drafts (the third wrong) in one call, keeps
+// two, and steps once: the rows and the step after against stepping one by one.
+func TestQwen4Check(t *testing.T) {
+	m, tok := qwen4(t, "", 1024)
+	q := m.(*Qwen4)
+	prompt := tok.Encode(qwen4Prompt("What is the capital of France? Answer in one sentence."))
+	var ref [][]float32
+	var toks []int32
+	lg, err := q.Forward(prompt, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := argmax(lg)
+	for range 4 {
+		toks = append(toks, next)
+		l, err := q.Forward([]int32{next}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref = append(ref, l)
+		next = argmax(l)
+	}
+	q.Reset()
+	if _, err := q.Forward(prompt, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Check(nil, []int32{toks[0], toks[1], 0, toks[3]}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		k := klDiv(ref[i], q.CheckRow(i))
+		t.Logf("check row %d: KL against stepping %.5f, argmax %d / %d", i, k, argmax(q.CheckRow(i)), argmax(ref[i]))
+		if argmax(q.CheckRow(i)) != argmax(ref[i]) || k > 0.05 {
+			t.Errorf("check row %d differs from stepping (KL %.4f)", i, k)
+		}
+	}
+	if err := q.Commit(2); err != nil {
+		t.Fatal(err)
+	}
+	l, err := q.Forward([]int32{toks[2]}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := klDiv(ref[2], l)
+	t.Logf("the step after the commit: KL against stepping %.6f, argmax %d / %d", k, argmax(l), argmax(ref[2]))
+	if argmax(l) != argmax(ref[2]) || k > 0.01 {
+		t.Errorf("the step after a commit of 2 differs (KL %.5f)", k)
+	}
+}
+
+// TestQwen4MTP decodes greedily and compares each step's drafts of the multi-token prediction
+// layer with the tokens that follow.
+func TestQwen4MTP(t *testing.T) {
+	m, tok := qwen4(t, "", 2048)
+	q := m.(*Qwen4)
+	if err := q.UseMTP(); err != nil {
+		t.Fatal(err)
+	}
+	q.SetMTPDrafts(envInt("QWEN4_DRAFTS", 2))
+	lg, err := q.Forward(tok.Encode(qwen4Prompt("Write a Go function that returns the n-th Fibonacci number, iteratively.")), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const steps = 64
+	var gen []int32
+	var drafts [][]int32
+	next := argmax(lg)
+	for range steps {
+		d, err := q.Draft(nil, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drafts = append(drafts, d)
+		gen = append(gen, next)
+		if lg, err = q.Forward([]int32{next}, false); err != nil {
+			t.Fatal(err)
+		}
+		next = argmax(lg)
+	}
+	gen = append(gen, next)
+	accepted, proposed, first := 0, 0, 0
+	for i, d := range drafts {
+		for j, x := range d {
+			proposed++
+			if i+1+j >= len(gen) || gen[i+1+j] != x {
+				break
+			}
+			accepted++
+			if j == 0 {
+				first++
+			}
+		}
+	}
+	t.Logf("text: %q", tok.Decode(gen, false))
+	t.Logf("%d steps: first drafts right %d (%.0f%%), %d of %d drafts accepted in a row (%.2f a step)",
+		steps, first, 100*float64(first)/steps, accepted, proposed, float64(accepted)/steps)
+	if first < steps/3 {
+		t.Errorf("first drafts right %d of %d", first, steps)
+	}
+}
+
+// TestQwen4DraftCost times a step, checks of 2 and 4 rows, a commit of 2 of 4 (replayed) and a
+// draft of the MTP layer, each the mean of 16.
+func TestQwen4DraftCost(t *testing.T) {
+	m, _ := qwen4(t, "", 2048)
+	q := m.(*Qwen4)
+	if err := q.UseMTP(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Forward(make([]int32, 64), false); err != nil {
+		t.Fatal(err)
+	}
+	const n = 16
+	timeIt := func(what string, f func() error) {
+		f() // the graph made
+		t0 := time.Now()
+		for range n {
+			if err := f(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Logf("%s: %v", what, (time.Since(t0) / n).Round(100*time.Microsecond))
+	}
+	timeIt("step", func() error { _, err := q.Forward([]int32{1}, false); return err })
+	timeIt("check of 2, all kept", func() error {
+		if err := q.Check(nil, []int32{1, 2}); err != nil {
+			return err
+		}
+		return q.Commit(2)
+	})
+	timeIt("check of 4, all kept", func() error {
+		if err := q.Check(nil, []int32{1, 2, 3, 4}); err != nil {
+			return err
+		}
+		return q.Commit(4)
+	})
+	timeIt("check of 4, 2 kept", func() error {
+		if err := q.Check(nil, []int32{1, 2, 3, 4}); err != nil {
+			return err
+		}
+		return q.Commit(2)
+	})
+	timeIt("a draft", func() error { _, err := q.Draft(nil, 1); return err })
+}
