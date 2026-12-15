@@ -18,6 +18,8 @@ The entry point for what running on Snapdragon's NPU has taught us: its specific
 | NPU driver | qcnspmcdm 30.0.220.11010; the HTP through the Hexagon NPU Runtime Driver (HNRD) 2.41 |
 | Front end | `QnnHtp.dll` 2.52 (QAIRT 2.52.0.261104), translated by Bao into `internal/qnn/qnnhtp` and linked on windows/arm64 (`noqnnbao` leaves it out; `BONSAIAI_QNN_LIB` names one) |
 | Calls | QNN's C API through purego (`internal/qnn`), no cgo |
+| ggml-hexagon | Most models run on llama.cpp's Hexagon backend instead ([qualcomm-hexagon.md](qualcomm-hexagon.md)): GenieX v0.13.0's libraries, zipped after the release's `bonsaiaid.exe` and extracted at first use under `%LOCALAPPDATA%onsaiai
+ative`. They need the Visual C++ runtime (MSVCP140.dll; the [redistributable](https://aka.ms/vs/17/release/vc_redist.arm64.exe)); without it, or with `BONSAIAI_DEV=ggml=off`, those models run on QNN as before |
 | Not tried | Snapdragon X (V73); Linux (HNRD is Windows only: Linux needs QAIRT's runtime, FastRPC and the CDSP firmware) |
 
 - Without `QnnHtpV*Stub.dll` beside it, `QnnHtp.dll` switches to HNRD (the driver's `HTP\HtpUsrDrv.dll`), so the stock driver is all it needs. The device is offered only when the driver store holds `HtpUsrDrv.dll`

@@ -43,7 +43,15 @@ BonsaiAI のエンジン (Go)
 - 経路 ② (自前の ggml グラフ) は BonsaiAI の MTP の下書き、プロンプトの保存、長い文脈の扱いを残せる。経路 ① (llama.cpp の高水準 API) は早く出せるが、それらが置き換わる。間の道として、FrogNano をまず ① で出し、あとで ② に移す手もある。P0 のあとで決める。
 - ホスト DLL (windows/arm64) を CI でビルドし、GenieX のリリースの llama.cpp の SHA に固定する。
 - **ネイティブのファイルの同梱 (2026-12-13 に決定):** リリースのバイナリはイメージの後ろに zip を付ける (PE の overlay か ELF の末尾で、メモリにはマップされない)。中身はホストの DLL、DSP のファイル 6 つ (無変更)、bao の翻訳の代わりに QnnHtp.dll も入れるかもしれない。GitHub Actions が Authenticode 署名の前に付ける。署名がその後ろに付くので、読む側は PE の証明書テーブルから zip の終わりを知る。初めて使うときに SHA-256 ごとに `%LOCALAPPDATA%\bonsaiai\native\<sha256>\` へ取り出し (一時ファイルから rename)、DLL は purego で読み、そのフォルダーを `ADSP_LIBRARY_PATH` にする。
-- **開発:** go gettable はもう条件にしない (GitHub Actions がリリースをビルドする前にだけ意味があった)。`go install` と並べるスクリプトが同じファイルを SHA-256 で取ってくる (DSP のファイル 6 つは GenieX の SDK の zip から HTTP Range で。`internal/qnn/qairt` が QAIRT を取るのと同じ)。または環境変数でフォルダーを指す。
+- **出荷 (2026-12-16):** リリースのワークフローは、windows/arm64 のアーカイブの bonsaiaid.exe (モデルを動かすバイナリ) だけに zip を付ける (8 MB。`go run ./tools/ggml/bundle -append`)。
+  - 中身は GenieX v0.13.0 のビルド済みのホスト DLL で、CI ではビルドしない: ggml-base、ggml、それに ggml.dll がリンクする ggml-cpu、ggml-hexagon、ggml-opencl。DSP 側 (`libggml-htp-v73`〜`v85.so` と署名済みの `libggml-htp.cat`。無変更) と、GenieX (BSD-3-Clause) と llama.cpp (MIT) のライセンスも入れる。ライセンスは `internal/ggml` にも置き、アーカイブの `licenses/` に入る。
+  - SDK の zip はツールの中で SHA-256 に固定する。
+  - zip はコメントで見分ける。オフセットはファイルの中の位置なので、`archive/zip` がバイナリのまま読める。
+  - `ggml.Load("")` は `BONSAIAI_GGML_LIB` を使い、なければ自分の実行ファイルの後ろの zip、それもなければ隣の bonsaiaid の後ろの zip を使う。取り出し先はキャッシュのルート (`BONSAIAI_CACHE` がなければ `%LOCALAPPDATA%onsaiai`) の `native/<key>` で、key は各エントリーの名前、サイズ、CRC-32 の SHA-256。一時フォルダーに取り出してから rename し、2 つめのプロセスはそのフォルダーを使い回す。
+  - `ADSP_LIBRARY_PATH` は要らない: ggml-hexagon は自分のフォルダーの絶対パスで `.so` を開く。
+  - リリースはまだ Authenticode 署名していない。署名するときは zip を署名の前に置き、読む側は証明書テーブルから zip の終わりを知る。
+  - `chat.GGMLHere` はプロセスごとに一度ライブラリを読む。読めなければ QNN で動かす。ライブラリは Visual C++ ランタイム (MSVCP140.dll)、NPU ドライバーの libcdsprpc.dll、OpenCL.dll を必要とする。署名がないので、Smart App Control の強制モードでは止められることがある。
+- **開発:** go gettable はもう条件にしない (GitHub Actions がリリースをビルドする前にだけ意味があった)。`go run ./tools/ggml/bundle -dir DIR` が同じファイルを SDK の zip (SHA-256 を確かめる) からフォルダーに取り出す。それを `BONSAIAI_GGML_LIB` で指す。
 - macOS には使わない: codesign は後ろにデータの付いた Mach-O を通さない。署名のない DLL は Smart App Control の強制モードで止められることがあるので、CI でビルドするホストの DLL には署名する。
 - Go のバインディング (purego)、NPU 世代の判別 (v73〜v85 の選択)、バッファの管理、足りない演算の CPU への退避。
 
@@ -76,7 +84,7 @@ BonsaiAI のエンジン (Go)
   3. 作る: `models package MODEL/ggml-hexagon` (変換器の Python は `ironPython` と同じように探し、固定した llama.cpp のソースと `llama-quantize` は SHA-256 で取る)、エントリーのキーと `entry.json`、NAS への書き戻し。
   4. 出す: `bonsaiai-dev models hf` の行、カード、大きさ。models.yaml の hub の固定。
   5. 動かす: Qualcomm の `prepareEngine` はレシピが ggml を選ぶときパッケージを取る (手元、なければ取得元と hub から)、QNN のフックは飛ばす。models.yaml の Qualcomm のメモリと大きさはパッケージのもの。
-  6. ネイティブのファイル: リリースのバイナリの後ろの zip (ホストの DLL、DSP のファイル 6 つ)、開発用の取得スクリプト。
+  6. ネイティブのファイル: リリースの bonsaiaid.exe の後ろの zip (ホストの DLL、DSP のファイル、ライセンス)、開発用の `tools/ggml/bundle` (2026-12-16 に完了)。
 
 ### P3: モデルを波に分けて移す
 

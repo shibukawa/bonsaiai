@@ -13,7 +13,7 @@ CPU 内蔵の NPU を cgo なしで Go から使うためのコマンドです (
 | Linux / Windows (Intel Core Ultra) | Level Zero (OpenVINO IR) | 実装済み。実機で動かしたのは一部のモデルだけ |
 | Linux (AMD Ryzen AI) | amdxdna ioctl (IRON / mlir-aie の書き出し) | 実装済み。Ryzen AI 9 365 (Strix Point) で確認 |
 | Windows (AMD Ryzen AI) | XRT (xrtshim) | 実装済み。Windows では未検証 |
-| Windows on Arm (Qualcomm Snapdragon X) | QNN (フロントエンドは組み込み、NPU ドライバーのランタイム) | 実装済み。Snapdragon X2 Plus で確認: チャット、翻訳、画像生成、音声合成、書き起こし、画像認識 ([docs/design/qualcomm.md](docs/design/qualcomm.md)) |
+| Windows on Arm (Qualcomm Snapdragon X) | 多くのモデルは llama.cpp の ggml-hexagon (GenieX のライブラリ。リリースに同梱)、残りは QNN (フロントエンドは組み込み、NPU ドライバーのランタイム) | 実装済み。Snapdragon X2 Plus で確認: チャット、翻訳、画像生成、音声合成、書き起こし、画像認識 ([docs/design/qualcomm.md](docs/design/qualcomm.md)) |
 | WSL2 | なし | 非対応 (NPU が見えない) |
 
 ## 試す

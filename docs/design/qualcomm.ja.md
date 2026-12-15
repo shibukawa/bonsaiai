@@ -18,6 +18,8 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | NPU ドライバ | qcnspmcdm 30.0.220.11010。HTP は Hexagon NPU Runtime Driver (HNRD) 2.41 |
 | 窓口 | `QnnHtp.dll` 2.52 (QAIRT 2.52.0.261104)。Bao で `internal/qnn/qnnhtp` に訳して windows/arm64 にリンク (`noqnnbao` で外し `BONSAIAI_QNN_LIB` で指す) |
 | 呼び方 | QNN の C API を purego で (`internal/qnn`)。cgo なし |
+| ggml-hexagon | 多くのモデルは代わりに llama.cpp の Hexagon バックエンドで動く ([qualcomm-hexagon.ja.md](qualcomm-hexagon.ja.md))。GenieX v0.13.0 のライブラリをリリースの `bonsaiaid.exe` の後ろに zip で付け、初めて使うときに `%LOCALAPPDATA%onsaiai
+ative` に取り出す。Visual C++ ランタイム (MSVCP140.dll。[再頒布パッケージ](https://aka.ms/vs/17/release/vc_redist.arm64.exe)) が要る。なければ、または `BONSAIAI_DEV=ggml=off` なら、それらのモデルはこれまでどおり QNN で動く |
 | 試していない | Snapdragon X (V73)、Linux (HNRD は Windows だけ。Linux は QAIRT のランタイム一式と FastRPC と CDSP のファームウェアが要る) |
 
 - `QnnHtp.dll` の横に `QnnHtpV*Stub.dll` がなければ、HNRD (ドライバの `HTP\HtpUsrDrv.dll`) に切り替わる。だから標準のドライバだけで動く。デバイスを出すのは、ドライバストアに `HtpUsrDrv.dll` があるときだけ

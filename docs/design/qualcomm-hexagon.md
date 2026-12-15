@@ -43,7 +43,15 @@ model: GGUF, one package for all NPU generations (BonsaiAI's own conversions, on
 - Path ② (our own ggml graphs) keeps BonsaiAI's MTP drafting, prompt store and long-context handling. Path ① (llama.cpp's high-level API) ships sooner but replaces them. One middle path: FrogNano on ① first, then ②. To be decided after P0.
 - Build the host DLLs (windows/arm64) in CI, pinned to the GenieX release's llama.cpp SHA.
 - **Shipping the native files (decided 2026-12-13):** release binaries carry a zip appended after the image (the PE overlay or the ELF tail, never mapped into memory). It holds the host DLLs, the 6 DSP files unchanged, and possibly QnnHtp.dll in place of the bao translation. GitHub Actions appends it before Authenticode signing; the reader finds the zip's end from the PE certificate table, since the signature comes after it. At first use the files are extracted by SHA-256 to `%LOCALAPPDATA%\bonsaiai\native\<sha256>\` (temporary file, then rename), the DLLs are loaded with purego, and the folder becomes `ADSP_LIBRARY_PATH`.
-- **Development:** go gettable is no longer a requirement: it mattered only before GitHub Actions built the releases. A script beside `go install` fetches the same files by SHA-256 (the 6 DSP files out of GenieX's SDK zip by HTTP Range, the way `internal/qnn/qairt` takes QAIRT), or a folder is named in an environment variable.
+- **Shipped (2026-12-16):** the release workflow appends the zip to bonsaiaid.exe of the windows/arm64 archive only, the binary that runs the models (8 MB: `go run ./tools/ggml/bundle -append`).
+  - It holds GenieX v0.13.0's prebuilt host DLLs, not ones CI builds: ggml-base, ggml, and the ggml-cpu, ggml-hexagon and ggml-opencl that ggml.dll links. It also holds the DSP side (`libggml-htp-v73`…`v85.so` and the signed `libggml-htp.cat`, unchanged), and GenieX's (BSD-3-Clause) and llama.cpp's (MIT) licenses, which are also in `internal/ggml` for the archive's `licenses/`.
+  - The SDK zip is pinned by SHA-256 in the tool.
+  - The zip's comment marks it. Its offsets are the file's, so `archive/zip` reads it from the binary as it is.
+  - `ggml.Load("")` takes `BONSAIAI_GGML_LIB`, else the zip after its own executable, else after the bonsaiaid beside it. The folder is `native/<key>` under the cache root (`%LOCALAPPDATA%onsaiai` unless `BONSAIAI_CACHE`), the key being SHA-256 over the entries' names, sizes and CRC-32s. Files are extracted into a temporary folder that is then renamed, and a second process reuses the folder.
+  - `ADSP_LIBRARY_PATH` is not needed: ggml-hexagon opens the `.so` by the absolute path of its own folder.
+  - The releases are not Authenticode-signed yet. When they are, the zip must go before the signature, with the reader taking its end from the certificate table.
+  - `chat.GGMLHere` loads the libraries once a process. If they do not load, it falls back to QNN. They need the Visual C++ runtime (MSVCP140.dll), the NPU driver's libcdsprpc.dll and OpenCL.dll. They are unsigned, so Smart App Control in enforce mode may block them.
+- **Development:** go gettable is no longer a requirement: it mattered only before GitHub Actions built the releases. `go run ./tools/ggml/bundle -dir DIR` extracts the same files out of the SDK zip (SHA-256 checked) into a folder for `BONSAIAI_GGML_LIB`.
 - Not for macOS: codesign refuses Mach-O files with data after them. Unsigned DLLs may be blocked by Smart App Control in enforce mode, so CI signs the host DLLs it builds.
 - Go bindings (purego), NPU generation detection (choosing v73…v85), buffer management, CPU fallback for missing ops.
 
@@ -76,7 +84,7 @@ The graph is llama.cpp's own `qwen35` graph at the pinned commit (`src/models/qw
   3. Build: `models package MODEL/ggml-hexagon` (the converter's Python found like `ironPython`, the pinned llama.cpp source and `llama-quantize` fetched by SHA-256), the entry's key and `entry.json`, writeback to the NAS.
   4. Publish: `bonsaiai-dev models hf` rows, card, sizes; the hub pin in models.yaml.
   5. Run: `prepareEngine` on Qualcomm takes the package when the recipe picks ggml (here, else from the sources and the hub), the QNN hook skipped; models.yaml's Qualcomm memory and bytes the package's.
-  6. Native files: the release binaries' appended zip (host DLLs, the 6 DSP files), a fetch script for development.
+  6. Native files: the zip appended to the release's bonsaiaid.exe (host DLLs, DSP files, licenses), `tools/ggml/bundle` for development (done 2026-12-16).
 
 ### P3: moving models in waves
 

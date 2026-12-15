@@ -28,10 +28,12 @@ func TestQuantizeQ4_0(t *testing.T) {
 	}
 }
 
-// hexagon opens the first device of the Hexagon backend, or skips without the libraries.
+// hexagon opens the first device of the Hexagon backend, or skips without the libraries:
+// EnvDir's, or with BONSAIAI_TEST_GGML_BUNDLE=1 those appended to the test's binary
+// (go test -c, then go run ./tools/ggml/bundle -append on it).
 func hexagon(t *testing.T) (*Lib, Backend) {
 	t.Helper()
-	if os.Getenv(EnvDir) == "" {
+	if os.Getenv(EnvDir) == "" && os.Getenv("BONSAIAI_TEST_GGML_BUNDLE") == "" {
 		t.Skipf("%s not set", EnvDir)
 	}
 	l, err := Load("")
