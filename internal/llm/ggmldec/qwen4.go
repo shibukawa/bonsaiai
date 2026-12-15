@@ -185,7 +185,7 @@ type Qwen4 struct {
 	Stats Stats
 }
 
-// OpenQwen4 loads a qwen4exp GGUF onto a backend (HTP0: HTP1 and further sessions there are too),
+// OpenQwen4 loads a qwen4exp GGUF onto a backend (the first layers past Qwen4HTPBytes on the CPU),
 // with a cache of ctx positions. The token table and the n-gram table stay in the file (the host
 // reads their rows).
 func OpenQwen4(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Qwen4, error) {

@@ -87,7 +87,8 @@ Each wave: A/B against QNN (speed, memory, then quality), then switch the recipe
 | 1 | FrogNano-4B, LFM3-1.7B, Gemma 4 E2B, PLaMo 3 Translate (0.8B / 2B / 8B), d1-2B | llama.cpp knows the architectures and the kernels cover their ops |
 | 2 | gpt-oss-20b, PLaMo-Embedding-1B, SigLIP2, Whisper | check attention sinks (gpt-oss) and bidirectional attention (embedding) |
 | 3 | encoders of LFM3-VL / Audio / Omni and d1-Omni, Cohere Transcribe, RTMDet/RTMO, PP-OCR, image DiTs, depth models | missing ops (transposed convolution, GroupNorm, SIN/COS, HARDSWISH) need decomposing or the CPU |
-| none for now | Qwen4-35B-A3B (Qualcomm's own NPU numbers are no better), YuNet / swift-f0 / basic-pitch (too small to gain), bekko (CPU) | stay on QNN or the CPU |
+| 3 (2026-12-15) | Qwen4-35B-A3B on 32 GB and more (Q3_K experts, 6 layers on the CPU: the HTP session maps 16 GiB) | own graphs (ggmldec.Qwen4); below 32 GB QNN |
+| none for now | YuNet / swift-f0 / basic-pitch (too small to gain), bekko (CPU) | stay on QNN or the CPU |
 
 ### P4: operation
 
@@ -298,3 +299,25 @@ Each wave: A/B against QNN (speed, memory, then quality), then switch the recipe
 - **Convolution models** (RTMDet-tiny 21 ms, RTMO-s 30 ms, PP-OCRv6 small, Supertonic 3 at 10–13× real time): ggml's convolutions on the HTP (`ggml_conv_2d_direct`, `ggml_conv_2d_dw_direct`; kernels in F32 or F16 alike) ran at 97–165 GFLOPS for dense 3 x 3 and 1 x 1 layers of RTMDet-tiny's shapes (48–192 channels, 160² to 40²) and 13 GFLOPS for a depthwise 5 x 5 (2.4 ms a layer of 96 channels at 80²). RTMDet-tiny's 8 GFLOPs would take 65 ms and more against QNN's 21 ms for the whole model, so they stay QNN's programs.
 - **The image models' VAEs** (FLUX.2, FLUX.3, Anima, Ming): as an im2col and a matmul of q8_0 weights (`ggml_im2col` into F32: into F16 the matmul fails its VTCM sizing and aborts), a 3 x 3 layer ran at 484 GFLOPS with 512 channels at 128², 371 with 256 at 256², 237 with 128 at 512² (F16 weights 170). A decoder of FLUX's shape at 1024² (about 10 TFLOP) would take about 36 s against about 8 s of QNN's held programs, and the im2col of the 1024² layers alone 4.8 GB. They stay QNN's (the 8 aspect ratios their export compiles).
 - **Magenta RealTime 2 small:** QNN makes 10 s of music in 5.3 s (1.9× real time), 2.8 s of it SpectroStream's decoder, a convolution stack that would stay QNN's. The language model on ggml would save at most about 1 s; it stays QNN's.
+
+### P3 wave 3: Qwen4-35B-A3B on ggml, 32 GB and more (2026-12-15, Snapdragon X2 Plus)
+
+- **P0** (GenieX's bench, 512-token prompt and 64 generated): llama.cpp's `qwen4exp` with the experts in Q4_0 (unsloth's Q8_0 file, the experts turned into Q4_0 by ~/hexagon-p0/scripts/ggufmix; every unsloth UD quant has IQ4_XS or IQ3_S experts, which the HTP does not take). 24 layers on HTP0: 156 tokens/s of prompt, 20.3 generated; 32: 239 and 21.6; 36 did not load (`fastrpc_mmap`: "possibly out of IOVA space"). QNN's: 68–80 and 6.3–7.7 (docs/design/qualcomm.md 17).
+- **The graph** (`ggmldec.Qwen4`, BonsaiAI's own, as the other language models'):
+  - The 4 residual streams (hyper-connections) are mixed and injected with the HTP's own ops (`ggml_dsv4_hc_pre_gated`, `ggml_dsv4_hc_post`).
+  - The n-gram embedding at layer 1: its 16 rows a token are hashed on the host (llama.cpp's `llm_graph_input_qwen4exp_ple`) and read from the GGUF mapped into memory (`mappedTable`, the 11.5 GB table never loaded). `ReadAt` on one handle read the rows one after another on Windows (15–50 ms a token); mapped, they read in parallel (13).
+  - The 30 Gated DeltaNet layers are Qwen3.5's (`Q35.linear`) with its merged projections and a sigmoid output gate. The 10 gated attention layers are dense, which is exact up to the indexer's 2051 tokens and an approximation past them (the context is 8192).
+  - The 256 experts are a top-8 softmax, normalized, plus a shared expert gated by its sigmoid.
+- **The HTP session maps about 16 GiB in all** (weights, caches, the graphs' buffers). This holds even with DMA64's extended mappings of the weights, so only part of the model fits in one session:
+  - The experts in Q4_0 are 18.1 GB. With them in Q3_K (`ggmldec.WriteQwen4GGUF`: unsloth's Q8_0 read by ranges, each expert quantized by ggml's own `ggml_quantize_chunk` with unsloth's importance matrix), 13.4 GB of the layers fit: layers 6–39. The HTP repacks Q3_K larger than its file, and 14.6 GB failed.
+  - The first 6 layers run whole on the CPU, their Q4_0/Q8_0 matrices in its `CPU_REPACK` buffer type. That is one change of device a call. The experts alone on the CPU took two a layer, worse. A CPU layer takes about 4.5 ms, an HTP one 1.2.
+  - 8 CPU threads (the default's 4 doubled) thrashed beside the HTP's polling.
+  - Two virtual sessions (`GGML_HEXAGON_DEVICES=2`, layers split over HTP0 and HTP1) failed HTP1's `dspqueue_write` (0xe), and GenieX's bench used HTP0 alone.
+  - At load the scheduler is reserved for the largest graph (a micro-batch at the cache's end): a larger graph than before had grown its buffers (about 25 s on the HTP), and a cache too large for the mapping fails at load, not in a chat.
+- **Speed** (`TestQwen4Speed`, a 2048-token prompt, 128 generated, warm): 151–277 tokens/s of prompt, 18.8–20.0 generated (the machine 33–38 W while generating, 13–15 of them the CPU cluster's).
+- **A/B against QNN in chat** (`bonsaiai-chat`, one daemon each):
+  - Generation: 13.1 tok/s right after the load, 15.8–17.4 warm, against QNN's 10.7 (with its checks of drafts).
+  - A prompt of 2472 tokens: 18.9 s (131 tokens/s) against 145 s (17), the machine 0.60 kJ against 4.1 kJ.
+  - A 300-token answer: the machine 753 J against 647 J; the CPU's 6 layers draw more.
+  - The commit charge rose 20.9 GB against QNN's 19.3, so the recipe's `memory: 32`; below 32 GB stays QNN.
+- **Not yet:** checks of drafts (`CanCheck`: the n-gram window and the Gated DeltaNet layers would be replayed), the multi-token prediction layer, the indexer past 2051 tokens (the context is 8192 for now).

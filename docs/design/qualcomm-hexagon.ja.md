@@ -87,7 +87,8 @@ BonsaiAI のエンジン (Go)
 | 1 | FrogNano-4B、LFM3-1.7B、Gemma 4 E2B、PLaMo 3 Translate (0.8B / 2B / 8B)、d1-2B | llama.cpp がアーキテクチャを知っていて、カーネルが演算をまかなう |
 | 2 | gpt-oss-20b、PLaMo-Embedding-1B、SigLIP2、Whisper | attention sink (gpt-oss) と双方向の注意 (埋め込み) を確かめる |
 | 3 | LFM3-VL / Audio / Omni と d1-Omni のエンコーダ、Cohere Transcribe、RTMDet/RTMO、PP-OCR、画像の DiT、深度のモデル | 足りない演算 (転置畳み込み、GroupNorm、SIN/COS、HARDSWISH) は分解するか CPU で |
-| 当面なし | Qwen4-35B-A3B (Qualcomm 自身の NPU の数字が上回らない)、YuNet / swift-f0 / basic-pitch (小さすぎて得がない)、bekko (CPU) | QNN か CPU のまま |
+| 3 (2026-12-15) | 32 GB 以上の Qwen4-35B-A3B (専門家は Q3_K、6 層は CPU: HTP のセッションが割り当てられるのは 16 GiB まで) | 自前のグラフ (ggmldec.Qwen4)。32 GB 未満は QNN |
+| 当面なし | YuNet / swift-f0 / basic-pitch (小さすぎて得がない)、bekko (CPU) | QNN か CPU のまま |
 
 ### P4: 運用
 
@@ -473,3 +474,25 @@ BonsaiAI のエンジン (Go)
 - **畳み込みのモデル** (RTMDet-tiny 21 ミリ秒、RTMO-s 30 ミリ秒、PP-OCRv6 small、実時間の 10〜13 倍の Supertonic 3): HTP での ggml の畳み込み (`ggml_conv_2d_direct`、`ggml_conv_2d_dw_direct`。カーネルは F32 でも F16 でも同じ) は、RTMDet-tiny の形 (48〜192 チャンネル、160² から 40²) の密な 3 x 3 と 1 x 1 で 97〜165 GFLOPS、5 x 5 の depthwise で 13 GFLOPS (80² の 96 チャンネルで 1 層 2.4 ミリ秒) だった。RTMDet-tiny の 8 GFLOPs は 65 ミリ秒以上かかり、モデル全体で 21 ミリ秒の QNN に負けるので、QNN のプログラムのまま。
 - **画像のモデルの VAE** (FLUX.2、FLUX.3、Anima、Ming): im2col と q8_0 の重みの行列積で (`ggml_im2col` は F32 へ。F16 へだと行列積が VTCM の見積もりに失敗して止まる)、3 x 3 の層は 128² の 512 チャンネルで 484 GFLOPS、256² の 256 で 371、512² の 128 で 237 (F16 の重みは 170)。FLUX の形のデコーダーは 1024² で約 10 TFLOP なので約 36 秒かかり、保持した QNN のプログラムの約 8 秒に負ける。1024² の層の im2col だけで 4.8 GB。QNN のまま (エクスポートがコンパイルする 8 つのアスペクト比)。
 - **Magenta RealTime 2 small:** QNN で 10 秒の音楽を 5.3 秒 (実時間の 1.9 倍)。うち 2.8 秒は SpectroStream のデコーダーで、これは畳み込みなので QNN のまま。言語モデルを ggml にしても最大 1 秒ほどしか縮まないので、QNN のまま。
+
+### P3 の波 3: 32 GB 以上の Qwen4-35B-A3B を ggml で (2026-12-15、Snapdragon X2 Plus)
+
+- **P0** (GenieX のベンチ、512 トークンのプロンプトと 64 トークンの生成): llama.cpp の `qwen4exp`。専門家は Q4_0 (unsloth の Q8_0 の専門家を ~/hexagon-p0/scripts/ggufmix で Q4_0 に変換。unsloth の UD 量子化はどれも専門家に IQ4_XS か IQ3_S を含み、HTP はそれを扱えない)。HTP0 に 24 層でプロンプト 156 トークン/秒・生成 20.3、32 層で 239・21.6、36 層は載らなかった (`fastrpc_mmap`: 「possibly out of IOVA space」)。QNN は 68〜80・6.3〜7.7 (docs/design/qualcomm.ja.md 17)。
+- **グラフ** (`ggmldec.Qwen4`。ほかの言語モデルと同じく BonsaiAI 自前):
+  - 4 本の残差ストリーム (ハイパーコネクション) の混合と注入は HTP の演算 (`ggml_dsv4_hc_pre_gated`、`ggml_dsv4_hc_post`) で行う。
+  - 1 層目の n-gram 埋め込み: 1 トークン 16 行の位置はホストでハッシュし (llama.cpp の `llm_graph_input_qwen4exp_ple`)、メモリーにマップした GGUF から読む (`mappedTable`。11.5 GB の表は読み込まない)。Windows では 1 つのハンドルの `ReadAt` が行を 1 つずつ読み (1 トークン 15〜50 ミリ秒)、マップすると並列に読める (13 ミリ秒)。
+  - 30 の Gated DeltaNet 層は Qwen3.5 のもの (`Q35.linear`) で、射影をまとめ、出力ゲートは sigmoid。10 のゲートつき注意層は密: インデクサーの 2051 トークンまでは同じで、それを超えると近似 (文脈は 8192)。
+  - 256 の専門家は上位 8 本の softmax を正規化し、sigmoid のゲートをかけた共有専門家を足す。
+- **HTP のセッションが割り当てられるのは全部で約 16 GiB** (重み、キャッシュ、グラフのバッファー)。重みが DMA64 の拡張マッピングでも同じなので、1 セッションにはモデルの一部しか載らない:
+  - 専門家を Q4_0 にすると 18.1 GB。Q3_K にすると (`ggmldec.WriteQwen4GGUF`: unsloth の Q8_0 を範囲取得し、専門家ごとに ggml の `ggml_quantize_chunk` と unsloth の importance matrix で量子化)、層 6〜39 の 13.4 GB が載る。HTP は Q3_K をファイルより大きく再配置し、14.6 GB は失敗した。
+  - 最初の 6 層は丸ごと CPU で動かし、その Q4_0/Q8_0 の行列は CPU の `CPU_REPACK` バッファー型に置く。1 回の呼び出しでデバイスの切り替えは 1 回。専門家だけを CPU にすると 1 層に 2 回で、遅かった。CPU の 1 層は約 4.5 ミリ秒、HTP は 1.2 ミリ秒。
+  - CPU のスレッドを 8 (既定 4 の倍) にすると、HTP のポーリングとぶつかって極端に遅くなった。
+  - 2 つの仮想セッション (`GGML_HEXAGON_DEVICES=2`、HTP0 と HTP1 に層を分ける) は HTP1 の `dspqueue_write` が失敗し (0xe)、GenieX のベンチも HTP0 だけを使った。
+  - 読み込み時に、最大のグラフ (キャッシュの末尾のマイクロバッチ) でスケジューラーを予約する。それまでより大きなグラフはバッファーを広げていて (HTP で約 25 秒)、マッピングに入らない大きさのキャッシュはチャット中ではなく読み込み時に失敗するようになる。
+- **速度** (`TestQwen4Speed`、2048 トークンのプロンプトと 128 トークンの生成、温まった状態): プロンプト 151〜277 トークン/秒、生成 18.8〜20.0 (生成中の機械全体は 33〜38 W、うち CPU クラスター 13〜15 W)。
+- **チャットでの QNN との A/B** (`bonsaiai-chat`、それぞれのデーモン):
+  - 生成: 読み込み直後 13.1 tok/s、温まると 15.8〜17.4。QNN は 10.7 (下書きの検証つき)。
+  - 2472 トークンのプロンプト: 18.9 秒 (131 トークン/秒) と 145 秒 (17)。機械全体 0.60 kJ と 4.1 kJ。
+  - 300 トークンの回答: 機械全体 753 J と 647 J。CPU の 6 層の分だけ多い。
+  - コミットの増え方は 20.9 GB と QNN の 19.3 GB なので、レシピに `memory: 32`。32 GB 未満は QNN のまま。
+- **まだのもの:** 下書きの検証 (`CanCheck`: n-gram の窓と Gated DeltaNet 層をやり直す必要がある)、MTP 層、2051 トークンを超えるインデクサー (文脈は当面 8192)。

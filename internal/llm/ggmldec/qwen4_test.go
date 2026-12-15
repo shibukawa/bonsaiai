@@ -2,6 +2,7 @@ package ggmldec
 
 import (
 	"strings"
+	"time"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/ggml"
@@ -54,4 +55,20 @@ func TestQwen4Speed(t *testing.T) {
 		t.Logf("%s; %d layers on the CPU (%s)", q.Placement, q.CPULayers, q.CPUBufferType)
 	}
 	speed(t, m, envInt("QWEN4_PROMPT", 2048), 128, 2)
+}
+
+// TestQwen4Shapes times calls of new shapes (a prompt's length, the cache's next 256 positions)
+// against the same shape again.
+func TestQwen4Shapes(t *testing.T) {
+	m, _ := qwen4(t, "", 8192)
+	q := m.(*Qwen4)
+	for _, n := range []int{42, 37, 42, 1, 1} {
+		q.Stats = Stats{}
+		t0 := time.Now()
+		if _, err := q.Forward(make([]int32, n), false); err != nil {
+			t.Fatal(err)
+		}
+		st := q.Stats
+		t.Logf("%d rows at %d: %v (build %v alloc %v compute %v)", n, q.Pos()-n, time.Since(t0).Round(time.Millisecond), st.Build, st.Alloc, st.Compute)
+	}
 }
