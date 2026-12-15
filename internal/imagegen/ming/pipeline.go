@@ -41,6 +41,9 @@ type NEPipeline struct {
 	// qnn, for an export for Qualcomm's Hexagon NPU (qnn.go), names its programs: a function a
 	// program, the DiT's groups over fixed rows
 	qnn *QNNInfo
+	// ggml, when set, runs the DiT on ggml's graphs (ggml.go, NEModel.UseGGML) in place of the
+	// export's programs of it
+	ggml *ditGGML
 }
 
 // OpenImage opens the export dir of ConvertImage for Ming-Image's folder root, on dev (nil: the
@@ -244,6 +247,13 @@ func (p *NEPipeline) GenerateEdit(ctx context.Context, cond NECond, w, h int, no
 		mods[i] = te.mods(c, 1-sig[i])
 	}
 	te = nil
+	if p.ggml != nil {
+		lat, err := p.generateGGML(cond, c, capLen, mods, noise, refPatches, sig, step)
+		if err == nil {
+			p.logf("generated in %.1f s", time.Since(t0).Seconds())
+		}
+		return lat, err
+	}
 	// the caption once
 	ccos, csin := mil.CaptionRope(c, capLen)
 	kb := mil.KeyBias(c, capLen)

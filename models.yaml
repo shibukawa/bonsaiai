@@ -1859,6 +1859,10 @@ models:
     # (memwatch, 2026-11-30): text to image 4.94 GB at 512 x 512 and 5.03 GB at 1024 x 1024, an
     # edit 4.71 and 4.83 GB (3.6-3.8 GB of it the Neural Engine: two DiT groups held); Ling's
     # experts are mapped besides (8.1 GB of page cache, not counted)
+    # Qualcomm: QNN's programs (a machine of less than 32 GB). From 32 GB the DiT runs on ggml's
+    # graphs (model-recipes.yaml qualcomm.ggml): the system's commit charge rose 9.1 GB at 1024 x
+    # 1024 (a Snapdragon X2 Plus, 2026-12-15), the ggml-hexagon package's 6.4 GB downloaded beside
+    # the QNN package (Ling's, the connector's, the vision tower's and the VAE's programs)
     memory: {amd: 1.5, apple: 5.1, qualcomm: 6.4}
     # AMD: one export of the eight sizes of internal/imagegen/aspect (tools/amd/iron_ming_dit.py),
     # the text encoder (Ling, iron_bailing.py) in text/

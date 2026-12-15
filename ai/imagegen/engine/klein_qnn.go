@@ -16,6 +16,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
@@ -114,8 +115,8 @@ func openQNN(ctx context.Context, e airole.LoadEnv) (*bonsaiai.Device, error) {
 	return bonsaiai.Open(ctx, opts...)
 }
 
-// qnnExport reports whether dir is an export for the Hexagon NPU (FLUX.2 klein's, Anima's or
-// FLUX.3 klein's).
+// qnnExport reports whether dir is an export for the Hexagon NPU (FLUX.2 klein's, Anima's, FLUX.3
+// klein's or Ming-Image's).
 func qnnExport(dir string) bool {
 	if m, err := flux2klein.ReadProgramManifest(dir); err == nil {
 		return m.Backend == llm.BackendQNN
@@ -125,6 +126,9 @@ func qnnExport(dir string) bool {
 	}
 	if m, err := flux3klein.ReadProgramManifest(dir); err == nil {
 		return m.Backend == llm.BackendQNN
+	}
+	if _, qnn, err := ming.ReadQNNInfo(filepath.Join(dir, ming.ImageDir)); err == nil {
+		return qnn
 	}
 	return false
 }
