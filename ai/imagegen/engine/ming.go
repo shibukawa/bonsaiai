@@ -278,6 +278,11 @@ func loadMingNE(ctx context.Context, g *generator, f airole.Files, e airole.Load
 		return nil, err
 	}
 	m.Logf = logfOf(g.log)
+	if gg := f.Path("ggml"); gg != "" {
+		if err := m.UseGGML(ctx, gg); err != nil {
+			return nil, err
+		}
+	}
 	switch v := setting(g.model, imagegen.SettingDitAhead, "on"); v {
 	case "on":
 	case "off": // one of the DiT's groups held at a time: less memory, slower steps
@@ -378,4 +383,4 @@ func (x *mingNEFam) drawSteps(ctx context.Context, r *run, steps int, sig []floa
 	return nil
 }
 
-func (x *mingNEFam) close() error { return nil }
+func (x *mingNEFam) close() error { return x.m.Close() }
