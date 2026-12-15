@@ -354,17 +354,7 @@ func (m *Flux2) Text(first, count int, x, kbias []float32) ([]float32, error) {
 	if err != nil {
 		return nil, err
 	}
-	mask := make([]uint16, n*n)
-	ninf := ggml.F32ToF16(float32(math.Inf(-1)))
-	for q := range n {
-		for k := range n {
-			v := ninf
-			if k <= q {
-				v = ggml.F32ToF16(kbias[k])
-			}
-			mask[q*n+k] = v
-		}
-	}
+	mask := textMask(kbias)
 	pos := make([]int32, n)
 	for i := range pos {
 		pos[i] = int32(i)
@@ -380,32 +370,69 @@ func (m *Flux2) Text(first, count int, x, kbias []float32) ([]float32, error) {
 func (m *Flux2) buildText(g *flux2Graph, first, count, rows int) ggml.Tensor {
 	cfg, c := m.Cfg, g.c
 	n := int64(rows)
-	hd, nh, nkv := int64(cfg.TextHeadDim), int64(cfg.TextHeads), int64(cfg.TextKVHeads)
-	eps := float32(cfg.TextEps)
 	g.x = c.Input(c.New2D(ggml.F32, int64(cfg.TextHidden), n))
 	g.mask = c.Input(c.New2D(ggml.F16, n, n))
 	g.pos = c.Input(c.New1D(ggml.I32, n))
-	rope := ggml.Rope{Dims: cfg.TextHeadDim, Mode: ggml.RopeNeoX, FreqBase: float32(cfg.TextTheta), FreqScale: 1, AttnFactor: 1}
-	x := g.x
+	q := qwenText{prefix: "text.model.layers.%d.", headDim: cfg.TextHeadDim, heads: cfg.TextHeads, kvHeads: cfg.TextKVHeads,
+		theta: cfg.TextTheta, eps: cfg.TextEps, scale: Flux2TextScale}
+	return qwenLayers(c, m.wt, q, g.x, g.mask, g.pos, first, count, n)
+}
+
+// qwenText is the shape of Qwen3's layers a picture model's text encoder runs (FLUX.2 klein's
+// Qwen3-4B, FLUX.3 klein's Qwen3-VL's language model).
+type qwenText struct {
+	prefix                  string // a layer's names, with its index's %d
+	headDim, heads, kvHeads int
+	theta, eps              float64
+	// scale divides the residual stream (Flux2TextScale): the projections into it take their
+	// inputs divided by it
+	scale float32
+}
+
+// qwenLayers is Qwen3's layers first..first+count-1 over x (hidden, n), the residual stream divided
+// by q.scale, with mask (the keys' biases, F16 n x n) and pos (each row's position, NeoX rope);
+// out the residual stream after them (no final norm).
+func qwenLayers(c *ggml.Ctx, wt func(string) ggml.Tensor, q qwenText, x, mask, pos ggml.Tensor, first, count int, n int64) ggml.Tensor {
+	hd, nh, nkv := int64(q.headDim), int64(q.heads), int64(q.kvHeads)
+	eps := float32(q.eps)
+	rope := ggml.Rope{Dims: q.headDim, Mode: ggml.RopeNeoX, FreqBase: float32(q.theta), FreqScale: 1, AttnFactor: 1}
 	for il := first; il < first+count; il++ {
-		p := fmt.Sprintf("text.model.layers.%d.", il)
-		w := func(name string) ggml.Tensor { return m.wt(p + name + ".weight") }
+		p := fmt.Sprintf(q.prefix, il)
+		w := func(name string) ggml.Tensor { return wt(p + name + ".weight") }
 		h := c.Mul(c.RMSNorm(x, eps), w("input_layernorm"))
 		proj := func(name string, heads int64, norm string) ggml.Tensor {
 			y := c.Reshape3D(c.MulMat(w("self_attn."+name), h), hd, heads, n)
 			if norm != "" {
-				y = c.RopeExt(c.Mul(c.RMSNorm(y, eps), w("self_attn."+norm)), g.pos, nil, &rope)
+				y = c.RopeExt(c.Mul(c.RMSNorm(y, eps), w("self_attn."+norm)), pos, nil, &rope)
 			}
 			return y
 		}
-		q, k, v := proj("q_proj", nh, "q_norm"), proj("k_proj", nkv, "k_norm"), proj("v_proj", nkv, "")
+		qq, k, v := proj("q_proj", nh, "q_norm"), proj("k_proj", nkv, "k_norm"), proj("v_proj", nkv, "")
 		perm := func(t ggml.Tensor) ggml.Tensor { return c.Permute(t, 0, 2, 1, 3) }
-		o := c.FlashAttn(perm(q), perm(c.Cast(k, ggml.F16)), perm(c.Cast(v, ggml.F16)), g.mask, float32(1/math.Sqrt(float64(hd))))
-		x = c.Add(x, c.MulMat(w("self_attn.o_proj"), c.Scale(c.Reshape2D(o, hd*nh, n), 1.0/Flux2TextScale)))
+		o := c.FlashAttn(perm(qq), perm(c.Cast(k, ggml.F16)), perm(c.Cast(v, ggml.F16)), mask, float32(1/math.Sqrt(float64(hd))))
+		x = c.Add(x, c.MulMat(w("self_attn.o_proj"), c.Scale(c.Reshape2D(o, hd*nh, n), 1/q.scale)))
 		h = c.Mul(c.RMSNorm(x, eps), w("post_attention_layernorm"))
-		x = c.Add(x, c.MulMat(w("mlp.down_proj"), c.Scale(c.SwiGLU(c.MulMat(w("mlp.gate_proj"), h), c.MulMat(w("mlp.up_proj"), h)), 1.0/Flux2TextScale)))
+		x = c.Add(x, c.MulMat(w("mlp.down_proj"), c.Scale(c.SwiGLU(c.MulMat(w("mlp.gate_proj"), h), c.MulMat(w("mlp.up_proj"), h)), 1/q.scale)))
 	}
 	return x
+}
+
+// textMask is the text's keys' biases for flash attention (F16, rows x rows): the prompt's rows
+// attend causally, every row to no pad (kbias: 0 for a prompt's key, -10000 for a pad's).
+func textMask(kbias []float32) []uint16 {
+	n := len(kbias)
+	mask := make([]uint16, n*n)
+	ninf := ggml.F32ToF16(float32(math.Inf(-1)))
+	for q := range n {
+		for k := range n {
+			v := ninf
+			if k <= q {
+				v = ggml.F32ToF16(kbias[k])
+			}
+			mask[q*n+k] = v
+		}
+	}
+	return mask
 }
 
 // Ctx is context_embedder of the text's rows: x (rows x Context, the taps' hidden states side by

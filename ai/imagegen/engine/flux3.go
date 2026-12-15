@@ -80,12 +80,15 @@ func flux3Setup(e airole.PrepareEnv) (flux3klein.Setup, error) {
 type flux3 struct {
 	g   *generator
 	dir string
-	p   *flux3klein.Pipeline
-	at  image.Point
+	// ggml is the ggml-hexagon package of the text encoder and the DiT (the export's VAE), "" for
+	// none (flux3klein.OpenGGML)
+	ggml string
+	p    *flux3klein.Pipeline
+	at   image.Point
 }
 
 func loadFlux3(ctx context.Context, g *generator, f airole.Files, e airole.LoadEnv) (family, error) {
-	x := &flux3{g: g, dir: f.Path("export")}
+	x := &flux3{g: g, dir: f.Path("export"), ggml: f.Path("ggml")}
 	var err error
 	g.amd = flux3klein.IsIronExport(x.dir)
 	if g.amd {
@@ -148,7 +151,13 @@ func (x *flux3) open(ctx context.Context, size image.Point) (*flux3klein.Pipelin
 		x.p = nil
 	}
 	t0 := time.Now()
-	p, err := flux3klein.Open(chat.WithModel(ctx, x.g.model), x.g.dev, x.dir, size.X, size.Y, x.g.log)
+	var p *flux3klein.Pipeline
+	var err error
+	if x.ggml != "" {
+		p, err = flux3klein.OpenGGML(chat.WithModel(ctx, x.g.model), x.g.dev, x.dir, x.ggml, size.X, size.Y, x.g.log)
+	} else {
+		p, err = flux3klein.Open(chat.WithModel(ctx, x.g.model), x.g.dev, x.dir, size.X, size.Y, x.g.log)
+	}
 	if err != nil {
 		return nil, err
 	}

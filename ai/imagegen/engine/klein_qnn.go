@@ -15,6 +15,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
@@ -113,12 +114,16 @@ func openQNN(ctx context.Context, e airole.LoadEnv) (*bonsaiai.Device, error) {
 	return bonsaiai.Open(ctx, opts...)
 }
 
-// qnnExport reports whether dir is an export for the Hexagon NPU (FLUX.2 klein's or Anima's).
+// qnnExport reports whether dir is an export for the Hexagon NPU (FLUX.2 klein's, Anima's or
+// FLUX.3 klein's).
 func qnnExport(dir string) bool {
 	if m, err := flux2klein.ReadProgramManifest(dir); err == nil {
 		return m.Backend == llm.BackendQNN
 	}
 	if m, err := anima.ReadProgramManifest(dir); err == nil {
+		return m.Backend == llm.BackendQNN
+	}
+	if m, err := flux3klein.ReadProgramManifest(dir); err == nil {
 		return m.Backend == llm.BackendQNN
 	}
 	return false

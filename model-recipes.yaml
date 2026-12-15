@@ -1288,7 +1288,7 @@ models:
       prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", "!internal/imagegen/flux3klein/qnn.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
+      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", "!internal/imagegen/flux3klein/qnn.go", "!internal/imagegen/flux3klein/ggml.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
       # lut8: Qwen3-VL's attention sinks came out NaN at int8 on the Neural Engine, and per-row
       # int8 overflows on large outputs; a program: 4 of Qwen3-VL's layers (0.4 GB at 8 bits), 5
       # single blocks (0.6 GB)
@@ -1316,6 +1316,11 @@ models:
     # Qualcomm's Hexagon NPU (converted on the machine, flux3klein.ConvertQNN): Core ML packages
     # that qnnlower lowers as they load; text to image only, as on the others
     qualcomm:
+      # Qwen3-VL's layers, context_embedder and the DiT on ggml's graphs BonsaiAI builds
+      # (docs/design/qualcomm-hexagon.md, ggmldec.Flux3, flux3klein.OpenGGML), the VAE QNN's
+      # programs of the package below, on machines of 32 GB and more (as FLUX.2 klein's); else that
+      # package alone. 1: Q8_0, written by ggmldec.WriteFlux3GGUF
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, memory: 32}
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
