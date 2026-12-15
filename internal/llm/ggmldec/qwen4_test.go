@@ -2,8 +2,8 @@ package ggmldec
 
 import (
 	"strings"
-	"time"
 	"testing"
+	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/ggml"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
@@ -216,4 +216,72 @@ func TestQwen4DraftCost(t *testing.T) {
 		return q.Commit(2)
 	})
 	timeIt("a draft", func() error { _, err := q.Draft(nil, 1); return err })
+}
+
+// qwen4Long is a prompt of about n tokens: a fact, then filler, then the question about it.
+func qwen4Long(tok *tokenizer.Tokenizer, n int) []int32 {
+	fact := "Remember this: the password of the blue door is PELICAN-7342. "
+	filler := "The quick brown fox jumps over the lazy dog while the river flows past the old mill. "
+	body := fact
+	for len(tok.Encode(body)) < n-60 {
+		body += filler
+	}
+	return tok.Encode(qwen4Prompt(body + "\nWhat is the password of the blue door? Answer with the password alone."))
+}
+
+// TestQwen4SparseDense reads a prompt within the dense context with the indexer forced on and
+// off: it keeps every key, so the logits are the same.
+func TestQwen4SparseDense(t *testing.T) {
+	m, tok := qwen4(t, "", 4096)
+	q := m.(*Qwen4)
+	prompt := qwen4Long(tok, 1900)
+	dense, err := q.Forward(prompt, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Reset()
+	qwen4ForceSparse = true
+	defer func() { qwen4ForceSparse = false }()
+	q.last = nil
+	sparse, err := q.Forward(prompt, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := klDiv(dense, sparse)
+	t.Logf("%d tokens: KL(dense || indexer) %.6f, argmax %d / %d", len(prompt), k, argmax(dense), argmax(sparse))
+	if argmax(dense) != argmax(sparse) || k > 1e-3 {
+		t.Errorf("the indexer within the dense context differs (KL %.5f)", k)
+	}
+}
+
+// TestQwen4Long reads a prompt past the dense context (QWEN4_LONG tokens) and asks for a fact
+// from its start: the answer, and the speed.
+func TestQwen4Long(t *testing.T) {
+	m, tok := qwen4(t, "", envInt("QWEN4_CTX", 32768))
+	q := m.(*Qwen4)
+	t.Logf("%s; %d layers on the CPU", q.Placement, q.CPULayers)
+	prompt := qwen4Long(tok, envInt("QWEN4_LONG", 8000))
+	stop := func(x int32) bool { return tok.Decode([]int32{x}, false) == "<|im_end|>" }
+	t0 := time.Now()
+	lg, err := q.Forward(prompt, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	took := time.Since(t0)
+	var gen []int32
+	next := argmax(lg)
+	t1 := time.Now()
+	for len(gen) < 24 && !stop(next) {
+		gen = append(gen, next)
+		if lg, err = q.Forward([]int32{next}, false); err != nil {
+			t.Fatal(err)
+		}
+		next = argmax(lg)
+	}
+	ans := tok.Decode(gen, false)
+	t.Logf("%d tokens in %v (%.0f tokens/s); %q at %.1f tokens/s", len(prompt), took.Round(time.Millisecond),
+		float64(len(prompt))/took.Seconds(), ans, float64(len(gen))/time.Since(t1).Seconds())
+	if !strings.Contains(ans, "PELICAN-7342") {
+		t.Errorf("the answer %q has not the password", ans)
+	}
 }

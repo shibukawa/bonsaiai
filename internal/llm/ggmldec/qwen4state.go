@@ -33,43 +33,68 @@ func (m *Qwen4) Context() int { return m.ctx }
 
 func (m *Qwen4) kvRow() int { return int(m.l.RowSize(ggml.F16, int64(m.Cfg.HeadDim*m.Cfg.KVHeads))) }
 
-// RowBytes is a position's keys and values: each attention layer's K then V, in f16.
-func (m *Qwen4) RowBytes() int { return 2 * len(m.attnLayers()) * m.kvRow() }
+func (m *Qwen4) idxRow() int { return int(m.l.RowSize(ggml.F16, int64(m.Cfg.IdxDim))) }
+
+// rowPart is a cache a position's row is in, and the row's bytes.
+type rowPart struct {
+	t    ggml.Tensor
+	size int
+}
+
+// rowParts are a position's parts of the caches, in RowBytes's order: each attention layer's K,
+// V and the indexer's raw key.
+func (m *Qwen4) rowParts() []rowPart {
+	var ps []rowPart
+	for _, il := range m.attnLayers() {
+		ps = append(ps, rowPart{m.kc[il], m.kvRow()}, rowPart{m.vc[il], m.kvRow()}, rowPart{m.kidx[il], m.idxRow()})
+	}
+	return ps
+}
+
+// RowBytes is a position's keys and values: each attention layer's K, V and the indexer's raw
+// key, in f16.
+func (m *Qwen4) RowBytes() int {
+	n := 0
+	for _, p := range m.rowParts() {
+		n += p.size
+	}
+	return n
+}
 
 // ExportRows copies positions [from, to) of the caches.
 func (m *Qwen4) ExportRows(from, to int) ([]byte, error) {
 	if from < 0 || to > m.pos || from > to {
 		return nil, fmt.Errorf("ggmldec: rows %d to %d of %d", from, to, m.pos)
 	}
-	n, kr, rb := to-from, m.kvRow(), m.RowBytes()
+	n, rb := to-from, m.RowBytes()
 	out := make([]byte, n*rb)
-	buf := make([]byte, n*kr)
-	for li, il := range m.attnLayers() {
-		for j, t := range []ggml.Tensor{m.kc[il], m.vc[il]} {
-			ggml.GetAt(m.l, t, uintptr(from*kr), buf)
-			for p := range n {
-				copy(out[p*rb+(2*li+j)*kr:], buf[p*kr:(p+1)*kr])
-			}
+	off := 0
+	for _, pt := range m.rowParts() {
+		buf := make([]byte, n*pt.size)
+		ggml.GetAt(m.l, pt.t, uintptr(from*pt.size), buf)
+		for p := range n {
+			copy(out[p*rb+off:], buf[p*pt.size:(p+1)*pt.size])
 		}
+		off += pt.size
 	}
 	return out, nil
 }
 
 // ImportRows writes rows (ExportRows's) at positions from on.
 func (m *Qwen4) ImportRows(from int, rows []byte) error {
-	rb, kr := m.RowBytes(), m.kvRow()
+	rb := m.RowBytes()
 	if len(rows)%rb != 0 || from < 0 || from+len(rows)/rb > m.ctx {
 		return fmt.Errorf("ggmldec: %d bytes of rows at %d", len(rows), from)
 	}
 	n := len(rows) / rb
-	buf := make([]byte, n*kr)
-	for li, il := range m.attnLayers() {
-		for j, t := range []ggml.Tensor{m.kc[il], m.vc[il]} {
-			for p := range n {
-				copy(buf[p*kr:(p+1)*kr], rows[p*rb+(2*li+j)*kr:])
-			}
-			ggml.SetAt(m.l, t, uintptr(from*kr), buf)
+	off := 0
+	for _, pt := range m.rowParts() {
+		buf := make([]byte, n*pt.size)
+		for p := range n {
+			copy(buf[p*pt.size:(p+1)*pt.size], rows[p*rb+off:])
 		}
+		ggml.SetAt(m.l, pt.t, uintptr(from*pt.size), buf)
+		off += pt.size
 	}
 	return nil
 }
