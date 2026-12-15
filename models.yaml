@@ -165,6 +165,7 @@ models:
         qnn-v73: c147545efa2d70fda603ff0fdb2549466402b229
         qnn-v81: c147545efa2d70fda603ff0fdb2549466402b229
         amd-xdna1: 67f4ba1d9eb4b50d32cf1d48d1460868ff7dbbde
+        ggml-hexagon: c53f92011687971a1f4a459a15e298145ea99ada
     exports:
       amd-xdna2:
         LFM3-1.7B.amd-npu2-q4: v6 sha256:a718e7ab21acaf071705bb700ad8c208eae40743384b4a9228e869299198a302
@@ -214,6 +215,7 @@ models:
         apple: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
         qnn-v73: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
         qnn-v81: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
+        ggml-hexagon: e0eb91a68d60188655a40e995a1197cc6b514a52
     exports:
       coreai:
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
@@ -248,6 +250,7 @@ models:
         apple: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
         qnn-v73: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
         qnn-v81: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
+        ggml-hexagon: 51d63ccc17854f8d2872d727d8d62a49cd464ed6
     exports:
       coreai:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:5877f67a6d6585f2d85fe4d8fd86113d260ae5cdd72dd671146c3ee4039af331
@@ -281,6 +284,7 @@ models:
         apple: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
         qnn-v73: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
         qnn-v81: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
+        ggml-hexagon: b7e4340e28bb578e0a8950b0ec78aa5730b373d5
     exports:
       coreai:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:7b62257401b61e8c4ababdc6d43953a698b14eb77d219d7cbafe09b3be67efdf
@@ -316,6 +320,7 @@ models:
         apple: f528589cd7a5862fe0e42b539aa0a1a24f755266
         qnn-v73: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
         qnn-v81: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
+        ggml-hexagon: b6a38003576a807a66cd281a4be68b99e6438151
     exports:
       amd-xdna2:
         gemma-4-E2B-it.amd-npu2-q4: v6 sha256:e9ef5e766556e727ccdd71d6dd4b5053dedaf11f17040b2587446f54153bbcff
@@ -349,6 +354,7 @@ models:
       bonsaiai/gpt-oss-20b:
         amd-xdna2: fde9c798208aad416075f6eaf4b87e8f3672f182
         apple: afb66c8d5b7a7cc87451e19a663c90c761743c1e
+        ggml-hexagon: 24d723cb010dd5fbf7207c6f2b48308f68e60a41
     exports:
       amd-xdna2:
         gpt-oss-20b.amd-npu2: v6 sha256:250161057a6d54a68b1895df366cffee23698cdc48b494a31ee3b5adcdd4992e
@@ -469,6 +475,7 @@ models:
         apple: 5131106d43c71fa1992528b36fe246f14c6c074c
         qnn-v73: 4c1a83e15dbbee298752c3c1005bb125704bc07f
         qnn-v81: 4c1a83e15dbbee298752c3c1005bb125704bc07f
+        ggml-hexagon: 371dbf3f581858eb20236e6198bb6e64feb6abac
     exports:
       amd-xdna2:
         Qwen4-35B-A3B.amd-npu2-q4: v4 sha256:09b551d7cde2ecef1f91b8c210bfd98b8e5cf1fa1681c2a99cd2acd7fe3bbb71
@@ -538,7 +545,7 @@ models:
         apple: 00e3a1494c93167c057f029c01c97a947e1430b7
         qnn-v73: 413478ef48c5289d26012e0aae9656670de62e62
         qnn-v81: 413478ef48c5289d26012e0aae9656670de62e62
-        ggml-hexagon: 8b650054c43ff0216f47b22d34e787ff309bea2e
+        ggml-hexagon: 814cc09a45eca594aef15777c10be1b20b0d3648
     exports:
       coreai:
         chat/M1: qwen35-r2-lut6-mlp.gate_proj.lut4-mlp.up_proj.lut4-embed_tokens.lut6r-h-rot-p8192-c262144-sr-q8.coreai/v1 sha256:da0de8a1535b351f6cf15bbebf9b69e833a4d36fc66487f8eecb99afe7960ffb
@@ -610,6 +617,7 @@ models:
         apple: 6d9bace5d1edeeae9baead706c2f9dee6c949df1
         qnn-v73: 6d9bace5d1edeeae9baead706c2f9dee6c949df1
         qnn-v81: 6d9bace5d1edeeae9baead706c2f9dee6c949df1
+        ggml-hexagon: e87bd5616cc691be8296eee71c67ffc4e038fab3
     exports:
       coreai:
         chat/M1: plamo3-r1-lut4-p8192-c512-q8-c262144-q8.coreai/v5 sha256:818e2b084488025e3b13b2c04da799b53d9f7ea0a494faa7b8178d5be749aadf
@@ -648,6 +656,7 @@ models:
         apple: 201720d5a3f1722f747ca993bccad735d7c7aacf
         qnn-v73: 201720d5a3f1722f747ca993bccad735d7c7aacf
         qnn-v81: 201720d5a3f1722f747ca993bccad735d7c7aacf
+        ggml-hexagon: e06d63f0365292b1ed06286fe793d3ec4beff51d
     exports:
       coreai:
         chat/M1: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:b3458cc07bb54f9c1ac1f72ba951c9c43336505f5e07f7861c831c497b9c8342
@@ -682,6 +691,7 @@ models:
         apple: f45353a72c5cf49236baff1bf6a2e648a3a71182
         qnn-v73: f45353a72c5cf49236baff1bf6a2e648a3a71182
         qnn-v81: f45353a72c5cf49236baff1bf6a2e648a3a71182
+        ggml-hexagon: 91facf3b235185faff94baea5796be7c300d30b9
     exports:
       coreai:
         chat/M1: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:6f2343d29fe31d15adf2bb1ddde45eb33d479d1d1bf5a47fa9462b14497f95c3
@@ -713,6 +723,7 @@ models:
         apple: 93908b1e9161b05d6bafd94420f6ab072f137eaf
         qnn-v73: 2d0b9db19d1a140be2b479ab5b22e7683b0aa856
         qnn-v81: 2d0b9db19d1a140be2b479ab5b22e7683b0aa856
+        ggml-hexagon: f06d2c6a169a24b54b5b6c8d7792916ee27c5beb
     exports:
       amd-xdna2:
         plamo-embedding-1b.amd-npu2: v2 sha256:bf1b0ea10b3d3aed6150cf09e25909665bf7262923bda8d5e991a3e7452cab1c
@@ -768,6 +779,7 @@ models:
         apple: 762ddb70b64a254a3fcbca5e9b20c87bd76f2585
         qnn-v73: e19906860e8bf367718a24863745d001beb36d91
         qnn-v81: e19906860e8bf367718a24863745d001beb36d91
+        ggml-hexagon: 45f664ba32e1c60e0f71e3669d57347296af6ac3
     exports:
       amd-xdna2:
         whisper-large-v3-turbo.amd-npu2: v4 sha256:3b4a5c7c7c1640dacdd672cab1b471abb8ae8f08d6b42e1186710ee82914b6bd
@@ -806,6 +818,7 @@ models:
         apple: 1317b16b082b3f6f091631f917a3dfc0f3ccedb3
         qnn-v73: 8a4e4f52c647220bb31400ea5640882213604a89
         qnn-v81: 8a4e4f52c647220bb31400ea5640882213604a89
+        ggml-hexagon: 1fbe624591566b4c182bf7db44da8c0829570273
     exports:
       amd-xdna2:
         cohere-transcribe-2.0.amd-npu2: v2 sha256:25bdde417b9d66da290c687c0cbd26737ae3d63308ebe9f95423f6333e5ae24a
@@ -847,6 +860,7 @@ models:
         apple: 3958625da534b57bed761f29d524f3ba2f54d0a1
         qnn-v73: 7b53f1fc864b690f5ad8ac305b9a431a769265c4
         qnn-v81: 7b53f1fc864b690f5ad8ac305b9a431a769265c4
+        ggml-hexagon: 88b048dc87385629192779f66fef90dd64e9687a
     exports:
       amd-xdna2:
         cohere-transcribe-2.0-nano.amd-npu2: v2 sha256:22f3f85c7d872048e1067884010aa5947f81e2c74809d1e10458424873a09cdb
@@ -880,6 +894,7 @@ models:
         apple: 5871b8b84917663774ce5a0366af8dbcc8546810
         qnn-v73: 9c01e659befe6da18bc3418c6689442350eaa468
         qnn-v81: 9c01e659befe6da18bc3418c6689442350eaa468
+        ggml-hexagon: f8768b955e4983de89bed8072ea5de890c499051
     exports:
       amd-xdna2:
         lfm3-audio-2b-tts.amd-npu2: v5 sha256:240a0f7dca8a5ffa88002883e53c5f1a53e149cd8b19e2c41e3153de3efdc3ea
@@ -960,6 +975,7 @@ models:
         apple: f3fbfd5496d0c2d3f89b7c1df66366bb78fc1bd2
         qnn-v73: 0e4cae3c2633c7f4a57968b251cd3ad844d5326a
         qnn-v81: 0e4cae3c2633c7f4a57968b251cd3ad844d5326a
+        ggml-hexagon: 770dd75fbe5dec3c5f0aa693e5d16e9546b84cbe
     exports:
       coreai:
         d1/s512: d1-lfm3-r1-lut8-s512.coreai/v5 sha256:546abafdcbdc4a813cd50ff2605fe7d7cdf601b455b1d6eb8e3a8fff73b4a5f1
@@ -991,6 +1007,7 @@ models:
         apple: 1dfceef2152ff81f759f75fdb9dcef1360c8da58
         qnn-v73: 48b12a6d476306ce56ac4aaa3911e4a929026333
         qnn-v81: 48b12a6d476306ce56ac4aaa3911e4a929026333
+        ggml-hexagon: e1c0c0cfb92287b9d0f218f37314ef50596e9c96
     exports:
       coreai:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:185e169e82ce66109912d47db60df8459746d7bf2be12c08ecaaa10ae0ed0587
@@ -1290,6 +1307,7 @@ models:
         apple: b2b905eeff5745fb6d14916a54978fdbce6539fe
         qnn-v73: 0f2a657caef040673166004448c52f4629d9c93a
         qnn-v81: 0f2a657caef040673166004448c52f4629d9c93a
+        ggml-hexagon: ca244b62e8f31251eca56fff0d1d067294c154bf
     exports:
       amd-xdna2:
         moss-soundeffect-v2.0.amd-npu2: v7 sha256:4d1d5076118d3da1f97bfdc54a2d0e2dbbee0c718440f1bf09d14391072f38c2
@@ -1342,6 +1360,7 @@ models:
         apple: ce060e9dbe8f9d2e16eb6fe8214b5b28a4af111e
         qnn-v73: 8c08ab718996ca0b175f41f6883f92502fa810a3
         qnn-v81: 8c08ab718996ca0b175f41f6883f92502fa810a3
+        ggml-hexagon: 6c0eef98cd639b0617a3d78154cc61a7b840802b
     exports:
       amd-xdna2:
         moss-soundeffect-v2.0-lut8.amd-npu2: v7 sha256:14db21b2e476276c62910c99e66c382651e2b89b04e34f2c8af896c536f325cf
@@ -1402,6 +1421,7 @@ models:
         apple: 32267cd407936c18cbd72f94ef5d955a20fd033b
         qnn-v73: f4e7339fff3d734ce867ff301fa5bf6bc30642a7
         qnn-v81: f4e7339fff3d734ce867ff301fa5bf6bc30642a7
+        ggml-hexagon: 46c38e945193756e3355fd1cbfd2fd65e0b476a5
     exports:
       amd-xdna2:
         anima-turbo.amd-npu2: v4-11308638 sha256:3e05bd34fb8f54d5b8f627d2accba7c2cf229a8970cc8e71e2928940bfc78bc3
@@ -1468,6 +1488,7 @@ models:
         apple: 1de3a848932db2471e3a5491fdb9cabc7c6e5ef6
         qnn-v73: f86887692b2d22f9e20ee766873a513908ecf189
         qnn-v81: f86887692b2d22f9e20ee766873a513908ecf189
+        ggml-hexagon: 5350e4381ffacdb4ea99a0283dd05b0d4f575230
     exports:
       amd-xdna2:
         anima-aesthetic.amd-npu2: v4-13ec4745 sha256:5ef3affd55b536b2e53454e57e5b6bc186f42a754c6deffee0558f9193312766
@@ -1509,6 +1530,7 @@ models:
         apple: bbbe78c38be5bb02bd98624b619a228bf62d735f
         qnn-v73: cb552e0b406c332794b656c78d4778e117702ee6
         qnn-v81: cb552e0b406c332794b656c78d4778e117702ee6
+        ggml-hexagon: 3fc3bdd2e505f159ffee6aa28d69fade31cfeb4f
     # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
     files:
       coreai:
@@ -1651,6 +1673,7 @@ models:
         apple: bf5d14add6fb83652a3272f0845d3bc2dd74d0bc
         qnn-v73: b186b52e38887dce017502067c59d6877f093d4a
         qnn-v81: b186b52e38887dce017502067c59d6877f093d4a
+        ggml-hexagon: acd130173a0be693237160ee30070d89e6d9a637
     # the DiT's activation statistics a conversion fits its lut8 tables to (tools/ref/ref_flux3klein.py
     # --stats, 4 prompts at 512x512): a repository of bonsaiai's in the sources, not on Hugging Face
     # (chat.CalibrationRole: with, files and sha256 of calibration). A run of the pinned export
@@ -1773,6 +1796,7 @@ models:
         apple: 2187ddd7e7db9b02e8f2b2dcd2efb8c45ffe81ec
         qnn-v73: 0afe17fca3c45965edf0612bbdef26dfca7ecd5b
         qnn-v81: 0afe17fca3c45965edf0612bbdef26dfca7ecd5b
+        ggml-hexagon: 971357e02083f6eefd56ca3ec13d7aabd76d4528
     # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
     files:
       coreai:
@@ -1937,6 +1961,7 @@ models:
         apple: 1cd4a35359289172ba9bab3b310ee30ba1fced38
         qnn-v73: 71827ec5fd6db3fb2190470cd535ae9b0cdd18a5
         qnn-v81: 71827ec5fd6db3fb2190470cd535ae9b0cdd18a5
+        ggml-hexagon: 4a862b82aa16d007bb8ae5b8ff69b327ae60ac83
     exports:
       amd-xdna2:
         da3mono-large.amd-npu2: v2 sha256:2db0b574b9a04314b4fceabf4ea69412bf554fcf46eae6a8f7023d4af3217ce4
@@ -1974,6 +1999,7 @@ models:
         apple: ba65e51382e131d2a28ce933bbba01aa7735e556
         qnn-v73: 5d8ed8b33b5c55c895396d8dac8bea381cabd1ee
         qnn-v81: 5d8ed8b33b5c55c895396d8dac8bea381cabd1ee
+        ggml-hexagon: 6e7dccb3ca33050e7f0f9261b9cd90c3daddc2c6
     exports:
       amd-xdna2:
         da3-small-mv3.amd-npu2: v2 sha256:5ca2a9ab513577ece04c82e4b5ac9a9bbbf28f45305e65a40820a91ae88a6f78
@@ -2010,6 +2036,7 @@ models:
         apple: 8331c647a96619fb29fd2be37b9202378a766032
         qnn-v73: 51db9b5a450a72842e53f96be21e1ff29197b185
         qnn-v81: 51db9b5a450a72842e53f96be21e1ff29197b185
+        ggml-hexagon: bea72b8c19cc734fe0750baf1d424534ca4fda41
     exports:
       amd-xdna2:
         moge-2-vitl.amd-npu2: v2 sha256:30aea38f6f875a976d231a91e03bf6d5618a13db78797c057e20e1fe6dcf6936
@@ -2046,6 +2073,7 @@ models:
         apple: b373a22caa0cec28e5eeaa7b34cf11508745bfcc
         qnn-v73: b91fd8436a8bea61b29fb567259f1225704de903
         qnn-v81: b91fd8436a8bea61b29fb567259f1225704de903
+        ggml-hexagon: eceb2f13f1d6bf5a379589f0b360b5f13e80616a
     exports:
       amd-xdna2:
         moge-2-vits.amd-npu2: v2 sha256:50bca72460bcf4684aa5c32709237f349aa48fda53eb3d80815b154ac62ee4ef
@@ -2119,6 +2147,7 @@ models:
         apple: 3c2759ba92596c99de961e7469451229e85d4c9c
         qnn-v73: 865f584b2d2b7472feb04496f99359d38e14b71c
         qnn-v81: 865f584b2d2b7472feb04496f99359d38e14b71c
+        ggml-hexagon: e4be21f84c1841d005e8541796d34f493848ece4
     exports:
       amd-xdna2:
         siglip2-base-patch16-224.amd-npu2: v3 sha256:286b26b78b6299e73ef9382cb9b382334762dad57e3f5dd27509212fefcfee42
@@ -2149,6 +2178,7 @@ models:
         apple: b1de0b7a0a1900965bb9eb248aafc5cdf425a6d5
         qnn-v73: d37b4941a79d5d65147966bc49f9556a4691f80e
         qnn-v81: d37b4941a79d5d65147966bc49f9556a4691f80e
+        ggml-hexagon: 1e8029b25e1aeb3c1fdb74e7421b7c95314efd35
     exports:
       amd-xdna2:
         siglip2-large-patch16-256.amd-npu2: v3 sha256:3afb238d10678c545f6e4707988f1a1579264c1a7cbbc2a8cd664036524c094b
@@ -2184,6 +2214,7 @@ models:
         amd-xdna2: e6b61fc2c5cf2fc0927f40b0307d94ef97a56474
         apple: e6b61fc2c5cf2fc0927f40b0307d94ef97a56474
         coreml: e6b61fc2c5cf2fc0927f40b0307d94ef97a56474
+        ggml-hexagon: 4b34acfd9031fb8eae1de71460c6bc658c91bae8
     exports:
       amd-xdna2:
         efficientsam-ti.amd-npu2: v3 sha256:4b03a73907a458cb9935840adc20ed7b37ae36b860eb63c72b9588f234e4277a
@@ -2213,6 +2244,7 @@ models:
         amd-xdna2: 1a272698a4d927b17cf23faec3bb82c175ffd382
         apple: 1a272698a4d927b17cf23faec3bb82c175ffd382
         coreml: 1a272698a4d927b17cf23faec3bb82c175ffd382
+        ggml-hexagon: cb03ebf0b588818310e4f17bf091a63e2796de88
     exports:
       amd-xdna2:
         efficientsam-s.amd-npu2: v3 sha256:f6d7158b9da9cd6b528a83fdbb2f0c5d736c41b61bc8d3a247574f5a62b59dcf
