@@ -292,3 +292,8 @@ Each wave: A/B against QNN (speed, memory, then quality), then switch the recipe
   - The machine 2.54–2.70 kJ against 4.81–5.76 kJ (14.3–14.7 W against 10.1–11.5 W).
   - The commit charge rose 5.2 GB against 3.9 GB: no memory gate.
   - The sounds are QNN's (envelope correlation 0.952, spectrogram 0.923). They are about 10% quieter (RMS 0.131 against 0.146), as the 8-step sounds were against the CPU device's (0.059 against 0.072, QNN's 0.071): likely the HTP's W8A8 matmuls (docs: the HMX's int8 activations).
+
+### P3 wave 3: what stays on QNN (2026-12-15, Snapdragon X2 Plus)
+
+- **Convolution models** (RTMDet-tiny 21 ms, RTMO-s 30 ms, PP-OCRv6 small, Supertonic 3 at 10–13× real time): ggml's convolutions on the HTP (`ggml_conv_2d_direct`, `ggml_conv_2d_dw_direct`; kernels in F32 or F16 alike) ran at 97–165 GFLOPS for dense 3 x 3 and 1 x 1 layers of RTMDet-tiny's shapes (48–192 channels, 160² to 40²) and 13 GFLOPS for a depthwise 5 x 5 (2.4 ms a layer of 96 channels at 80²). RTMDet-tiny's 8 GFLOPs would take 65 ms and more against QNN's 21 ms for the whole model, so they stay QNN's programs.
+- **Magenta RealTime 2 small:** QNN makes 10 s of music in 5.3 s (1.9× real time), 2.8 s of it SpectroStream's decoder, a convolution stack that would stay QNN's. The language model on ggml would save at most about 1 s; it stays QNN's.
