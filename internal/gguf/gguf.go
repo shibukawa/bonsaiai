@@ -23,10 +23,13 @@ const (
 	Q4_0 Type = 2
 	Q4_1 Type = 3
 	Q8_0 Type = 8
+	Q3_K Type = 11
 	Q4_K Type = 12
 	Q5_K Type = 13
 	Q6_K Type = 14
-	BF16 Type = 30
+	// IQ4_NL is 32 values a block as a non-linear table of 16 levels times an f16 scale
+	IQ4_NL Type = 20
+	BF16   Type = 30
 	// MXFP4 is OCP's microscaling FP4 (gpt-oss's experts): an e8m0 scale and 32 e2m1 values a block
 	MXFP4 Type = 39
 )
@@ -45,6 +48,8 @@ func (t Type) String() string {
 		return "Q4_1"
 	case Q8_0:
 		return "Q8_0"
+	case Q3_K:
+		return "Q3_K"
 	case Q4_K:
 		return "Q4_K"
 	case Q5_K:
@@ -53,6 +58,8 @@ func (t Type) String() string {
 		return "Q6_K"
 	case MXFP4:
 		return "MXFP4"
+	case IQ4_NL:
+		return "IQ4_NL"
 	}
 	return fmt.Sprintf("type%d", uint32(t))
 }
@@ -68,10 +75,14 @@ func blockOf(t Type) (elems, bytes int, ok bool) {
 		return 32, 18, true
 	case Q8_0:
 		return 32, 34, true
+	case Q3_K:
+		return 256, 110, true
 	case Q6_K:
 		return 256, 210, true
 	case MXFP4:
 		return 32, 17, true
+	case IQ4_NL:
+		return 32, 18, true
 	}
 	return 0, 0, false
 }
@@ -368,6 +379,8 @@ func (g *File) Float32Range(name string, begin, end int) ([]float32, error) {
 		dequantQ8_0(raw, out)
 	case Q6_K:
 		dequantQ6_K(raw, out)
+	case IQ4_NL:
+		dequantIQ4_NL(raw, out)
 	default:
 		return nil, fmt.Errorf("gguf: %s: type %s is not supported", name, t.Type)
 	}
@@ -470,4 +483,65 @@ func f16to32(h uint16) float32 {
 		return math.Float32frombits(sign | 0xff<<23 | mant<<13)
 	}
 	return math.Float32frombits(sign | (exp+127-15)<<23 | mant<<13)
+}
+
+// iq4nlLevels are IQ4_NL's 16 levels (ggml's kvalues_iq4nl).
+var iq4nlLevels = [16]int8{-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113}
+
+// dequantIQ4_NL is ggml's dequantize_row_iq4_nl: a block's f16 scale, then 16 bytes whose low
+// nibbles are values 0-15 and high nibbles 16-31, each a level times the scale.
+func dequantIQ4_NL(raw []byte, out []float32) {
+	for b := 0; b*32 < len(out); b++ {
+		blk := raw[b*18 : b*18+18]
+		d := f16to32(binary.LittleEndian.Uint16(blk))
+		o := out[b*32 : b*32+32]
+		for j := range 16 {
+			q := blk[2+j]
+			o[j] = d * float32(iq4nlLevels[q&0xf])
+			o[j+16] = d * float32(iq4nlLevels[q>>4])
+		}
+	}
+}
+
+// Offset is where a tensor's data starts in the file.
+func (g *File) Offset(name string) (int64, bool) {
+	t, ok := g.tensors[name]
+	if !ok {
+		return 0, false
+	}
+	return g.dataBase + int64(t.offset), true
+}
+
+// Dequant dequantizes raw (whole blocks) of type t into out (its values).
+func Dequant(t Type, raw []byte, out []float32) error {
+	switch t {
+	case F32:
+		for i := range out {
+			out[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:]))
+		}
+	case F16:
+		for i := range out {
+			out[i] = f16to32(binary.LittleEndian.Uint16(raw[2*i:]))
+		}
+	case Q4_0:
+		DequantQ4_0(raw, out)
+	case Q8_0:
+		dequantQ8_0(raw, out)
+	case Q6_K:
+		dequantQ6_K(raw, out)
+	case IQ4_NL:
+		dequantIQ4_NL(raw, out)
+	default:
+		return fmt.Errorf("gguf: type %s is not supported", t)
+	}
+	return nil
+}
+
+// RowBytes is the bytes of a row of n values of type t (n a multiple of its block).
+func RowBytes(t Type, n int) (int, bool) {
+	elems, bytes, ok := blockOf(t)
+	if !ok || n%elems != 0 {
+		return 0, false
+	}
+	return n / elems * bytes, true
 }

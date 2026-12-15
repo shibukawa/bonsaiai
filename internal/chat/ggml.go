@@ -28,6 +28,7 @@ var (
 	_ ggmlLM = (*ggmldec.PLaMo3)(nil)
 	_ ggmlLM = (*ggmldec.Gemma4)(nil)
 	_ ggmlLM = (*ggmldec.GptOss)(nil)
+	_ ggmlLM = (*ggmldec.Qwen4)(nil)
 )
 
 // ggmlLM is a model of ggmldec.
@@ -77,6 +78,9 @@ func openGGML(l *ggml.Lib, be ggml.Backend, path string, n int) (ggmlLM, string,
 	case ggmldec.GptOssArch:
 		m, err := ggmldec.OpenGptOss(l, be, path, n)
 		return m, "gptoss", err // its chat format's name (TemplateFor)
+	case ggmldec.Qwen4Arch:
+		m, err := ggmldec.OpenQwen4(l, be, path, n)
+		return m, "qwen4moe", err
 	}
 	return nil, "", fmt.Errorf("chat: %s: no graphs of ggml for architecture %q (internal/llm/ggmldec)", path, arch)
 }

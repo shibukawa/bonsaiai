@@ -83,6 +83,7 @@ type ops struct {
 	schedFree    func(uintptr)
 	schedReset   func(uintptr)
 	schedAlloc   func(uintptr, Graph) bool
+	schedReserve func(uintptr, Graph) bool
 	schedCompute func(uintptr, Graph) Status
 	schedSplits  func(uintptr) int32
 	graphNodes   func(Graph) int32
@@ -100,6 +101,14 @@ type ops struct {
 	conv2dDwDir func(Context, Tensor, Tensor, int32, int32, int32, int32, int32, int32) Tensor
 	geluErf     func(Context, Tensor) Tensor
 	relu        func(Context, Tensor) Tensor
+	abs         func(Context, Tensor) Tensor
+	sqrt        func(Context, Tensor) Tensor
+	clamp       func(Context, Tensor, float32, float32) Tensor
+	div         func(Context, Tensor, Tensor) Tensor
+	sumRows     func(Context, Tensor) Tensor
+	repeat      func(Context, Tensor, Tensor) Tensor
+	hcPreGated  func(Context, Tensor, Tensor, float32) Tensor
+	hcPost      func(Context, Tensor, Tensor, Tensor, Tensor) Tensor
 }
 
 func (o *ops) bind(base *dl.Library) error {
@@ -164,6 +173,7 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.schedFree, "ggml_backend_sched_free"},
 		{&o.schedReset, "ggml_backend_sched_reset"},
 		{&o.schedAlloc, "ggml_backend_sched_alloc_graph"},
+		{&o.schedReserve, "ggml_backend_sched_reserve"},
 		{&o.schedCompute, "ggml_backend_sched_graph_compute"},
 		{&o.schedSplits, "ggml_backend_sched_get_n_splits"},
 		{&o.graphNodes, "ggml_graph_n_nodes"},
@@ -180,6 +190,14 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.conv2dDwDir, "ggml_conv_2d_dw_direct"},
 		{&o.geluErf, "ggml_gelu_erf"},
 		{&o.relu, "ggml_relu"},
+		{&o.abs, "ggml_abs"},
+		{&o.sqrt, "ggml_sqrt"},
+		{&o.clamp, "ggml_clamp"},
+		{&o.div, "ggml_div"},
+		{&o.sumRows, "ggml_sum_rows"},
+		{&o.repeat, "ggml_repeat"},
+		{&o.hcPreGated, "ggml_dsv4_hc_pre_gated"},
+		{&o.hcPost, "ggml_dsv4_hc_post"},
 	}
 	for _, b := range binds {
 		if err := base.Bind(b.fptr, b.name); err != nil {
@@ -388,6 +406,36 @@ func (c *Ctx) GELUErf(a Tensor) Tensor { return c.L.geluErf(c.C, a) }
 // ReLU is ggml_relu.
 func (c *Ctx) ReLU(a Tensor) Tensor { return c.L.relu(c.C, a) }
 
+// Abs is ggml_abs.
+func (c *Ctx) Abs(a Tensor) Tensor { return c.L.abs(c.C, a) }
+
+// Sqrt is ggml_sqrt.
+func (c *Ctx) Sqrt(a Tensor) Tensor { return c.L.sqrt(c.C, a) }
+
+// Clamp is ggml_clamp: a within [lo, hi].
+func (c *Ctx) Clamp(a Tensor, lo, hi float32) Tensor { return c.L.clamp(c.C, a, lo, hi) }
+
+// Div is ggml_div: a over b (b broadcast to a's shape).
+func (c *Ctx) Div(a, b Tensor) Tensor { return c.L.div(c.C, a, b) }
+
+// SumRows is ggml_sum_rows: each row's sum (ne[0] becomes 1).
+func (c *Ctx) SumRows(a Tensor) Tensor { return c.L.sumRows(c.C, a) }
+
+// Repeat is ggml_repeat: a tiled to b's shape.
+func (c *Ctx) Repeat(a, b Tensor) Tensor { return c.L.repeat(c.C, a, b) }
+
+// HCPreGated is ggml_dsv4_hc_pre_gated, a mix of hyper-connection streams: x and gate [E, hc,
+// rows] to [E, rows], scale times the sum over the streams of x times sigmoid(gate).
+func (c *Ctx) HCPreGated(x, gate Tensor, scale float32) Tensor {
+	return c.L.hcPreGated(c.C, x, gate, scale)
+}
+
+// HCPost is ggml_dsv4_hc_post with comb nil (each stream its own): x [E, rows] times post [hc,
+// rows] added to each stream of residual [E, hc, rows].
+func (c *Ctx) HCPost(x, residual, post Tensor) Tensor {
+	return c.L.hcPost(c.C, x, residual, post, nil)
+}
+
 // Graph makes a graph of up to nodes nodes with the outputs given.
 func (c *Ctx) Graph(nodes int, outs ...Tensor) Graph {
 	g := c.L.newGraphCustom(c.C, uintptr(nodes), false)
@@ -477,6 +525,15 @@ func (s *Scheduler) Alloc(g Graph) error {
 	s.l.schedReset(s.s)
 	if !s.l.schedAlloc(s.s, g) {
 		return fmt.Errorf("ggml: scheduling the graph failed")
+	}
+	return nil
+}
+
+// Reserve sizes the scheduler's buffers for g (the largest graph to come), so that graphs no
+// larger allocate in them without growing them.
+func (s *Scheduler) Reserve(g Graph) error {
+	if !s.l.schedReserve(s.s, g) {
+		return fmt.Errorf("ggml: reserving the buffers of a graph failed")
 	}
 	return nil
 }

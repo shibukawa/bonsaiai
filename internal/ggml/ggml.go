@@ -29,6 +29,7 @@ const (
 	F32  Type = 0
 	F16  Type = 1
 	Q4_0 Type = 2
+	Q3_K Type = 11
 	Q8_0 Type = 8
 	Q6_K Type = 14
 	I32  Type = 26
