@@ -301,6 +301,11 @@ models:
         vae_opt: 1
   MOSS-SoundEffect-v2.0:
     qualcomm:
+      # the DiT and the text encoder's layers on ggml's graphs BonsaiAI builds
+      # (docs/design/qualcomm-hexagon.md, ggmldec.Wan, sfx.LoadGGML, EncodeGGML), the context and
+      # the decoder QNN's programs of the package below; else that package alone. Q8_0, written by
+      # ggmldec.WriteWanGGUF (2: the text encoder's layers too; 1 held the DiT alone)
+      ggml: &moss-ggml {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
@@ -331,7 +336,7 @@ models:
       version: 4
       # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/sfx, "!internal/sfx/amd.go", "!internal/sfx/backends.go"]
+      code: [internal/sfx, "!internal/sfx/amd.go", "!internal/sfx/backends.go", "!internal/sfx/ggml.go"]
       rewrite:
         # coreai-build, each of the five decoder stages: with sin itself, h13g, h14g and h14c
         # split the stage in 8 or 9 regions of the Neural Engine (sin off it between them),
@@ -352,6 +357,8 @@ models:
       convert: {text_format: fp16, dit_format: int8, dit_group: 5}
   MOSS-SoundEffect-v2.0-lut8:
     qualcomm:
+      # MOSS-SoundEffect-v2.0's (the same checkpoint; Q8_0 as this DiT's int8)
+      ggml: *moss-ggml
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
@@ -382,7 +389,7 @@ models:
       version: 4
       # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/sfx, "!internal/sfx/amd.go", "!internal/sfx/backends.go"]
+      code: [internal/sfx, "!internal/sfx/amd.go", "!internal/sfx/backends.go", "!internal/sfx/ggml.go"]
       rewrite:
         # coreai-build, each of the five decoder stages: with sin itself, h13g, h14g and h14c
         # split the stage in 8 or 9 regions of the Neural Engine (sin off it between them),

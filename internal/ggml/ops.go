@@ -93,6 +93,7 @@ type ops struct {
 	addID       func(Context, Tensor, Tensor, Tensor) Tensor
 	argsortTopK func(Context, Tensor, int32) Tensor
 	softMax     func(Context, Tensor) Tensor
+	softMaxExt  func(Context, Tensor, Tensor, float32, float32) Tensor
 	swigluOAI   func(Context, Tensor, Tensor, float32, float32) Tensor
 	faSetSinks  func(Tensor, Tensor)
 	conv2dDir   func(Context, Tensor, Tensor, int32, int32, int32, int32, int32, int32) Tensor
@@ -172,6 +173,7 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.addID, "ggml_add_id"},
 		{&o.argsortTopK, "ggml_argsort_top_k"},
 		{&o.softMax, "ggml_soft_max"},
+		{&o.softMaxExt, "ggml_soft_max_ext"},
 		{&o.swigluOAI, "ggml_swiglu_oai"},
 		{&o.faSetSinks, "ggml_flash_attn_ext_set_sinks"},
 		{&o.conv2dDir, "ggml_conv_2d_direct"},
@@ -357,6 +359,12 @@ func (c *Ctx) ArgsortTopK(a Tensor, k int) Tensor { return c.L.argsortTopK(c.C, 
 
 // SoftMax is ggml_soft_max over each row.
 func (c *Ctx) SoftMax(a Tensor) Tensor { return c.L.softMax(c.C, a) }
+
+// SoftMaxExt is ggml_soft_max_ext: the softmax of each row of a times scale plus mask (nil for
+// none; no ALiBi).
+func (c *Ctx) SoftMaxExt(a, mask Tensor, scale float32) Tensor {
+	return c.L.softMaxExt(c.C, a, mask, scale, 0)
+}
 
 // SwiGLUOAI is ggml_swiglu_oai: gpt-oss's gate (clamped above at limit) times its sigmoid of alpha
 // times it, times up clamped to ±limit, plus 1.
