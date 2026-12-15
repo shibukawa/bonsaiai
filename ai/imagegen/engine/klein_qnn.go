@@ -12,6 +12,7 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/imagegen"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein"
 	"github.com/shibukawa/bonsaiai/internal/llm"
@@ -112,18 +113,58 @@ func openQNN(ctx context.Context, e airole.LoadEnv) (*bonsaiai.Device, error) {
 	return bonsaiai.Open(ctx, opts...)
 }
 
-// usableImage is currentExport, then chat.GGMLRecordUsable: an export of FLUX.2 klein for the
-// Hexagon NPU (the programs QNN lowers) counted as its QNN programs, not as an export given by
+// qnnExport reports whether dir is an export for the Hexagon NPU (FLUX.2 klein's or Anima's).
+func qnnExport(dir string) bool {
+	if m, err := flux2klein.ReadProgramManifest(dir); err == nil {
+		return m.Backend == llm.BackendQNN
+	}
+	if m, err := anima.ReadProgramManifest(dir); err == nil {
+		return m.Backend == llm.BackendQNN
+	}
+	return false
+}
+
+// usableImage is currentExport, then chat.GGMLRecordUsable: an export of FLUX.2 klein or Anima for
+// the Hexagon NPU (the programs QNN lowers) counted as its QNN programs, not as an export given by
 // hand, so that a record of them moves to ggml's graphs where its recipe runs them there.
 func usableImage(f airole.Files) error {
 	if err := currentExport(f); err != nil || f.Values[valueGiven] != "" {
 		return err
 	}
-	if dir := f.Path("export"); dir != "" {
-		if m, err := flux2klein.ReadProgramManifest(dir); err == nil && m.Backend == llm.BackendQNN {
-			f.Paths = maps.Clone(f.Paths)
-			delete(f.Paths, "export")
-		}
+	if dir := f.Path("export"); dir != "" && qnnExport(dir) {
+		f.Paths = maps.Clone(f.Paths)
+		delete(f.Paths, "export")
 	}
 	return chat.GGMLRecordUsable(f)
+}
+
+// prepareAnimaGGML is Anima's prepare on the Hexagon NPU with its DiT on ggml's graphs
+// (qualcomm.ggml): its ggml-hexagon package and the export of the text encoder's and the VAE's
+// programs, the QNN package's or else one converted here (s: the DiT's programs never load, so
+// they are not compiled); false where it runs on QNN alone (no recipe, no ggml here).
+func prepareAnimaGGML(e airole.PrepareEnv, s anima.Setup) (airole.Files, bool, error) {
+	var f airole.Files
+	if chat.GGMLRecipeOf(e.Base) == nil || !chat.GGMLHere() {
+		return f, false, nil
+	}
+	g, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log)
+	if !ok {
+		logfOf(e.Log)("%s: no package for ggml's graphs on the HTP here or in the sources: its QNN programs", e.Base.Name)
+		return f, false, nil
+	}
+	qf, ok := chat.QNNPackageFiles(e, "image")
+	if !ok || qf.Path("export") == "" {
+		dir, err := anima.Prepare(chat.WithModel(e.Ctx, e.Base), s)
+		if err != nil {
+			return f, false, err
+		}
+		qf = airole.Files{}
+		qf.Set("export", dir)
+	}
+	f = qf
+	f.Set("ggml", g)
+	f.SetValue("name", e.Base.Name)
+	f.SetValue("backend", llm.BackendQNN)
+	f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.GGMLRecordUsable
+	return f, true, nil
 }

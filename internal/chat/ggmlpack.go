@@ -299,6 +299,9 @@ var ggmlFamilyWriters = map[string]ggmlWriter{
 		fetch: []string{"transformer/config.json", "transformer/diffusion_pytorch_model.safetensors", "text_encoder/config.json",
 			"text_encoder/model.safetensors.index.json", "text_encoder/model-00001-of-00002.safetensors", "text_encoder/model-00002-of-00002.safetensors"},
 	},
+	// Anima's DiT, from the model's checkpoint of the repository (Anima-Turbo's, Anima-Aesthetic's)
+	"anima-turbo": animaWriter,
+	"anima":       animaWriter,
 	// EfficientSAM's image encoder, from the ONNX file of the model's size its sha256 names
 	"efficientsam": {
 		pick: func(m Model) []string {
@@ -315,6 +318,14 @@ var ggmlFamilyWriters = map[string]ggmlWriter{
 			}
 			return ggmldec.WriteEfficientSAMGGUF(filepath.Join(dir, files[0]), out)
 		},
+	},
+}
+
+// animaWriter writes Anima's DiT from the diffusion model file the definition names (file).
+var animaWriter = ggmlWriter{
+	pick: func(m Model) []string { return []string{"split_files/diffusion_models/" + m.File} },
+	writeFiles: func(dir, out string, files []string) error {
+		return ggmldec.WriteAnimaGGUF(filepath.Join(dir, files[0]), out)
 	},
 }
 

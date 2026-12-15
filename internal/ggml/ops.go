@@ -39,6 +39,7 @@ type ops struct {
 	mul          func(Context, Tensor, Tensor) Tensor
 	add          func(Context, Tensor, Tensor) Tensor
 	scale        func(Context, Tensor, float32) Tensor
+	scaleBias    func(Context, Tensor, float32, float32) Tensor
 	view1D       func(Context, Tensor, int64, uintptr) Tensor
 	view2D       func(Context, Tensor, int64, int64, uintptr, uintptr) Tensor
 	view3D       func(Context, Tensor, int64, int64, int64, uintptr, uintptr, uintptr) Tensor
@@ -118,6 +119,7 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.mul, "ggml_mul"},
 		{&o.add, "ggml_add"},
 		{&o.scale, "ggml_scale"},
+		{&o.scaleBias, "ggml_scale_bias"},
 		{&o.view1D, "ggml_view_1d"},
 		{&o.view2D, "ggml_view_2d"},
 		{&o.view3D, "ggml_view_3d"},
@@ -211,14 +213,17 @@ func (c *Ctx) New3D(t Type, n0, n1, n2 int64) Tensor { return c.L.newTensor3D(c.
 func (c *Ctx) New4D(t Type, n0, n1, n2, n3 int64) Tensor {
 	return c.L.newTensor4D(c.C, t, n0, n1, n2, n3)
 }
-func (c *Ctx) Input(t Tensor) Tensor                         { c.L.setInput(t); return t }
-func (c *Ctx) Output(t Tensor) Tensor                        { c.L.setOutput(t); return t }
-func (c *Ctx) Name(t Tensor, name string) Tensor             { return c.L.setName(t, name) }
-func (c *Ctx) GetRows(a, idx Tensor) Tensor                  { return c.L.getRows(c.C, a, idx) }
-func (c *Ctx) RMSNorm(a Tensor, eps float32) Tensor          { return c.L.rmsNorm(c.C, a, eps) }
-func (c *Ctx) Mul(a, b Tensor) Tensor                        { return c.L.mul(c.C, a, b) }
-func (c *Ctx) Add(a, b Tensor) Tensor                        { return c.L.add(c.C, a, b) }
-func (c *Ctx) Scale(a Tensor, s float32) Tensor              { return c.L.scale(c.C, a, s) }
+func (c *Ctx) Input(t Tensor) Tensor                { c.L.setInput(t); return t }
+func (c *Ctx) Output(t Tensor) Tensor               { c.L.setOutput(t); return t }
+func (c *Ctx) Name(t Tensor, name string) Tensor    { return c.L.setName(t, name) }
+func (c *Ctx) GetRows(a, idx Tensor) Tensor         { return c.L.getRows(c.C, a, idx) }
+func (c *Ctx) RMSNorm(a Tensor, eps float32) Tensor { return c.L.rmsNorm(c.C, a, eps) }
+func (c *Ctx) Mul(a, b Tensor) Tensor               { return c.L.mul(c.C, a, b) }
+func (c *Ctx) Add(a, b Tensor) Tensor               { return c.L.add(c.C, a, b) }
+func (c *Ctx) Scale(a Tensor, s float32) Tensor     { return c.L.scale(c.C, a, s) }
+
+// ScaleBias is ggml_scale_bias: a times s, plus b.
+func (c *Ctx) ScaleBias(a Tensor, s, b float32) Tensor       { return c.L.scaleBias(c.C, a, s, b) }
 func (c *Ctx) MulMat(a, b Tensor) Tensor                     { return c.L.mulMat(c.C, a, b) }
 func (c *Ctx) View1D(a Tensor, n0 int64, off uintptr) Tensor { return c.L.view1D(c.C, a, n0, off) }
 func (c *Ctx) View2D(a Tensor, n0, n1 int64, nb1, off uintptr) Tensor {

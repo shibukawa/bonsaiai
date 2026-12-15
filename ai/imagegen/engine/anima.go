@@ -201,6 +201,11 @@ func prepareAnima(e airole.PrepareEnv) (f airole.Files, err error) {
 	if err != nil {
 		return f, err
 	}
+	if backend == llm.BackendQNN {
+		if gf, ok, err := prepareAnimaGGML(e, s); ok || err != nil {
+			return gf, err
+		}
+	}
 	dir, err := anima.Prepare(chat.WithModel(e.Ctx, e.Base), s)
 	if err != nil {
 		return f, err
@@ -218,12 +223,15 @@ type animaGen struct {
 	// checkpoint (checkpointModel)
 	defaults anima.Defaults
 	sized    bool // an export of several sizes, opened at a size each
-	p        *anima.Pipeline
-	at       image.Point
+	// ggml is the ggml-hexagon package of the DiT (the export's text encoder and VAE), "" for
+	// none (anima.OpenGGML)
+	ggml string
+	p    *anima.Pipeline
+	at   image.Point
 }
 
 func loadAnima(ctx context.Context, g *generator, f airole.Files, e airole.LoadEnv) (family, error) {
-	a := &animaGen{g: g, dir: f.Path("export"), name: e.Model}
+	a := &animaGen{g: g, dir: f.Path("export"), name: e.Model, ggml: f.Path("ggml")}
 	programs := anima.IsProgramExport(a.dir)
 	vendor := "amd" // the sizes' names of the model's definition (models.yaml npu): the export's vendor's
 	if programs {
@@ -322,7 +330,16 @@ func (a *animaGen) open(ctx context.Context, size image.Point) (*anima.Pipeline,
 		w, h = size.X, size.Y // an export of several sizes draws at the size (one of a size alone at its own)
 	}
 	t0 := time.Now()
-	p, err := anima.Reopen(ctx, a.g.dev, a.dir, w, h, a.g.log, prev)
+	var p *anima.Pipeline
+	var err error
+	if a.ggml != "" {
+		if prev != nil {
+			prev.Close()
+		}
+		p, err = anima.OpenGGML(ctx, a.g.dev, a.dir, a.ggml, w, h, a.g.log)
+	} else {
+		p, err = anima.Reopen(ctx, a.g.dev, a.dir, w, h, a.g.log, prev)
+	}
 	if err != nil {
 		return nil, err
 	}
