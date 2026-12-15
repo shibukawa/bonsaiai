@@ -31,6 +31,13 @@ var (
 	_ ggmlLM = (*ggmldec.Qwen4)(nil)
 )
 
+// mtpLM is a model of ggmldec whose multi-token prediction layer guesses drafts.
+type mtpLM interface {
+	HasMTP() bool
+	UseMTP() error
+	SetMTPDrafts(int)
+}
+
 // ggmlLM is a model of ggmldec.
 type ggmlLM interface {
 	flmLM
@@ -181,10 +188,19 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 	if d := e.Draft(); d > 0 && devenv.Value("ggml.drafts") != "0" {
 		fs := e.sess.(*flmSession)
 		how := "the prompt's"
-		// the multi-token prediction layer's drafts only when asked (BONSAIAI_DEV=ggml.mtp=1): on
-		// HTP0 a check of 2 rows costs 1.4 steps, of 4 rows 2, and the layer's head reads the whole
-		// output layer a draft, so they do not pay yet (docs/design/qualcomm-hexagon.md, M2c)
-		if q, ok := m.(*ggmldec.Q35); ok && q.HasMTP() && devenv.Value("ggml.mtp") == "1" {
+		// the multi-token prediction layer's drafts: Qwen4's unless BONSAIAI_DEV=ggml.mtp=0, 3 of
+		// them (its first draft right 91 %; a draft 8.4 ms on the CPU against a step's 54.5, but a
+		// check of 4 rows 92: each row's experts are its own. 200 tokens of Go warm: 17.1-19.8
+		// tokens/s with 3, 16.7-17.5 with 2, 16.6-17.5 with the prompt's drafts alone); Qwen3.5's
+		// only when asked (ggml.mtp=1): on HTP0 a check of 2 rows costs
+		// 1.4 steps, of 4 rows 2, and the layer's head reads the whole output layer a draft, so they
+		// do not pay yet (docs/design/qualcomm-hexagon.md, M2c)
+		q, ok := m.(mtpLM)
+		_, qwen4 := m.(*ggmldec.Qwen4)
+		if ok && q.HasMTP() && (devenv.Value("ggml.mtp") == "1" || qwen4 && devenv.Value("ggml.mtp") != "0") {
+			if qwen4 {
+				q.SetMTPDrafts(3)
+			}
 			if v, err := strconv.Atoi(devenv.Value("ggml.mtp.drafts")); err == nil {
 				q.SetMTPDrafts(v)
 			}

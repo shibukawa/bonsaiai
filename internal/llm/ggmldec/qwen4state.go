@@ -31,35 +31,10 @@ func (m *Qwen4) VocabSize() int { return m.Cfg.Vocab }
 // Context is the positions the cache holds.
 func (m *Qwen4) Context() int { return m.ctx }
 
-// HasMTP: the multi-token prediction layer is not run.
-func (m *Qwen4) HasMTP() bool { return false }
-
-// CanDraft: no drafter of its own.
-func (m *Qwen4) CanDraft() bool { return false }
-
-// Draft guesses no drafts.
-func (m *Qwen4) Draft(context.Context, int32) ([]int32, error) { return nil, nil }
-
-// CanCheck: no checks of drafts (a check's rows would have to be replayed through the n-gram
-// embedding's window and the Gated DeltaNet layers).
-func (m *Qwen4) CanCheck() bool { return false }
-
-// CheckRows is the most tokens a check reads (none).
-func (m *Qwen4) CheckRows() int { return 0 }
-
-// Check is not supported (CanCheck).
-func (m *Qwen4) Check(context.Context, []int32) error { return errNoDrafter }
-
-// CheckRow is not supported (CanCheck).
-func (m *Qwen4) CheckRow(int) []float32 { return nil }
-
-// Commit is not supported (CanCheck).
-func (m *Qwen4) Commit(int) error { return errNoDrafter }
-
 func (m *Qwen4) kvRow() int { return int(m.l.RowSize(ggml.F16, int64(m.Cfg.HeadDim*m.Cfg.KVHeads))) }
 
 // RowBytes is a position's keys and values: each attention layer's K then V, in f16.
-func (m *Qwen4) RowBytes() int { return 2 * len(m.kc) * m.kvRow() }
+func (m *Qwen4) RowBytes() int { return 2 * len(m.attnLayers()) * m.kvRow() }
 
 // ExportRows copies positions [from, to) of the caches.
 func (m *Qwen4) ExportRows(from, to int) ([]byte, error) {
@@ -69,7 +44,7 @@ func (m *Qwen4) ExportRows(from, to int) ([]byte, error) {
 	n, kr, rb := to-from, m.kvRow(), m.RowBytes()
 	out := make([]byte, n*rb)
 	buf := make([]byte, n*kr)
-	for li, il := range sortedKeys(m.kc) {
+	for li, il := range m.attnLayers() {
 		for j, t := range []ggml.Tensor{m.kc[il], m.vc[il]} {
 			ggml.GetAt(m.l, t, uintptr(from*kr), buf)
 			for p := range n {
@@ -88,7 +63,7 @@ func (m *Qwen4) ImportRows(from int, rows []byte) error {
 	}
 	n := len(rows) / rb
 	buf := make([]byte, n*kr)
-	for li, il := range sortedKeys(m.kc) {
+	for li, il := range m.attnLayers() {
 		for j, t := range []ggml.Tensor{m.kc[il], m.vc[il]} {
 			for p := range n {
 				copy(buf[p*kr:(p+1)*kr], rows[p*rb+(2*li+j)*kr:])
@@ -149,5 +124,17 @@ func (m *Qwen4) SetState(pos int, st []byte) error {
 		off += 4
 	}
 	m.pos = pos
+	m.mtp.forget(pos)
 	return nil
+}
+
+// attnLayers are the trunk's attention layers (the MTP layer's cache is not the sequence's rows).
+func (m *Qwen4) attnLayers() []int {
+	var ls []int
+	for _, il := range sortedKeys(m.kc) {
+		if il < m.Cfg.Layers {
+			ls = append(ls, il)
+		}
+	}
+	return ls
 }

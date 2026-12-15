@@ -320,4 +320,9 @@ Each wave: A/B against QNN (speed, memory, then quality), then switch the recipe
   - A prompt of 2472 tokens: 18.9 s (131 tokens/s) against 145 s (17), the machine 0.60 kJ against 4.1 kJ.
   - A 300-token answer: the machine 753 J against 647 J; the CPU's 6 layers draw more.
   - The commit charge rose 20.9 GB against QNN's 19.3, so the recipe's `memory: 32`; below 32 GB stays QNN.
-- **Not yet:** checks of drafts (`CanCheck`: the n-gram window and the Gated DeltaNet layers would be replayed), the multi-token prediction layer, the indexer past 2051 tokens (the context is 8192 for now).
+- **Checks of drafts and the multi-token prediction layer** (2026-12-16, `qwen4check.go`, `qwen4mtp.go`):
+  - A check of up to 4 rows keeps what each Gated DeltaNet layer's recurrence and the n-gram convolution read of its rows. A commit that keeps fewer puts the states back and replays those for the kept rows. Its rows and the step after a commit of 2 of 4 match stepping exactly (KL 0.000).
+  - The MTP layer (llama.cpp's `graph_mtp`: the trunk's final streams normed and the next token's embedding, projected, layer 40's attention and experts between its mixers, its own output mixer) runs on the CPU, the HTP's mapping being full. Its first draft is right 91 % of the time; 2 drafts give 1.58 accepted a step.
+  - Costs: a step 54.5 ms, a draft 8.4, a check of 2 rows 87.7, of 4 rows 91.8, a commit of 2 of 4 about 18 more. Each row's 8 experts are its own, so a check costs 1.7 steps, not about one as in a dense model.
+  - In chat (200 tokens of Go, warm): 17.1–19.8 tokens/s with 3 drafts, 16.7–17.5 with 2, 16.6–17.5 with the prompt's drafts alone (`ggml.mtp=0`). Chat takes 3 by default.
+- **Not yet:** the indexer past 2051 tokens (the context is 8192 for now).

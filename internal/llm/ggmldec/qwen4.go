@@ -177,6 +177,19 @@ type Qwen4 struct {
 	pleWin, pleTaps ggml.Tensor
 	// prev are the PLEN-1 tokens before the next position, oldest first (-1: none)
 	prev []int32
+	// a check of drafts (qwen4check.go): the states before it, its rows' recurrences' inputs
+	bconv, bssm      map[int]ggml.Tensor
+	pleWinB, plePend ggml.Tensor
+	pend             map[int]*q4pend
+	check            q4checked
+	rsched           *ggml.Scheduler
+	rlast            *q4graph
+	// the multi-token prediction layer (qwen4mtp.go); hid are the last call's final streams,
+	// rows of HC*Hidden from position hidPos
+	hasMTP bool
+	mtp    q4mtp
+	hid    []float32
+	hidPos int
 
 	sched *ggml.Scheduler
 	last  *q4graph
@@ -199,7 +212,8 @@ func OpenQwen4(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Qwen4, erro
 		return nil, err
 	}
 	m := &Qwen4{Cfg: cfg, l: l, ctx: ctx, file: f, w: map[string]ggml.Tensor{},
-		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, ssm: map[int]ggml.Tensor{}}
+		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, ssm: map[int]ggml.Tensor{},
+		bconv: map[int]ggml.Tensor{}, bssm: map[int]ggml.Tensor{}, pend: map[int]*q4pend{}}
 	m.rope = ggml.Rope{Dims: cfg.RopeDims, Sections: cfg.Sections, Mode: ggml.RopeIMRoPE, CtxOrig: cfg.CtxTrain,
 		FreqBase: cfg.FreqBase, FreqScale: 1, ExtFactor: 0, AttnFactor: 1, BetaFast: 32, BetaSlow: 1}
 	if m.fm, err = mapped.View(path); err != nil {
@@ -258,6 +272,10 @@ func OpenQwen4(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Qwen4, erro
 		m.Close()
 		return nil, err
 	}
+	if m.rsched, err = l.NewScheduler(append(bes, cb), 1024); err != nil {
+		m.Close()
+		return nil, err
+	}
 	if err := m.warmUp(); err != nil {
 		m.Close()
 		return nil, err
@@ -279,7 +297,8 @@ func (m *Qwen4) warmUp() error {
 	}
 	g := c.Graph(graphNodes)
 	b := &q4builder{m: m, c: c, g: g, n: n, kv: m.ctx}
-	c.Expand(g, c.Output(b.build(false)))
+	lg, _ := b.build(false)
+	c.Expand(g, c.Output(lg))
 	err = m.sched.Reserve(g)
 	c.Free()
 	if err != nil {
@@ -314,13 +333,15 @@ func (m *Qwen4) loadWeights() error {
 		return int64(gguf.Size(t.Type, t.Len()))
 	}
 	skip := func(n string) bool {
-		return n == "token_embd.weight" || n == "per_layer_token_embd.weight" || layerOf(n) >= cfg.Layers
+		return n == "token_embd.weight" || n == "per_layer_token_embd.weight" || layerOf(n) > cfg.Layers
 	}
 	byLayer := make([]int64, cfg.Layers)
 	var head int64
 	for _, n := range m.file.Names() {
 		switch il := layerOf(n); {
 		case skip(n):
+		case il == cfg.Layers:
+			m.hasMTP = true // the MTP layer: on the CPU
 		case il >= 0:
 			byLayer[il] += size(n)
 		default:
@@ -328,7 +349,7 @@ func (m *Qwen4) loadWeights() error {
 		}
 	}
 	// from the last layer back, the last session first (it holds the output layer)
-	m.on = make([]int, cfg.Layers)
+	m.on = make([]int, cfg.Layers+1) // the MTP layer's (cfg.Layers) the CPU
 	d := len(m.devs) - 1
 	m.head = d
 	used := head
@@ -349,6 +370,7 @@ func (m *Qwen4) loadWeights() error {
 			m.CPULayers++
 		}
 	}
+	m.on[cfg.Layers] = 0
 	// the CPU's Q4_0 and Q8_0 matrices in its repack buffer type (rows a multiple of its
 	// interleaves), the rest in its plain buffers
 	repack := func(n string) bool {
@@ -432,7 +454,7 @@ func (m *Qwen4) loadWeights() error {
 func (m *Qwen4) makeState() error {
 	cfg := &m.Cfg
 	for _, dv := range m.devs {
-		c, err := m.l.NewCtx(4*cfg.Layers+4, 1)
+		c, err := m.l.NewCtx(12*cfg.Layers+16, 1)
 		if err != nil {
 			return err
 		}
@@ -446,17 +468,30 @@ func (m *Qwen4) makeState() error {
 	}
 	for il := range cfg.Layers {
 		if cfg.Recurrent[il] {
-			m.conv[il] = at(il).New1D(ggml.F32, int64((cfg.ConvK-1)*cfg.ConvChannels()))
-			m.ssm[il] = at(il).New1D(ggml.F32, int64(cfg.State*cfg.State*cfg.VHeads))
+			c := at(il)
+			m.conv[il] = c.New1D(ggml.F32, int64((cfg.ConvK-1)*cfg.ConvChannels()))
+			m.ssm[il] = c.New1D(ggml.F32, int64(cfg.State*cfg.State*cfg.VHeads))
+			m.bconv[il] = c.New1D(ggml.F32, m.conv[il].Ne[0])
+			m.bssm[il] = c.New1D(ggml.F32, m.ssm[il].Ne[0])
+			S, Hk, Hv, r := int64(cfg.State), int64(cfg.KHeads), int64(cfg.VHeads), int64(CheckRowsN)
+			m.pend[il] = &q4pend{q: c.New1D(ggml.F32, S*Hk*r), k: c.New1D(ggml.F32, S*Hk*r), v: c.New1D(ggml.F32, S*Hv*r),
+				g: c.New1D(ggml.F32, Hv*r), beta: c.New1D(ggml.F32, Hv*r), qkv: c.New1D(ggml.F32, int64(cfg.ConvChannels())*r)}
 		} else {
 			m.kc[il] = at(il).New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
 			m.vc[il] = at(il).New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
 		}
 	}
+	if m.hasMTP {
+		il := cfg.Layers
+		m.kc[il] = at(il).New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
+		m.vc[il] = at(il).New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
+	}
 	wide := int64(cfg.HC * cfg.Hidden)
 	if cfg.PLELayer >= 0 {
 		m.pleWin = at(cfg.PLELayer).New2D(ggml.F32, wide, int64(cfg.pleHist()))
 		m.pleTaps = at(cfg.PLELayer).New2D(ggml.F32, wide, int64(cfg.PLEConvK))
+		m.pleWinB = at(cfg.PLELayer).New2D(ggml.F32, wide, int64(cfg.pleHist()))
+		m.plePend = at(cfg.PLELayer).New2D(ggml.F32, wide, CheckRowsN)
 	}
 	for _, dv := range m.devs {
 		if dv.states == 0 {
@@ -490,6 +525,7 @@ func (m *Qwen4) makeState() error {
 // Reset empties the sequence: positions back to 0, the recurrent states and windows to zero.
 func (m *Qwen4) Reset() {
 	m.pos = 0
+	m.mtp.forget(0)
 	for il, t := range m.conv {
 		ggml.Set(m.l, t, make([]float32, t.Ne[0]))
 		ggml.Set(m.l, m.ssm[il], make([]float32, m.ssm[il].Ne[0]))
@@ -514,6 +550,13 @@ func (m *Qwen4) Close() {
 	if m.sched != nil {
 		m.sched.Free()
 	}
+	if m.rlast != nil {
+		m.rlast.c.Free()
+	}
+	if m.rsched != nil {
+		m.rsched.Free()
+	}
+	m.mtp.close()
 	for _, dv := range m.devs {
 		for _, b := range []ggml.Buffer{dv.sbuf, dv.wbuf, dv.rbuf} {
 			if b != 0 {
@@ -649,6 +692,15 @@ func (m *Qwen4) forward(toks []int32, all bool) ([]float32, error) {
 	}
 	out := make([]float32, rows*cfg.Vocab)
 	ggml.Get(m.l, gr.logits, out)
+	if gr.hidden != nil {
+		hr, W := int(gr.hidden.Ne[1]), cfg.HC*cfg.Hidden
+		if cap(m.hid) < hr*W {
+			m.hid = make([]float32, hr*W)
+		}
+		m.hid = m.hid[:hr*W]
+		ggml.Get(m.l, gr.hidden, m.hid)
+		m.hidPos = m.pos + n - hr
+	}
 	t6 := time.Now()
 	st.Embed += t1.Sub(t0)
 	st.Build += t2.Sub(t1)
@@ -656,9 +708,15 @@ func (m *Qwen4) forward(toks []int32, all bool) ([]float32, error) {
 	st.Set += t4.Sub(t3)
 	st.Compute += t5.Sub(t4)
 	st.Fetch += t6.Sub(t5)
+	start := m.pos
 	m.pos += n
 	if prev != nil {
 		m.prev = prev
+	}
+	if m.mtp.on {
+		if err := m.mtpFeed(toks, start); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -669,6 +727,7 @@ type q4graph struct {
 	g      ggml.Graph
 	b      *q4builder
 	logits ggml.Tensor
+	hidden ggml.Tensor // the final streams of the last rows (for the MTP layer); nil: none
 }
 
 // graph returns the graph for n rows at the cache's position: the last one again when its
@@ -684,13 +743,16 @@ func (m *Qwen4) graph(n int, all bool) (*q4graph, bool, error) {
 		return nil, false, err
 	}
 	g := c.Graph(graphNodes)
-	b := &q4builder{m: m, c: c, g: g, n: n, kv: kv}
-	logits := b.build(all)
+	b := &q4builder{m: m, c: c, g: g, n: n, kv: kv, saveRows: all && n <= CheckRowsN}
+	logits, hidden := b.build(all)
 	c.Expand(g, c.Output(logits))
+	if hidden != nil {
+		c.Expand(g, c.Output(hidden))
+	}
 	if m.last != nil {
 		m.last.c.Free()
 	}
-	m.last = &q4graph{key: key, c: c, g: g, b: b, logits: logits}
+	m.last = &q4graph{key: key, c: c, g: g, b: b, logits: logits, hidden: hidden}
 	return m.last, true, nil
 }
 
@@ -701,6 +763,10 @@ type q4builder struct {
 	g     ggml.Graph
 	n, kv int
 	start int // the position of the first row, set before each call
+	// lo is the first position the attention sees (the MTP layer's cache starts anywhere)
+	lo int
+	// saveRows: a check's graph, the recurrences' inputs kept (q4pend)
+	saveRows bool
 
 	inEmb, inPle, inPos, inMask, inIdx ggml.Tensor
 }
@@ -773,7 +839,7 @@ func (b *q4builder) lastRows(t ggml.Tensor, k int64) ggml.Tensor {
 }
 
 // build is the trunk: the logits of the last row (every row with all).
-func (b *q4builder) build(all bool) ggml.Tensor {
+func (b *q4builder) build(all bool) (logits, hidden ggml.Tensor) {
 	c, cfg, n := b.c, &b.m.Cfg, int64(b.n)
 	E, HC := int64(cfg.Hidden), int64(cfg.HC)
 	b.inEmb = c.Input(c.New2D(ggml.F32, E, n))
@@ -788,6 +854,9 @@ func (b *q4builder) build(all bool) ggml.Tensor {
 	keep := n
 	if !all {
 		keep = 1
+		if b.m.mtp.on {
+			keep = min(n, mtpRows)
+		}
 	}
 	for il := range cfg.Layers {
 		if il == cfg.PLELayer {
@@ -806,9 +875,15 @@ func (b *q4builder) build(all bool) ggml.Tensor {
 		cur, inj = b.hcMix(res, b.wt(il, "hc_ffn_norm.weight"), b.wt(il, "hc_ffn_down_inject.weight"), b.wt(il, "hc_ffn_up.weight"), true)
 		res = b.hcCombine(res, b.moe(il, cur), inj)
 	}
+	if b.m.mtp.on {
+		hidden = c.Cont(c.Reshape2D(c.Cont(res), E*HC, res.Ne[2]))
+	}
+	if !all && keep > 1 {
+		res = b.lastStreams(res, 1)
+	}
 	// the final mixer is the output norm
 	x, _ := b.hcMix(res, b.top("output_hc_norm.weight"), b.top("output_hc_down.weight"), b.top("output_hc_up.weight"), false)
-	return c.MulMat(b.top("output.weight"), x)
+	return c.MulMat(b.top("output.weight"), x), hidden
 }
 
 // ple is the n-gram embedding at layer il on the streams res (llama.cpp's build_ple): the rows'
@@ -830,6 +905,9 @@ func (b *q4builder) ple(il int, res ggml.Tensor) ggml.Tensor {
 	normed := c.Reshape2D(b.streamNorm(gated, b.wt(il, "ple_norm_conv.weight")), wide, n)
 
 	hist, dil := int64(cfg.pleHist()), int64(cfg.PLEN)
+	if b.saveRows {
+		b.side(c.Cpy(normed, c.View2D(m.plePend, wide, n, m.plePend.Nb[1], 0)))
+	}
 	padded := c.Concat(m.pleWin, normed, 1) // [wide, hist+n]
 	b.side(c.Cpy(c.View2D(padded, wide, hist, padded.Nb[1], uintptr(n)*padded.Nb[1]), m.pleWin))
 	var y ggml.Tensor
@@ -915,6 +993,18 @@ func (b *q4builder) linear(il int, x ggml.Tensor) ggml.Tensor {
 		return c.Scale(c.RMSNorm(t, cfg.Eps/d), 1/float32(math.Sqrt(float64(d))))
 	}
 	q, k = l2(q), l2(k)
+	if b.saveRows {
+		p := b.m.pend[il]
+		save := func(src, dst ggml.Tensor) {
+			b.side(c.Cpy(src, c.View1D(dst, src.Ne[0]*src.Ne[1]*src.Ne[2]*src.Ne[3], 0)))
+		}
+		save(q, p.q)
+		save(k, p.k)
+		save(v, p.v)
+		save(g, p.g)
+		save(beta, p.beta)
+		save(qkv, p.qkv)
+	}
 
 	state := c.Reshape4D(b.m.ssm[il], S, S, Hv, 1)
 	res := c.GatedDeltaNet(q, k, v, g, beta, state)
