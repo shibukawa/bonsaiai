@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"maps"
 	"math"
 	"path/filepath"
 	"time"
@@ -41,7 +42,17 @@ func init() {
 		}
 		return nil
 	}
-	r.Load = loadDepth
+	r.Load, r.Usable = loadDepth, usableDepth
+}
+
+// usableDepth is chat.GGMLRecordUsable, an export of QNN's format (the programs the HTP lowers)
+// counted as QNN's package, not as an export given by hand.
+func usableDepth(f airole.Files) error {
+	if dir := f.Path("export"); dir != "" && (depth.FormatOf(dir) == llm.BackendQNN || moge.FormatOf(dir) == llm.BackendQNN) {
+		f.Paths = maps.Clone(f.Paths)
+		delete(f.Paths, "export")
+	}
+	return chat.GGMLRecordUsable(f)
 }
 
 func prepareDepth(e airole.PrepareEnv) (f airole.Files, err error) {
@@ -66,6 +77,24 @@ func prepareDepth(e airole.PrepareEnv) (f airole.Files, err error) {
 		iron.ShareExport(dir, logf(e.Log))
 		f.Set("export", dir)
 		return f, nil
+	}
+	if e.NPU.Vendor == "qualcomm" && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
+		// the ViT (MoGe-2's encoder) on ggml's graphs (qualcomm.ggml): its ggml-hexagon package, the heads the
+		// export's programs from the model's QNN package (nothing compiled here); without either,
+		// QNN's alone below
+		if qf, ok := chat.QNNPackageFiles(e, "depth"); ok && qf.Path("export") != "" {
+			if g, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
+				f = qf
+				f.Set("ggml", g)
+				f.SetValue("name", e.Base.Name)
+				f.SetValue("backend", llm.BackendQNN)
+				f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.GGMLRecordUsable
+				return f, nil
+			}
+			logf(e.Log)("%s: no package for ggml's graphs on the HTP here or in the sources: its QNN package", e.Base.Name)
+			qf.SetValue("name", e.Base.Name)
+			return qf, nil
+		}
 	}
 	var dir string
 	switch mg := m.Family == "moge"; {
@@ -98,6 +127,7 @@ func prepareDepth(e airole.PrepareEnv) (f airole.Files, err error) {
 		return f, err
 	}
 	f.Set("export", dir)
+	f.SetValue("name", e.Base.Name) // chat.GGMLRecordUsable
 	return f, nil
 }
 
@@ -127,7 +157,7 @@ func loadDepth(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 	if err != nil {
 		return nil, err
 	}
-	d := &depthEstimator{dev: dev, name: e.Model, dir: dir}
+	d := &depthEstimator{dev: dev, name: e.Model, dir: dir, ggml: f.Path("ggml")}
 	d.model, _ = chat.Lookup(e.Model)
 	ctx = chat.WithModel(ctx, d.model)
 	lf := logf(e.Log)
@@ -163,6 +193,7 @@ type depthEstimator struct {
 	model chat.Model
 	name  string
 	dir   string
+	ggml  string // the ggml-hexagon package of DA3's ViT (MoGe-2's encoder), "" for none
 }
 
 func (d *depthEstimator) Model() string  { return d.name }
@@ -215,7 +246,12 @@ func (d *depthEstimator) EstimateWith(ctx context.Context, img image.Image, o vi
 		return nil, fmt.Errorf("vision: %s takes %d pictures of a scene together (EstimateViews)", filepath.Base(d.dir), d.mv.Views)
 	case d.mg != nil:
 		d.mg.FovX = o.FovX
-		r, err := d.mg.Estimate(ctx, img)
+		var r *moge.Result
+		if d.ggml != "" {
+			r, err = d.mg.EstimateGGML(ctx, img, d.ggml)
+		} else {
+			r, err = d.mg.Estimate(ctx, img)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -229,7 +265,12 @@ func (d *depthEstimator) EstimateWith(ctx context.Context, img image.Image, o vi
 		out.Took = time.Since(t0)
 		return out, nil
 	}
-	r, err := d.da.Estimate(ctx, img)
+	var r *depth.Result
+	if d.ggml != "" {
+		r, err = d.da.EstimateGGML(ctx, img, d.ggml)
+	} else {
+		r, err = d.da.Estimate(ctx, img)
+	}
 	if err != nil {
 		return nil, err
 	}

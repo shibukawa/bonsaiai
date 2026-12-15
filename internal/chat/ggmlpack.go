@@ -27,13 +27,19 @@ import (
 // as its recipe says (qualcomm.ggml), the same for every generation of HTP.
 const GGMLPackKind = "ggml-hexagon-package"
 
-// GGMLRecipeOf is model m's qualcomm.ggml: nil when it runs on QNN alone.
+// GGMLRecipeOf is model m's qualcomm.ggml: nil when it runs on QNN alone, as on a machine of less
+// memory than the recipe's (FLUX.2 klein's 32 GB: its text encoder and DiT on the HTP took 13.7 GB
+// of commit charge where QNN's took 3.5).
 func GGMLRecipeOf(m Model) *recipe.QualcommGGML {
 	rf, err := recipe.Get()
 	if err != nil {
 		return nil
 	}
-	return rf.QualcommGGMLOf(recipeName(m))
+	g := rf.QualcommGGMLOf(recipeName(m))
+	if g != nil && g.Memory > 0 && MachineMemory() < g.Memory {
+		return nil
+	}
+	return g
 }
 
 func recipeName(m Model) string {
@@ -111,6 +117,32 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 		return "", err
 	}
 	ck := RepoDir(m.Source())
+	if fw, ok := ggmlFamilyWriters[m.Family]; ok && (len(fw.fetch) > 0 || fw.pick != nil) {
+		// a checkpoint of its own files (MoGe-2's model.pt, EfficientSAM's ONNX encoder), written here
+		files := fw.fetch
+		if fw.pick != nil {
+			files = fw.pick(m)
+		}
+		for _, f := range files {
+			if _, err := fetch(ctx, m.Source(), f, log); err != nil {
+				return "", err
+			}
+		}
+		tmp := dir + ".part"
+		os.RemoveAll(tmp)
+		if err := os.MkdirAll(tmp, 0o755); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(log, "%s: writing the checkpoint as a GGUF (q8_0)\n", m.Name)
+		write := fw.write
+		if fw.writeFiles != nil {
+			write = func(dir, out string) error { return fw.writeFiles(dir, out, files) }
+		}
+		if err := write(ck, filepath.Join(tmp, GGMLFile)); err != nil {
+			return "", err
+		}
+		return finishGGMLPackage(p, m, tmp, dir, log)
+	}
 	if _, err := fetch(ctx, m.Source(), "config.json", log); err != nil {
 		return "", err
 	}
@@ -146,7 +178,11 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 	// the models llama.cpp's converter does not take: written here, in q8_0 (ggmldec's writers),
 	// with the checkpoint's files their loaders read
 	raw, _ := os.ReadFile(filepath.Join(ck, "config.json"))
-	if w, ok := ggmlWriters[modelType(raw)]; ok {
+	w, ok := ggmlWriters[modelType(raw)]
+	if !ok {
+		w, ok = ggmlFamilyWriters[m.Family]
+	}
+	if ok {
 		if g.Quant != "q8_0" || g.Embedding != "" || len(g.Tensors) > 0 {
 			return "", fmt.Errorf("chat: %s: a %s package is written in q8_0 alone (its recipe's qualcomm.ggml)", m.Name, modelType(raw))
 		}
@@ -211,19 +247,75 @@ func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error
 			return "", err
 		}
 	}
+	if x, ok := ggmlExtras[m.Family]; ok {
+		if err := x(ck, tmp, log); err != nil {
+			return "", fmt.Errorf("chat: %s: %w", m.Name, err)
+		}
+	}
 	return finishGGMLPackage(p, m, tmp, dir, log)
+}
+
+// ggmlExtras write what a family's package holds besides the text model llama.cpp's tools write:
+// LFM3-Audio-2B-TTS's depthformer (depth.gguf, ggmldec.WriteDepthformerGGUF), which its speech
+// output runs on ggml's graphs beside the text model.
+var ggmlExtras = map[string]func(ck, tmp string, log io.Writer) error{
+	"lfm3-audio-tts": func(ck, tmp string, log io.Writer) error {
+		fmt.Fprintln(log, "writing the depthformer as a GGUF (q8_0)")
+		return ggmldec.WriteDepthformerGGUF(ck, filepath.Join(tmp, "depth.gguf"))
+	},
+}
+
+// ggmlWriter writes a checkpoint as model.gguf, the checkpoint's files a package holds beside it,
+// and the files to fetch where the checkpoint has no config.json nor safetensors (MoGe-2's model.pt).
+type ggmlWriter struct {
+	write func(dir, out string) error
+	files []string
+	fetch []string
+	// pick names the files to fetch by the model (EfficientSAM's encoder of its size), writeFiles
+	// writes from them (in place of write)
+	pick       func(m Model) []string
+	writeFiles func(dir, out string, files []string) error
 }
 
 // ggmlWriters write the checkpoints of a config.json's model_type that llama.cpp's converter does
 // not take, and name the checkpoint's files the package holds beside model.gguf.
-var ggmlWriters = map[string]struct {
-	write func(dir, out string) error
-	files []string
-}{
-	ggmldec.WhisperArch: {ggmldec.WriteWhisperGGUF, []string{"config.json", "generation_config.json", "tokenizer.json"}},
-	ggmldec.SiglipArch:  {ggmldec.WriteSiglipGGUF, []string{"config.json", "tokenizer.json"}},
+var ggmlWriters = map[string]ggmlWriter{
+	ggmldec.WhisperArch: {write: ggmldec.WriteWhisperGGUF, files: []string{"config.json", "generation_config.json", "tokenizer.json"}},
+	ggmldec.SiglipArch:  {write: ggmldec.WriteSiglipGGUF, files: []string{"config.json", "tokenizer.json"}},
+	ggmldec.CohereArch:  {write: ggmldec.WriteCohereGGUF, files: []string{"config.json", "tokenizer.json"}},
 	// PLaMo-Embedding (PlamoBiModel; WritePlamoEmbedGGUF takes no other "plamo")
-	"plamo": {ggmldec.WritePlamoEmbedGGUF, []string{"config.json", "tokenizer.model"}},
+	"plamo": {write: ggmldec.WritePlamoEmbedGGUF, files: []string{"config.json", "tokenizer.model"}},
+}
+
+// ggmlFamilyWriters are ggmlWriters for the checkpoints of a family whose config.json names no
+// model_type: Depth Anything 3's backbone (its head stays the export's program).
+var ggmlFamilyWriters = map[string]ggmlWriter{
+	"da3":  {write: func(dir, out string) error { return ggmldec.WriteDinoGGUF(dir, "model.backbone.pretrained.", out) }, files: []string{"config.json"}},
+	"moge": {write: func(dir, out string) error { return ggmldec.WriteMoGeGGUF(filepath.Join(dir, "model.pt"), out) }, fetch: []string{"model.pt"}},
+	// FLUX.2 klein's text encoder (Qwen3's layers up to the DiT's last tap) and DiT, from the
+	// Diffusers repository's transformer and text_encoder (its VAE stays QNN's programs)
+	"flux2-klein": {
+		write: ggmldec.WriteFlux2GGUF,
+		fetch: []string{"transformer/config.json", "transformer/diffusion_pytorch_model.safetensors", "text_encoder/config.json",
+			"text_encoder/model.safetensors.index.json", "text_encoder/model-00001-of-00002.safetensors", "text_encoder/model-00002-of-00002.safetensors"},
+	},
+	// EfficientSAM's image encoder, from the ONNX file of the model's size its sha256 names
+	"efficientsam": {
+		pick: func(m Model) []string {
+			for f := range m.SHA256 {
+				if strings.HasSuffix(f, "_encoder.onnx") {
+					return []string{f}
+				}
+			}
+			return nil
+		},
+		writeFiles: func(dir, out string, files []string) error {
+			if len(files) != 1 {
+				return fmt.Errorf("chat: no encoder's ONNX file named in models.yaml's sha256")
+			}
+			return ggmldec.WriteEfficientSAMGGUF(filepath.Join(dir, files[0]), out)
+		},
+	},
 }
 
 // finishGGMLPackage moves the package made in tmp to dir, describes it and puts it in the

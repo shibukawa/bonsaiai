@@ -57,7 +57,7 @@ func prepareKlein(e airole.PrepareEnv, edit bool) (f airole.Files, err error) {
 	case e.NPU.AMD():
 		vendor = "amd"
 	case e.NPU.Format == llm.BackendQNN:
-		return prepareKleinQNN(e)
+		return prepareKleinQNN(e, edit)
 	case e.NPU.Format != llm.BackendCoreAI:
 		return f, fmt.Errorf("ai/imagegen: %s runs on AMD's NPU, Apple's Neural Engine and Qualcomm's Hexagon NPU; not yet on %s", m.Name, e.NPU.Format)
 	}
@@ -161,10 +161,13 @@ type klein struct {
 	// Warm draws text to image at the first size (the DiT's rows of every size), the edits' rows
 	// and the other sizes' VAE compile at their first picture
 	qnn bool
+	// ggml is the ggml-hexagon package of the text encoder and the DiT (the export's VAE), "" for
+	// none (flux2klein.OpenGGML)
+	ggml string
 }
 
 func loadKlein(ctx context.Context, g *generator, f airole.Files, e airole.LoadEnv) (family, error) {
-	k := &klein{g: g, dir: f.Path("export")}
+	k := &klein{g: g, dir: f.Path("export"), ggml: f.Path("ggml")}
 	var err error
 	g.amd = !flux2klein.IsProgramExport(k.dir)
 	var as []aspect.Aspect
@@ -254,7 +257,13 @@ func (k *klein) open(ctx context.Context, size image.Point) (*flux2klein.Pipelin
 		w, h = 0, 0 // an export of a size alone draws at its own
 	}
 	t0 := time.Now()
-	p, err := flux2klein.OpenAt(chat.WithModel(ctx, k.g.model), k.g.dev, k.dir, w, h, k.g.log)
+	var p *flux2klein.Pipeline
+	var err error
+	if k.ggml != "" {
+		p, err = flux2klein.OpenGGML(chat.WithModel(ctx, k.g.model), k.g.dev, k.dir, k.ggml, w, h, k.g.log)
+	} else {
+		p, err = flux2klein.OpenAt(chat.WithModel(ctx, k.g.model), k.g.dev, k.dir, w, h, k.g.log)
+	}
 	if err != nil {
 		return nil, err
 	}

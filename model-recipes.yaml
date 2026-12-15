@@ -228,7 +228,7 @@ models:
       finish: [{tokenizer: [text/tokenizer.json]}]
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01); qnn.go and the VAE's stages as one program (ranges.go), Qualcomm's (2026-12-06)
-      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", "!internal/imagegen/flux2klein/qnn.go", internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
+      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", "!internal/imagegen/flux2klein/qnn.go", "!internal/imagegen/flux2klein/ggml.go", internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
       # lut8 both (moved from flux2klein's defaults, 2026-12-03): Qwen3-VL-8B's attention sink
       # came out NaN at int8 on the Neural Engine (qwenimage's), and Chroma's (FLUX.1's) DiT put
       # infinities in its later blocks at per-row int8 (docs/design/image-apple.md); the settings
@@ -267,6 +267,12 @@ models:
     # Qualcomm's Hexagon NPU (converted on the machine, flux2klein.ConvertQNN): Core ML packages
     # that qnnlower lowers as they load
     qualcomm:
+      # Qwen3's layers, context_embedder and the DiT on ggml's graphs BonsaiAI builds
+      # (docs/design/qualcomm-hexagon.md, ggmldec.Flux2, flux2klein.OpenGGML), the VAE QNN's
+      # programs of the package below; else that package alone. 1: Q8_0, written by
+      # ggmldec.WriteFlux2GGUF. On machines of 32 GB and more alone: the commit charge 13.7 GB
+      # (the weights 6.8 GB, the VAE's two programs held) where QNN's took 3.5 (the user, 2026-12-15)
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, memory: 32}
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       # (version 2: the files of its edit role too, image-edit beside image; version 1 held the
@@ -1061,6 +1067,10 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: &d1omni-parts {format: int8, seqs: [512], vision_format: fp16, image: 512x512, audio_format: fp16, frames: 3000}
+      # the text model on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md), as
+      # d1-2B's; the vision and audio encoders on QNN (its package's); QNN's packages kept as the
+      # fallback. 1: Q8_0 of llama.cpp b13041, with config.json and calibration.json
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); as d1-2B's,
       # and the audio encoder's format and frames
@@ -1112,6 +1122,10 @@ models:
       # a Chinese full stop a comma; docs/design/audio-models.md). No version: compiled on the
       # device, not packaged
       convert: {format: int8}
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.Cohere), QNN's
+      # programs kept as the fallback. 1: Q8_0, written by ggmldec.WriteCohereGGUF (llama.cpp's
+      # converter takes no Cohere Transcribe), the batch norms folded into the depthwise kernels
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
   cohere-transcribe-2.0-nano: *cohere-transcribe
   whisper-large-v3-turbo:
     qualcomm:
@@ -1157,6 +1171,12 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: &lfm3tts-parts {format: int8, cache: 2048, seqs: [1, 64], depth_format: fp16, codec_format: fp16, codec_frames: 64}
+      # its text model on ggml's graphs (docs/design/qualcomm-hexagon.md, ggmldec.LFM3's StepRows:
+      # rows in, the final hidden state out), the codec decoder QNN's from the
+      # package above; QNN's packages where ggml's libraries are not found. 1: LFM3-1.7B's
+      # quantization (Q8_0, the MLP's up and gate Q4_0). 2: the depthformer too (depth.gguf, Q8_0,
+      # ggmldec.WriteDepthformerGGUF), on the text model's backend; the codec decoder QNN's
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); the text
       # model's KV cache (the TTS prompt and about two minutes of 80 ms frames), its programs'
@@ -1168,7 +1188,7 @@ models:
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go", "!internal/speech/ggml.go"]
     amd:
       # 3: text/ without the text model's copy of the tokenizer and the chat's format
       version: 5
@@ -1490,7 +1510,7 @@ models:
       version: 4
       # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/vision/depth, "!internal/vision/depth/multi.go", "!internal/vision/depth/backends.go", internal/vision/depth/mil, internal/imagegen/milpart]
+      code: [internal/vision/depth, "!internal/vision/depth/multi.go", "!internal/vision/depth/backends.go", "!internal/vision/depth/ggml.go", internal/vision/depth/mil, internal/imagegen/milpart]
       convert: {format: fp16}
       prebuild:
         # the ViT (DINOv2) from coreai-build's h14g program gives a wrong depth on the M2: DA3-BASE's
@@ -1519,6 +1539,10 @@ models:
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
+      # the ViT on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.DinoViT),
+      # the head the export's program; QNN's programs alone where ggml's libraries are not found.
+      # 1: the backbone in Q8_0 (the layer scales folded), written by ggmldec.WriteDinoGGUF
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
     intel:
       convert: {format: fp16}
@@ -1528,6 +1552,11 @@ models:
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
       version: 1
+      # the encoder (the ViT, the projections, the scale head) on ggml's graphs BonsaiAI builds
+      # (docs/design/qualcomm-hexagon.md, ggmldec.DinoViT), the neck and heads the export's
+      # program; QNN's programs alone where ggml's libraries are not found. 1: Q8_0 (the layer
+      # scales folded), written by ggmldec.WriteMoGeGGUF from model.pt
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       # 3: version 2 in the sources took the exports of before (ailower.FormatVersion 2 kept their
@@ -1535,7 +1564,7 @@ models:
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/vision/moge, "!internal/vision/moge/backends.go", internal/vision/moge/mil, internal/vision/depth/format.go, internal/vision/depth/mil, internal/imagegen/milpart]
+      code: [internal/vision/moge, "!internal/vision/moge/backends.go", "!internal/vision/moge/ggml.go", internal/vision/moge/mil, internal/vision/depth/format.go, internal/vision/depth/mil, internal/imagegen/milpart]
       convert: {format: fp16}
       prebuild:
         # the dense head from coreai-build's h14g program draws a band across the depth on the M2
@@ -1701,8 +1730,13 @@ models:
       # loaded in 7 s against 33 s, 0.28 against 0.71 GB at its peak; Ti 2 s against 19 s
       prebuilt: true
       archs: [h14g]
-      code: [internal/vision/segment, internal/onnx]
+      code: [internal/vision/segment, "!internal/vision/segment/ggml.go", internal/onnx]
       convert: {format: fp16}
+    qualcomm:
+      # the image encoder on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md,
+      # ggmldec.ESAMEncoder), the decoder the host's (its ONNX file); else QNN's program (the Core
+      # ML package lowered on the device). 1: Q8_0, written by ggmldec.WriteEfficientSAMGGUF
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     amd:
       # (3: the decoder's part file in the export (segment.DecoderPart): a run reads no ONNX file, 2026-12-04)
       version: 3

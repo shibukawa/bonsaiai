@@ -16,6 +16,7 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/speech/internal/bridge"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
@@ -44,6 +45,29 @@ func prepareSpeak(e airole.PrepareEnv) (f airole.Files, err error) {
 		if c.Dir == "" || len(c.Text) == 0 && c.IronText == "" || c.Depth == "" || c.Codec == "" {
 			return f, errors.New("programs converted by hand take all of checkpoint, text (or iron-text), depth and codec")
 		}
+	case e.NPU.Vendor == "qualcomm" && !cpu && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere():
+		// a model its recipe runs on ggml's graphs on the HTP (qualcomm.ggml): its text model the
+		// ggml-hexagon package's, the depthformer, the codec decoder and the tables its QNN
+		// package's (nothing converted); without either, QNN's alone below
+		if qf, ok := chat.QNNPackageFiles(e, "speak"); ok {
+			if dir, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
+				f.Set("ggml", dir)
+				for _, k := range []string{"depth", "codec", "dir", "weights", "tokenizer"} {
+					f.Set(k, qf.Paths[k]...)
+				}
+				f.SetValue("name", e.Base.Name)
+				f.SetValue("backend", llm.BackendQNN)
+				f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.GGMLRecordUsable
+				return f, nil
+			}
+			logf(e.Log)("%s: no package for ggml's graphs on the HTP here or in the sources: its QNN package", e.Base.Name)
+			qf.SetValue("name", e.Base.Name)
+			return qf, nil
+		}
+		logf(e.Log)("%s: no QNN package here or in the sources: converted here", e.Base.Name)
+		if c, err = isp.Prepare(e.Ctx, isp.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: e.NPU.Format, Log: e.Log}); err != nil {
+			return f, err
+		}
 	case e.NPU.AMD() && !cpu:
 		// AMD's NPU runs the export of tools/amd/iron_lfm3speech.py
 		if c, err = isp.PrepareAMD(e.Ctx, e.Base, e.Log); err != nil {
@@ -66,6 +90,7 @@ func prepareSpeak(e airole.PrepareEnv) (f airole.Files, err error) {
 	f.Set("dir", c.Dir)
 	f.Set("weights", c.Weights)
 	f.Set("tokenizer", c.Tokenizer)
+	f.SetValue("name", e.Base.Name) // chat.GGMLRecordUsable
 	return f, nil
 }
 
@@ -76,9 +101,16 @@ func loadSpeak(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 	if f.Path("supertonic") != "" {
 		return loadSupertonic(ctx, f, e)
 	}
-	s, err := isp.Load(ctx, isp.Config{Text: f.Paths["text"], IronText: f.Path("iron-text"), Depth: f.Path("depth"),
+	c := isp.Config{Text: f.Paths["text"], IronText: f.Path("iron-text"), Depth: f.Path("depth"),
 		Codec: f.Path("codec"), Dir: f.Path("dir"), Tokenizer: f.Path("tokenizer"), Weights: f.Path("weights"),
-		CacheDir: e.Cache, Device: e.NPU.Device, CPU: e.NPU.CPU(e.Def), Log: e.Log})
+		CacheDir: e.Cache, Device: e.NPU.Device, CPU: e.NPU.CPU(e.Def), Log: e.Log}
+	var s *isp.Synth
+	var err error
+	if dir := f.Path("ggml"); dir != "" {
+		s, err = isp.LoadGGML(ctx, c, dir)
+	} else {
+		s, err = isp.Load(ctx, c)
+	}
 	if err != nil {
 		return nil, err
 	}

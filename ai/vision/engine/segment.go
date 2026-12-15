@@ -33,7 +33,7 @@ func init() {
 		}
 		return err
 	}
-	r.Load = loadSegment
+	r.Load, r.Usable = loadSegment, chat.GGMLRecordUsable
 }
 
 // segmentSetup is what segment downloads for model m: its encoder's and decoder's ONNX files,
@@ -61,6 +61,23 @@ func prepareSegment(e airole.PrepareEnv) (f airole.Files, err error) {
 		return f, err
 	}
 	flag := imagedev.DeviceFlag(m)
+	if e.NPU.Vendor == "qualcomm" && imagedev.ProgramDevice(m, e.NPU.Vendor, flag) && chat.GGMLRecipeOf(e.Base) != nil && chat.GGMLHere() {
+		// the image encoder on ggml's graphs (qualcomm.ggml): its ggml-hexagon package, the
+		// decoder's ONNX file for the host; without the package, QNN's program below
+		if g, ok := chat.GGMLPackageOf(e.Ctx, e.Base, e.Log); ok {
+			_, dec, err := segment.Fetch(e.Ctx, s)
+			if err != nil {
+				return f, err
+			}
+			f.Set("ggml", g)
+			f.Set("decoder", dec)
+			f.SetValue("name", e.Base.Name)
+			f.SetValue("backend", llm.BackendQNN)
+			f.SetValue("recipe", chat.RecipeFingerprint(e.Base.Name, llm.BackendQNN)) // chat.GGMLRecordUsable
+			return f, nil
+		}
+		logf(e.Log)("%s: no package for ggml's graphs on the HTP here or in the sources: its QNN program", e.Base.Name)
+	}
 	fetchEnc := func() (string, error) { enc, _, err := segment.Fetch(e.Ctx, s); return enc, err }
 	have := func(dir string) error { _, err := os.Stat(filepath.Join(dir, "model.json")); return err }
 	export := imagedev.AMDFirstRunExport(e.Ctx, e.Base, flag, false, logf(e.Log), e.Log, have, "iron_efficientsam.py", segment.ExportVersion, fetchEnc,
@@ -126,6 +143,8 @@ func loadSegment(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Clos
 	)
 	device := "npu"
 	switch {
+	case f.Path("ggml") != "":
+		sm, err = segment.OpenGGML(ctx, f.Path("ggml"), f.Path("decoder"))
 	case f.Path("cpu-program") != "":
 		device = "cpu"
 		milcpu.Threads = threads(e.Def)

@@ -828,9 +828,13 @@ models:
       generation_config.json: 66f1c7bee7c16a0ec29b660a9c178693aa3aebc527b5b49491eae5485f947bf4
       tokenizer.json: e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5
       model.safetensors: fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30
+    # Qualcomm on ggml's graphs (2026-12-14, model-recipes.yaml qualcomm.ggml; the Snapdragon X2
+    # Plus): 2.8 s of speech in 0.27-0.30 s, 53.2 s in 0.64-0.72 s (74-83x real time, the NPU
+    # 1.8-2.2 J), the system's commit charge 2.6-3.1 GB; on QNN's int8 programs 1.19-1.32 s and
+    # 2.48-2.69 s (20-22x, 3.9-4.2 J), 3.7-4.5 GB. bytes: the ggml-hexagon package (version 1)
     machine: 16
-    memory: {amd: 3.4, apple: 2.4, intel: 2.6, qualcomm: 2.7}
-    bytes: {amd: 2.69e9, apple: 2.21e9, qualcomm: 2.37e9}
+    memory: {amd: 3.4, apple: 2.4, intel: 2.6, qualcomm: 3.1}
+    bytes: {amd: 2.69e9, apple: 2.21e9, qualcomm: 2.27e9}
     about: "Cohere Transcribe 2.0 (2B): transcription of 14 languages (Japanese CER 2.3 on FLEURS), no translation nor timestamps, in 8 bit tables"
   cohere-transcribe-2.0-nano:
     family: cohere-transcribe
@@ -859,8 +863,11 @@ models:
     machine: 8
     # AMD's: the NPU's pinned memory (0.59 GiB) and the process's (0.62 GB) of 70 s of speech (a
     # Ryzen AI 9 365, 2026-12-08); its export packed 0.52 GB in the sources
-    memory: {amd: 1.3, apple: 1.0, intel: 0.8, qualcomm: 0.9}
-    bytes: {amd: 0.65e9, apple: 0.49e9, qualcomm: 0.54e9}
+    # Qualcomm on ggml's graphs (2026-12-14, the Snapdragon X2 Plus): 2.8 s of speech in 0.13-0.14
+    # s, 53.2 s in 0.53-0.70 s (the NPU 1.0-1.2 J), the system's commit charge 1.1-1.2 GB; on QNN's
+    # programs 0.49-0.53 s and 1.50-1.57 s (2.0-2.2 J), 1.1 GB. bytes: the ggml-hexagon package
+    memory: {amd: 1.3, apple: 1.0, intel: 0.8, qualcomm: 1.2}
+    bytes: {amd: 0.65e9, apple: 0.49e9, qualcomm: 0.47e9}
     about: "Cohere Transcribe 2.0 nano (450M): transcription of 14 languages (Japanese CER 4.2 on FLEURS), no translation nor timestamps, in 8 bit tables"
   LFM3-Audio-2B-TTS:
     family: lfm3-audio-tts
@@ -891,9 +898,13 @@ models:
       audio_tokenizer/model.safetensors: 45984a872fdcf0b94cd0ec68822bbf26f0c6fcb580cfaba0f7fa3ee60355137f
     machine: 8
     # AMD's: the NPU's pinned memory and the process's speaking 5 s (a Ryzen AI 9 365, 2026-11-19)
-    memory: {amd: 2.9, apple: 2.4}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15, model-recipes.yaml qualcomm.ggml): the text model
+    # and the depthformer on ggml's graphs, the codec decoder QNN's: 7.0 s of speech in 2.1 s (3.3-3.4x
+    # real time, 24 ms a frame), the system's commit charge 3.1-3.5 GB; on QNN alone 1.8-1.9x (43
+    # ms a frame), 4.3 GB. bytes: the QNN package and the ggml-hexagon package's 1.56 GB
+    memory: {amd: 2.9, apple: 2.4, intel: 2.9, qualcomm: 3.5}
     # AMD: the export for the NPU unpacked (as Hugging Face holds it; packed in the sources)
-    bytes: {amd: 3.20e9, apple: 2.67e9, qualcomm: 3.92e9}
+    bytes: {amd: 3.20e9, apple: 2.67e9, qualcomm: 5.48e9}
     about: "LFM3-Audio-2B speaking a text (24 kHz WAV): its text model in 8 bit tables, the depthformer and the codec decoder in fp16; shares LFM3-Audio-2B's download"
   supertonic-3:
     family: supertonic
@@ -989,8 +1000,15 @@ models:
         d1-Omni-2B.amd-npu2-q4: v6 sha256:2a58578f61fec40f85f3d985fc8080d16dd4d5020af26d22311572e7c77734f3
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/d1-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     machine: 8
-    memory: 2.8
-    bytes: {amd: 2.75e9, apple: 2.62e9, qualcomm: 2.68e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-14, model-recipes.yaml qualcomm.ggml): the text model
+    # on ggml's graphs, the encoders QNN's from its QNN package: a request of 4 questions run in 0.1
+    # s (the whole command 0.3 s, the machine 4.8-8.5 J), 4 questions about a spoken clip in
+    # 0.2-0.3 s (5.8-10.7 J); the system's commit charge 3.4-3.9 GB. On QNN alone (qnn-v81, where
+    # ggml's libraries are not found): 2.1-2.2 s (18.5-20.3 J) and 2.3 s (21-22 J), 2.7 GB
+    memory: {amd: 2.8, apple: 2.8, intel: 2.8, qualcomm: 3.9}
+    # bytes: Qualcomm's the ggml-hexagon package (1.86 GB) and the QNN package its encoders come from
+    # (2.68 GB, held whole)
+    bytes: {amd: 2.75e9, apple: 2.62e9, qualcomm: 4.54e9}
     about: "Liquid AI's d1-Omni-2B: d1 with an audio encoder, questions about images and clips and questions asked as a clip"
   swift-f0:
     family: swiftf0
@@ -1534,6 +1552,10 @@ models:
     # 1024 x 1024 on an M1, 4.9 GB (in the VAE's stages: 3.8 GiB of the process and 0.8 GiB on the
     # Neural Engine; 3.1 GB at 512 x 512), measured (docs/design/image-apple.md, docs/design/image-models.md)
     # M3: 3.92 GB at most over the eight sizes, the programs compiled on the device (2026-11-30)
+    # Qualcomm: QNN's programs (a machine of less than 32 GB). From 32 GB the text encoder and the
+    # DiT run on ggml's graphs (model-recipes.yaml qualcomm.ggml): the system's commit charge 13.7
+    # GB at 1024 x 1024 (a Snapdragon X2 Plus, 2026-12-15), the ggml-hexagon package's 6.8 GB
+    # downloaded beside the QNN package (its VAE's programs)
     memory: {amd: 3.9, apple: 4.9, M3: 3.9, qualcomm: 5.1}
     # AMD: the export for the NPU unpacked (as Hugging Face holds it). Apple: the
     # export of the eight sizes and the edits below, one for every chip but the M1
@@ -1920,10 +1942,14 @@ models:
     machine: 16
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 1.4, apple: 0.9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15, model-recipes.yaml qualcomm.ggml): the ViT on
+    # ggml's graphs, the head the QNN package's: a picture of 504 x 504 in 0.57-0.67 s (the ViT
+    # 0.20-0.24 s), the system's commit charge 1.2-1.5 GB; on QNN alone 0.81-0.89 s (the ViT
+    # 0.36-0.39 s), 1.7 GB. Qualcomm's bytes: the QNN package and the ggml-hexagon package's 0.33 GB
+    memory: {amd: 1.4, apple: 0.9, intel: 1.4, qualcomm: 1.5}
     # AMD: the export for the NPU as the sources hold it (its files as they are: a program of each
     # picture size, each with the weights); Apple and Intel: the checkpoint, converted here
-    bytes: {amd: 6.59e9, intel: 1.4e9, apple: 6.01e9, qualcomm: 6.33e9}
+    bytes: {amd: 6.59e9, intel: 1.4e9, apple: 6.01e9, qualcomm: 6.66e9}
     about: "Depth Anything 3 Mono Large: relative depth and the sky"
   DA3-SMALL:
     family: da3
@@ -1954,8 +1980,12 @@ models:
     machine: 8
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 0.5, apple: 0.6}
-    bytes: {amd: 1.03e9, intel: 0.14e9, apple: 0.57e9, qualcomm: 0.59e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15, model-recipes.yaml qualcomm.ggml): the ViT on
+    # ggml's graphs, the head the QNN package's: a picture of 504 x 504 in 0.37-0.43 s (the ViT
+    # 0.06 s), the system's commit charge 0.5-0.7 GB; on QNN alone 0.49-0.53 s (the ViT 0.15-0.17
+    # s), 0.5 GB. bytes: the QNN package and the ggml-hexagon package's 0.03 GB
+    memory: {amd: 0.5, apple: 0.6, intel: 0.6, qualcomm: 0.7}
+    bytes: {amd: 1.03e9, intel: 0.14e9, apple: 0.57e9, qualcomm: 0.62e9}
     about: "Depth Anything 3 Small, as one view: relative depth and its confidence"
   moge-2-vitl:
     family: moge
@@ -1985,8 +2015,13 @@ models:
     machine: 16
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 2.6, apple: 1.4}
-    bytes: {amd: 8.21e9, intel: 1.3e9, apple: 6.73e9, qualcomm: 8.64e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15, model-recipes.yaml qualcomm.ggml): the encoder on
+    # ggml's graphs, the neck and heads the QNN package's: a picture of 700 x 700 in 1.88-1.95 s (the
+    # encoder 0.43 s), the system's commit charge 1.1 GB; on QNN alone 2.24-2.27 s (0.89-0.92 s),
+    # its ViT compiled on each first load (12 min). bytes: the QNN package and the ggml-hexagon
+    # package's 0.34 GB
+    memory: {amd: 2.6, apple: 1.4, intel: 2.6, qualcomm: 2.6}
+    bytes: {amd: 8.21e9, intel: 1.3e9, apple: 6.73e9, qualcomm: 8.98e9}
     about: "MoGe-2 ViT-L: metric depth without the focal length (solved), points, normals and a mask"
   moge-2-vits:
     family: moge
@@ -2016,8 +2051,12 @@ models:
     machine: 8
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 1.9, apple: 0.8}
-    bytes: {amd: 2.52e9, intel: 0.14e9, apple: 1.37e9, qualcomm: 1.79e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15, model-recipes.yaml qualcomm.ggml): the encoder on
+    # ggml's graphs, the neck and heads the QNN package's: a picture of 700 x 700 in 1.40-1.55 s (the
+    # encoder 0.09-0.11 s), the system's commit charge 1.5-2.0 GB; on QNN alone 1.62-1.72 s (0.13
+    # s), 1.6-1.7 GB. bytes: the QNN package and the ggml-hexagon package's 0.03 GB
+    memory: {amd: 1.9, apple: 0.8, intel: 1.9, qualcomm: 2.0}
+    bytes: {amd: 2.52e9, intel: 0.14e9, apple: 1.37e9, qualcomm: 1.82e9}
     about: "MoGe-2 ViT-S: metric depth, points, normals and a mask"
   YuNet:
     family: yunet
@@ -2120,8 +2159,9 @@ models:
   # image encoder and its prompt's mask decoder; sha256 names each file. The encoder runs on
   # AMD's NPU from an export of tools/amd/iron_efficientsam.py made on the first run, on Apple's
   # Neural Engine and Intel's NPU converted from its ONNX file on the first run (M3: 0.4 s for S,
-  # all on the Neural Engine; docs/design/vision-models.md), elsewhere on the CPU (ONNX Runtime, else bonsaiai's
-  # evaluator); the decoder on the host, per prompt
+  # all on the Neural Engine; docs/design/vision-models.md), on Qualcomm's HTP on ggml's graphs
+  # (model-recipes.yaml qualcomm.ggml: the ggml-hexagon package), elsewhere on the CPU (ONNX
+  # Runtime, else bonsaiai's evaluator); the decoder on the host, per prompt
   EfficientSAM-Ti:
     family: efficientsam
     tag: ti
@@ -2141,15 +2181,19 @@ models:
         encoder: efficientsam_ti_encoder-r1-fp16-1024.mlpackage/v5 sha256:1adeb550311b9e68819958aa1933dbc2dc8335cc5445a5419c05d15b250309d2
     license: {id: apache-2.0, url: "https://github.com/yformer/EfficientSAM/blob/main/LICENSE", class: open}
     sha256: {efficientsam_ti_encoder.onnx: 84ed466ffcc5c1f8d08409bc34a23bb364ab2c15e402cb12d4335a42be0e0951, efficientsam_ti_decoder.onnx: a62f8fa5ea080447c0689418d69e58f1e83e0b7adf9c142e2bd9bcc8045c0b11}
-    # Qualcomm's Hexagon NPU lowers the encoder's Core ML package: 0.43 s a picture (Ti) where the
-    # CPU (bonsaiai's own executor) takes 13.4 s, the same mask (2026-12-06)
+    # Qualcomm's Hexagon NPU: the encoder on ggml's graphs, 90-124 ms (Ti) and 160-178 ms (S) where
+    # QNN's program lowered from the Core ML package takes 128-153 and 304-339 ms; the masks' IoU
+    # 0.98-0.999 (2026-12-15). The decoder on the host takes 250-350 ms either way
     device: {amd: npu, qualcomm: npu}
     machine: 8
     # AMD: 118 MiB pinned on the NPU and 274 MiB of the process (the decoder in float64)
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 0.4, apple: 0.5}
-    bytes: {amd: 0.03e9, apple: 0.03e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15): the encoder on ggml's graphs, the system's commit
+    # charge 0.42-0.46 GB over the idle's (QNN's program 0.19-0.45 GB). bytes: the ggml-hexagon
+    # package (11 MB) and the decoder's ONNX file (17 MB)
+    memory: {amd: 0.4, apple: 0.5, intel: 0.5, qualcomm: 0.5}
+    bytes: {amd: 0.03e9, apple: 0.03e9, qualcomm: 0.03e9}
     about: "EfficientSAM-Ti: the mask of the thing a point or a box picks in a picture (Segment Anything's prompts); a ViT-Tiny at 1024 x 1024, 10M parameters"
   EfficientSAM-S:
     hub:
@@ -2171,8 +2215,11 @@ models:
     # AMD: 158 MiB on the NPU and 267 MiB of the process
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 0.45, apple: 0.5}
-    bytes: {amd: 0.07e9, apple: 0.06e9}
+    # Qualcomm (a Snapdragon X2 Plus, 2026-12-15): the encoder on ggml's graphs, the commit charge
+    # 0.52 GB over the idle's (QNN's program 0.44-0.67 GB). bytes: the ggml-hexagon package (32 MB)
+    # and the decoder's ONNX file (17 MB)
+    memory: {amd: 0.45, apple: 0.5, intel: 0.5, qualcomm: 0.55}
+    bytes: {amd: 0.07e9, apple: 0.06e9, qualcomm: 0.05e9}
     about: "EfficientSAM-S: the same with a ViT-Small, closer masks, about 3 times the work"
 
 categories:
