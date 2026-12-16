@@ -48,6 +48,17 @@ contents:
     expand: true
     type: doc
 
+  # the package's own directories, which rpm removes with it only when the package lists them
+  - dst: /usr/share/doc/bonsaiai
+    type: dir
+    file_info:
+      mode: 0755
+  - dst: /usr/share/licenses/bonsaiai
+    type: dir
+    packager: rpm
+    file_info:
+      mode: 0755
+
   # the licenses: Debian's copyright file; Fedora's licenses directory
   - src: ${STAGE}/LICENSE
     dst: /usr/share/doc/bonsaiai/copyright

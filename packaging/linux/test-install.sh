@@ -98,9 +98,16 @@ docker run --rm -v "$rpm:/tmp/bonsaiai.rpm:ro" fedora:latest bash -euo pipefail 
   [[ -f /usr/share/licenses/bonsaiai/LICENSE ]] || { echo "failed: no license" >&2; exit 1; }
   echo "ok: installed with dnf, the commands run"
   dnf remove -y -q bonsaiai > /dev/null
-  if rpm -q bonsaiai > /dev/null || [[ -e /usr/bin/bonsaiai || -e /usr/share/licenses/bonsaiai ]]; then
-    echo "failed: bonsaiai is left" >&2
+  if rpm -q bonsaiai > /dev/null; then
+    echo "failed: rpm still has bonsaiai" >&2
     exit 1
   fi
+  for p in /usr/bin/bonsaiai /usr/bin/bonsaiaid /usr/share/doc/bonsaiai /usr/share/licenses/bonsaiai; do
+    if [[ -e $p ]]; then
+      echo "failed: $p is left:" >&2
+      find "$p" | head -20 >&2
+      exit 1
+    fi
+  done
   echo "ok: nothing of the .rpm is left"
 '
