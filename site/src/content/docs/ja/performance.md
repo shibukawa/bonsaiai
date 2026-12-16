@@ -116,9 +116,10 @@ SigLIP 2 の既定の 444 ラベルの埋め込みは Snapdragon X2 Plus の bas
 |---|---|---|---|
 | LFM3-1.7B のチャット | 1.7 GB | 2.2 GB | 3.3 GB (QNN 7.9 GB) |
 | Gemma 4 E2B のチャット | | 4.6 GB | 4.6 GB (QNN 8.5 GB) |
-| Qwen4-35B-A3B、16 GB | 8.6 GB (M1、測定) | 9.1 GB (見積もり) | |
+| Qwen4-35B-A3B、16 GB | 8.6 GB (M1、測定) | 7.4 GB。ほかにディスクから読む専門家のページキャッシュ 5.5 GB | |
+| Qwen4-35B-A3B、48 GB | | 28.4 GB | |
 | Qwen4-35B-A3B、32 GB | | | ggml-hexagon で 20.9 GB (QNN 19.3 GB) |
-| gpt-oss-20b | | 12.2 GiB のところ 6.9 GiB | 15.0 GB (全部を NPU に) |
+| gpt-oss-20b | | 16 GB の機械で 12.2 GiB のところ 6.9 GiB。64 GB の機械では全部を NPU に置いて 13.4 GB | 15.0 GB (全部を NPU に) |
 | FLUX.2 klein 4B (重み 16 GB)、512 × 512 | 3.1 GB (M1) | 1.9 GB | |
 | FLUX.2 klein 4B、1024 × 1024 の最大 | 4.9 GB | 3.9 GB | ggml-hexagon で 13.7 GB (32 GB 以上)。QNN で 3.5 GB |
 | FLUX.3 klein (重み 20 GB)、512 × 512 | | 2.7 GB | |
@@ -128,7 +129,7 @@ SigLIP 2 の既定の 444 ラベルの埋め込みは Snapdragon X2 Plus の bas
 | 効果音、10 秒 | | 9.1 GB | 5.2 GB (QNN 3.9 GB) |
 | PLaMo-Embedding-1B | | 2.2 GB | 1.2 GB (QNN 4.1 GB) |
 
-AMD の 2026-12-16 の値は、bonsaiaid のプロセスの常駐メモリと、NPU のために固定したメモリ (`/proc/meminfo` の Unevictable の増え方) の最大の和です。重みのファイルのページキャッシュは含みません (Anima と Ming-Image は 1 ステップごとに重みをページキャッシュから読み直します)。Snapdragon X2 Plus の列はシステムのコミットの増え方です (チャットのキャッシュは 32768 位置)。FLUX.2 klein の ggml-hexagon の 13.7 GB (重み 6.8 GB、VAE の 2 ステージの保持に約 2.3 GB) は 16 GB の機械に乗らないので、32 GB 未満の機械は QNN で動かします。FLUX.3 klein、Ming-Image、Qwen4-35B-A3B も同じです。
+AMD の 2026-12-16 の値は、bonsaiaid のプロセスの常駐メモリと、NPU のために固定したメモリ (`/proc/meminfo` の Unevictable の増え方) の最大の和です。重みのファイルのページキャッシュは含みません (Anima と Ming-Image は 1 ステップごとに重みをページキャッシュから読み直します)。Qwen4-35B-A3B の 16 GB の行は 12 GB のメモリ制限の下で測りました。Snapdragon X2 Plus の列はシステムのコミットの増え方です (チャットのキャッシュは 32768 位置)。FLUX.2 klein の ggml-hexagon の 13.7 GB (重み 6.8 GB、VAE の 2 ステージの保持に約 2.3 GB) は 16 GB の機械に乗らないので、32 GB 未満の機械は QNN で動かします。FLUX.3 klein、Ming-Image、Qwen4-35B-A3B も同じです。
 
 16 GB の機械で Gemma 4 E2B、PLaMo-Embedding-1B、PLaMo 3 Translate 2B をいっしょに動かして 6.3〜6.7 GB。
 
