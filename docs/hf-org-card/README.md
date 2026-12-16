@@ -26,9 +26,8 @@ This organization holds the models converted for those NPUs. A machine downloads
 ## Try it
 
 ```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest   # the commands, into ~/go/bin
-bonsaiai service install                                  # macOS and Linux
-bonsaiai-chat "What is the capital of Japan?"             # the first run downloads the model for this machine's NPU
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # the commands, into ~/go/bin (Windows: or the installer of the releases)
+bonsaiai-chat "What is the capital of Japan?"             # the first run asks, then downloads the model for this machine's NPU
 bonsaiai-chat -m translate "桜が満開です。"
 bonsaiai-image generate "A red fox in a snowy forest at dawn"
 bonsaiai-audio transcribe speech.wav

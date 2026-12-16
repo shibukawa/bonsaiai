@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The MSI of Bonsai AI Engine, for x64 or arm64 (wix build -arch); packaging\windows\build.ps1
+  builds it from the folder $(Stage) (the commands, bonsaiaidw.exe, the licenses, and on arm64
+  ggml\ with GenieX's libraries, used there as they are: internal/ggml).
+
+  It installs for the user who runs it, without an administrator, into
+  %LOCALAPPDATA%\Programs\bonsaiai, and puts that on the user's Path. Nothing is started at login:
+  a command starts bonsaiaid when it needs it, and bonsaiai service install has Windows start it at
+  login. The models stay in the cache (%LOCALAPPDATA%\bonsaiai) when it is removed.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="Bonsai AI Engine" Manufacturer="Yoshiki Shibukawa" Version="$(Version)"
+           UpgradeCode="872EBF3D-A35E-47BF-B31F-3774CFA0D71F" Scope="perUser" Language="1033">
+    <SummaryInformation Description="Bonsai AI Engine: AI models on the NPU of this PC" />
+    <!-- the same version again replaces it too: builds of commits after one tag share its numbers -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Bonsai AI Engine is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/shibukawa/bonsaiai" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- A Bonsai AI Engine installed already (InstallDir, below): its bonsaiaid runs from
+         bonsaiaid.exe and its engine has ggml's libraries open, which an update or removal could
+         not replace while they run, so it is stopped first (bonsaiai service stop waits for it).
+         Removing it also takes bonsaiaid out of the Run key (bonsaiai service uninstall), which
+         would be left pointing at nothing. -->
+    <Property Id="OLDBONSAIAI">
+      <RegistrySearch Root="HKCU" Key="Software\bonsaiai" Name="InstallDir" Type="directory">
+        <FileSearch Name="bonsaiai.exe" />
+      </RegistrySearch>
+    </Property>
+    <!-- They run with WixQuietExec (WiX's util extension), without a console window, and what
+         they write goes to msiexec's log. Each sets WixQuietExecCmdLine just before it runs. -->
+    <CustomAction Id="StopBonsaiaid" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
+    <CustomAction Id="UninstallService" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
+    <SetProperty Id="WixQuietExecCmdLine" Action="CmdStopBonsaiaid" Before="StopBonsaiaid" Sequence="execute"
+                 Value="&quot;[OLDBONSAIAI]&quot; service stop" Condition="OLDBONSAIAI" />
+    <SetProperty Id="WixQuietExecCmdLine" Action="CmdUninstallService" Before="UninstallService" Sequence="execute"
+                 Value="&quot;[OLDBONSAIAI]&quot; service uninstall" Condition="OLDBONSAIAI AND REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <InstallExecuteSequence>
+      <Custom Action="StopBonsaiaid" Before="InstallValidate" Condition="OLDBONSAIAI" />
+      <Custom Action="UninstallService" After="StopBonsaiaid" Condition="OLDBONSAIAI AND REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="bonsaiai" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Bonsaiai" Title="Bonsai AI Engine" AllowAbsent="no" Level="1">
+      <!-- every file of the stage: the commands, bonsaiaidw.exe, the licenses, ggml\ -->
+      <ComponentGroupRef Id="StageFiles" />
+      <!-- the user's Path, and where it is installed (OLDBONSAIAI of the next) -->
+      <Component Id="UserPath" Directory="INSTALLFOLDER" Guid="5B0F7C7E-1D84-4F0A-9C55-7C3B0E9B4A21">
+        <RegistryValue Root="HKCU" Key="Software\bonsaiai" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <Environment Id="UserPath" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="no" Permanent="no" />
+        <RemoveFolder Id="RemoveUserProgramsFolder" Directory="UserProgramsFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+      </Component>
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="StageFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(Stage)\**" />
+    </ComponentGroup>
+  </Fragment>
+</Wix>

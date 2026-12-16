@@ -30,8 +30,25 @@ func ServiceFile() string { return filepath.Join(unitDir(), Unit+".service") }
 
 func socketFile() string { return filepath.Join(unitDir(), Unit+".socket") }
 
-// LogWhere is where the service's log is: systemd's journal.
-func LogWhere() string { return "journalctl --user -u " + Unit }
+// LogWhere is where bonsaiaid's log is: systemd's journal for the installed service, else the
+// file of one started without it (OwnLogPath).
+func LogWhere() string {
+	if Installed() == "" {
+		return OwnLogPath()
+	}
+	return "journalctl --user -u " + Unit
+}
+
+// OwnLogPath is the log of a bonsaiaid started without systemd (Launch): bonsaiaid.log in
+// bonsaiai under XDG_STATE_HOME (~/.local/state).
+func OwnLogPath() string {
+	d := os.Getenv("XDG_STATE_HOME")
+	if d == "" {
+		home, _ := os.UserHomeDir()
+		d = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(d, "bonsaiai", "bonsaiaid.log")
+}
 
 // unitPath quotes a path for a unit file: in double quotes, with its backslashes, quotes and
 // specifiers (%) escaped.

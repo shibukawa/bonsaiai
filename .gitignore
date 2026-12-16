@@ -18,6 +18,9 @@ __pycache__/
 /bonsaiai-server.exe
 /bonsaiai-image
 /bonsaiai-image.exe
+/bonsaiaid
+/bonsaiaid.exe
+/bonsaiaidw.exe
 /ctxbench
 /ctxbench.exe
 /gemvbench
@@ -47,3 +50,6 @@ __pycache__/
 *.test.exe
 # bonsaiai-dev agentbench: the tracks, the work and the results
 /agentbench/
+
+# packaging/windows/build.ps1 without -Stage
+/packaging/windows/_stage-*/

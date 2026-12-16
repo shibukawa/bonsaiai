@@ -37,6 +37,13 @@ type Supervisor struct {
 	Executable string
 	// Log receives what the supervisor does and the engine's standard error (os.Stderr when nil).
 	Log io.Writer
+	// StartedBy is who started it in the background when no service manager did (ByClient,
+	// ByStart, ByLogin; Hello.Service): a restart, or its executable replaced, ends it, and a
+	// client starts the next (Launch). "" for one run by hand.
+	StartedBy string
+	// ExitIdle has it exit after the idle time without an engine or a request, as one the service
+	// manager started does (ByClient).
+	ExitIdle bool
 
 	mu       sync.Mutex
 	child    *child
@@ -170,6 +177,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	how := "listening"
 	if launched {
 		how = "started by " + serviceManager()
+	} else if s.StartedBy != "" {
+		how = "started by " + s.StartedBy + ", listening"
 	}
 	fmt.Fprintf(s.Log, "bonsaiaid %s (protocol %d, pid %d): %s on %s\n", Build(), Protocol, os.Getpid(), how, s.Socket)
 
@@ -186,7 +195,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		os.Remove(s.Socket)
 	}
 	if errors.Is(err, http.ErrServerClosed) {
-		if s.restart.Load() && !launched {
+		if s.restart.Load() && !launched && !startedBackground(s.StartedBy) {
 			return ErrRestart
 		}
 		return nil
@@ -194,10 +203,17 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	return err
 }
 
-// watch shuts the supervisor down when ctx ends, and, when the service manager started it, after
-// the idle time without an engine or a request, or when its executable has been replaced (go
-// install): the service manager starts the new one at the next connection.
+// watch shuts the supervisor down when ctx ends, and, when the service manager started it (or
+// ExitIdle), after the idle time without an engine or a request, or when its executable has been
+// replaced (go install, an installer; one started in the background too): the service manager,
+// or a client (Launch), starts the new one at the next connection.
 func (s *Supervisor) watch(ctx context.Context, launched bool, stop chan struct{}) {
+	idles := launched || s.ExitIdle
+	ends := launched || startedBackground(s.StartedBy)
+	by := serviceManager()
+	if !launched {
+		by = "a client"
+	}
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	for {
@@ -210,16 +226,16 @@ func (s *Supervisor) watch(ctx context.Context, launched bool, stop chan struct{
 		case <-t.C:
 		}
 		s.reload(0)
-		if !launched || s.active.Load() > 0 || s.engineRunning() {
+		if !ends || s.active.Load() > 0 || s.engineRunning() {
 			continue
 		}
 		since := time.Since(time.Unix(0, s.last.Load()))
 		if s.replaced() {
-			fmt.Fprintf(s.Log, "bonsaiaid: %s has been replaced; exiting for %s to start the new one\n", s.exe, serviceManager())
+			fmt.Fprintf(s.Log, "bonsaiaid: %s has been replaced; exiting for %s to start the new one\n", s.exe, by)
 			s.shutdown()
 			return
 		}
-		if s.Idle > 0 && since > s.Idle {
+		if idles && s.Idle > 0 && since > s.Idle {
 			fmt.Fprintf(s.Log, "bonsaiaid: idle for %s; exiting\n", since.Round(time.Second))
 			s.shutdown()
 			return
@@ -279,6 +295,8 @@ func (s *Supervisor) hello() Hello {
 	h.Executable, h.Started = s.exe, s.since.UnixNano()
 	if s.launched {
 		h.Service = serviceManager()
+	} else {
+		h.Service, h.ExitIdle = s.StartedBy, s.ExitIdle
 	}
 	env, files, err := s.environ()
 	h.Settings, h.Files = Settings(env), files

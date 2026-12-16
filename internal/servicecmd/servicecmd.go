@@ -2,15 +2,17 @@
 // the per-user process that owns the NPU and the models. bonsaiaid itself is what the service manager
 // runs (serve, engine); the commands for the user are bonsaiai's.
 //
-//	bonsaiai service install    # a LaunchAgent (Mac) or systemd user units (Linux): bonsaiaid starts at the first connection
+//	bonsaiai service install    # a LaunchAgent (Mac), systemd user units (Linux): bonsaiaid starts at the first connection; the Run key (Windows): at login
 //	bonsaiai service status     # whether it runs, its settings, what it holds
-//	bonsaiai service start      # installed: start it now; not: run bonsaiaid serve here, in the foreground
-//	bonsaiai service stop       # end it (installed: it starts again at the next connection)
+//	bonsaiai service start      # start it now: through the service, else in the background until stopped (--foreground: here)
+//	bonsaiai service stop       # end it (a command that needs it starts it again)
 //	bonsaiai service restart    # end it and start it again: a new executable, the settings as they are now
 //	bonsaiai service uninstall
 //
-// A bonsaiaid run in the foreground (start without install, bonsaiaid serve) is stopped and restarted
-// from another terminal the same way: it runs itself again in its own process.
+// Nothing of it is needed to use bonsaiaid: a command that finds none answering starts one in the
+// background, which exits when it has been idle (daemon.Use, daemon.Launch). A bonsaiaid run in the
+// foreground (start --foreground, bonsaiaid serve) is stopped and restarted from another terminal the
+// same way: it runs itself again in its own process.
 package servicecmd
 
 import (
@@ -18,13 +20,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
+	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/daemon"
 	"github.com/shibukawa/bonsaiai/internal/envfile"
@@ -33,30 +33,21 @@ import (
 // Cmd is bonsaiai service.
 type Cmd struct {
 	Status    StatusCmd    `cmd:"" default:"1" help:"Whether bonsaiaid is installed and runs, its settings, and what it holds (the command when none is named)."`
-	Install   InstallCmd   `cmd:"" help:"Install bonsaiaid as a service (a LaunchAgent on the Mac, systemd user units on Linux): it starts when a client connects, and exits when idle."`
+	Install   InstallCmd   `cmd:"" help:"Install bonsaiaid as a service: a LaunchAgent on the Mac and systemd user units on Linux, which start it when a client connects and end it when idle; on Windows the Run key, which starts it at login. Without it a command starts bonsaiaid when it needs it."`
 	Uninstall UninstallCmd `cmd:"" help:"Stop bonsaiaid and remove the service."`
-	Start     StartCmd     `cmd:"" help:"Installed: start bonsaiaid and its engine now. Not installed: run bonsaiaid here, in the foreground (Ctrl-C, or bonsaiai service stop in another terminal, ends it)."`
-	Stop      StopCmd      `cmd:"" help:"End bonsaiaid and its engine (installed: the service manager starts it again at the next connection)."`
+	Start     StartCmd     `cmd:"" help:"Start bonsaiaid and its engine now: through the service on the Mac and Linux, else in the background until bonsaiai service stop (--foreground: here, Ctrl-C ends it)."`
+	Stop      StopCmd      `cmd:"" help:"End bonsaiaid and its engine (a command that needs it starts it again)."`
 	Restart   RestartCmd   `cmd:"" help:"End bonsaiaid and its engine (the requests going on fail) and start them again, with the executable and the settings as they are now."`
 }
 
 // Bonsaiaid is bonsaiaid's executable: this one when it is bonsaiaid, else the bonsaiaid beside it, else the
 // one on PATH.
 func Bonsaiaid() (string, error) {
-	self, err := os.Executable()
+	exe, err := daemon.Executable()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: go install ./cmd/bonsaiaid", err)
 	}
-	if strings.TrimSuffix(filepath.Base(self), ".exe") == "bonsaiaid" {
-		return self, nil
-	}
-	if p := filepath.Join(filepath.Dir(self), "bonsaiaid"); fileExists(p) {
-		return p, nil
-	}
-	if p, err := exec.LookPath("bonsaiaid"); err == nil {
-		return filepath.Abs(p)
-	}
-	return "", errors.New("no bonsaiaid beside " + self + " or on PATH: go install ./cmd/bonsaiaid")
+	return exe, nil
 }
 
 // installed says whether the service listens on the client's socket: the installed service's,
@@ -65,9 +56,10 @@ func installed(cl *daemon.Client) bool {
 	return daemon.Installed() != "" && cl.Socket == daemon.DefaultSocketPath()
 }
 
-func fileExists(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && !fi.IsDir()
+// activated says whether the installed service starts bonsaiaid when a client connects (launchd,
+// systemd), not only at login (Windows's Run key).
+func activated(cl *daemon.Client) bool {
+	return installed(cl) && runtime.GOOS != "windows"
 }
 
 // InstallCmd installs the service.
@@ -140,7 +132,7 @@ func (c *StatusCmd) Run(ctx context.Context) error {
 		}
 		fmt.Println()
 	} else {
-		fmt.Println("installed: no (bonsaiai service install; bonsaiai service start runs it in the foreground)")
+		fmt.Println("installed: no (a command starts bonsaiaid when it needs it; bonsaiai service install starts it with the system)")
 	}
 	st, err := cl.Status(ctx)
 	if err != nil {
@@ -150,6 +142,9 @@ func (c *StatusCmd) Run(ctx context.Context) error {
 	how := "in the foreground"
 	if st.Service != "" {
 		how = "started by " + st.Service
+	}
+	if st.ExitIdle {
+		how += ", exits when idle"
 	}
 	fmt.Printf("running: pid %d, %s, build %s, protocol %d, %s\n", st.PID, how, st.Build, st.Protocol, cl.Socket)
 	if note := daemon.VersionNote(st.Hello); note != "" {
@@ -240,14 +235,29 @@ func printSettings(h daemon.Hello) {
 	}
 }
 
-// StartCmd starts the daemon: through the service when it is installed, else in the foreground.
-type StartCmd struct{}
+// StartCmd starts the daemon: through the service when it starts at a connection, else in the
+// background (or the foreground).
+type StartCmd struct {
+	Foreground bool `help:"Run bonsaiaid here, in the foreground, with its log here: Ctrl-C, or bonsaiai service stop in another terminal, ends it."`
+}
 
 func (c *StartCmd) Run(ctx context.Context) error {
 	cl := daemon.NewClient("")
 	_, err := cl.Hello(ctx)
-	if errors.Is(err, daemon.ErrNotRunning) && !installed(cl) {
+	if errors.Is(err, daemon.ErrNotRunning) && c.Foreground {
 		return foreground(cl.Socket)
+	}
+	if errors.Is(err, daemon.ErrNotRunning) && !activated(cl) {
+		by := daemon.ByStart
+		if installed(cl) {
+			by = daemon.ByLogin // as at login
+		}
+		h, err := daemon.Launch(ctx, cl.Socket, daemon.LaunchOptions{By: by})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("bonsaiaid runs in the background: pid %d, build %s, until bonsaiai service stop (log: %s)\n", h.PID, h.Build, daemon.OwnLogPath())
+		return nil
 	}
 	if err != nil {
 		return err
@@ -268,8 +278,8 @@ func foreground(socket string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "no service of bonsaiaid listens on %s (bonsaiai service install): running it here, in the foreground; Ctrl-C or bonsaiai service stop ends it\n", socket)
-	return syscall.Exec(exe, []string{exe, "serve"}, envfile.Original())
+	fmt.Fprintf(os.Stderr, "bonsaiaid does not answer on %s: running it here, in the foreground; Ctrl-C or bonsaiai service stop ends it\n", socket)
+	return daemon.Exec(exe, []string{exe, "serve"}, envfile.Original())
 }
 
 // StopCmd ends the daemon.
@@ -284,10 +294,15 @@ func (c *StopCmd) Run(ctx context.Context) error {
 	if err := cl.Quit(ctx); err != nil {
 		return err
 	}
-	if h.Service != "" {
+	// its engine closes its models first (up to 30 seconds): its files are in use until then
+	if !daemon.WaitExit(45*time.Second, h.Engine, h.PID) {
+		return fmt.Errorf("bonsaiaid (pid %d, engine pid %d) was asked to stop and still runs (its log: %s)", h.PID, h.Engine, daemon.LogWhere())
+	}
+	switch h.Service {
+	case "launchd", "systemd":
 		fmt.Printf("bonsaiaid stopped (%s starts it again at the next connection; bonsaiai service uninstall keeps it stopped)\n", h.Service)
-	} else {
-		fmt.Println("bonsaiaid stopped")
+	default:
+		fmt.Println("bonsaiaid stopped (a command that needs it starts it again)")
 	}
 	return nil
 }
@@ -298,9 +313,6 @@ type RestartCmd struct{}
 func (c *RestartCmd) Run(ctx context.Context) error {
 	cl := daemon.NewClient("")
 	if _, err := cl.Hello(ctx); errors.Is(err, daemon.ErrNotRunning) {
-		if !installed(cl) {
-			return fmt.Errorf("%w: bonsaiai service start", err)
-		}
 		return (&StartCmd{}).Run(ctx)
 	}
 	old, h, err := cl.Restart(ctx)

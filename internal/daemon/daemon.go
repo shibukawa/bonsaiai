@@ -190,9 +190,13 @@ type Hello struct {
 	Engine int `json:"engine"`
 	// Executable is the supervisor's executable.
 	Executable string `json:"executable"`
-	// Service is the service manager that started the supervisor (launchd, systemd), "" when it
-	// was started by hand (bonsaiaid serve): one that quits is started again only by the former.
+	// Service is what started the supervisor: the service manager (launchd, systemd), or in the
+	// background a client (ByClient), bonsaiai service start (ByStart) or Windows at login
+	// (ByLogin); "" when it was started by hand (bonsaiaid serve), which nothing starts again.
 	Service string `json:"service,omitempty"`
+	// ExitIdle says that the supervisor exits after the idle time (one a client started), as one
+	// a service manager started does.
+	ExitIdle bool `json:"exit_idle,omitempty"`
 	// Started is when the supervisor started (unix nanoseconds): a restart by hand keeps the
 	// process, and this tells the new from the old.
 	Started int64 `json:"started,omitempty"`
@@ -435,6 +439,13 @@ func (c *Client) Restart(ctx context.Context) (old, now Hello, err error) {
 		if err == nil && (h.PID != old.PID || h.Started != old.Started) {
 			break
 		}
+		if errors.Is(err, ErrNotRunning) && startedBackground(old.Service) {
+			// one started in the background exits: the next is started here, as it was
+			if _, err := Launch(ctx, c.Socket, LaunchOptions{By: old.Service, ExitIdle: old.ExitIdle}); err != nil {
+				return old, now, err
+			}
+			continue
+		}
 		if ctx.Err() != nil {
 			return old, now, ctx.Err()
 		}
@@ -573,6 +584,15 @@ func Use(ctx context.Context, def string, log io.Writer) (*Client, error) {
 	hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	h, err := c.Hello(hctx)
+	if errors.Is(err, ErrNotRunning) && mode == "on" && launchable() {
+		// none answers: started in the background, it exits when it has been idle
+		var lerr error
+		if h, lerr = Launch(ctx, c.Socket, LaunchOptions{By: ByClient, ExitIdle: true}); lerr == nil {
+			err = nil
+		} else {
+			err = fmt.Errorf("%w, and it did not start: %v", err, lerr)
+		}
+	}
 	if err == nil && h.Protocol != Protocol {
 		err = fmt.Errorf("bonsaiaid at %s speaks protocol %d, this client %d: bonsaiai service stop, then install the same version (go install ./cmd/bonsaiaid)", c.Socket, h.Protocol, Protocol)
 	}
@@ -581,7 +601,7 @@ func Use(ctx context.Context, def string, log io.Writer) (*Client, error) {
 			return nil, nil
 		}
 		if errors.Is(err, ErrNotRunning) {
-			return nil, fmt.Errorf("%s=on: %w (go install ./cmd/bonsaiai ./cmd/bonsaiaid && bonsaiai service install%s)", ModeEnv, err, orOff())
+			return nil, fmt.Errorf("%s=on: %w (bonsaiai service start starts it; bonsaiai service install, at login too%s)", ModeEnv, err, orOff())
 		}
 		return nil, fmt.Errorf("%s=on: %w", ModeEnv, err)
 	}
