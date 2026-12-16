@@ -79,7 +79,7 @@ Hexagon NPU のしくみと、2 つの道 (QNN と ggml-hexagon) を使い分け
 - HTP はグラフどうしで重みを分け合えません: 画像の大きさの組、編集の組、効果音の 60 秒の窓がそれぞれ別のプログラムになり、書き出しは Mac より大きくなります。
 
 **まだうまくいかないこと**
-- Windows on Arm だけ (Linux には Qualcomm のランタイム一式が要ります)。Windows には `bonsaiaid` のサービスがまだなく、`bonsaiaid serve` を手で動かします。
+- Windows on Arm だけ (Linux には Qualcomm のランタイム一式が要ります)。
 - 確かめたのは Snapdragon X2 Plus (V81) だけです。
 
 :::caution[最初の Snapdragon X (V73) は未検証です。試して報告をお願いします]

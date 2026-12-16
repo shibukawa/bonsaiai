@@ -19,14 +19,13 @@ Commands, written in Go without cgo, that run the NPU built into the CPU (a Go l
 ## Try it
 
 ```bash
-go install github.com/shibukawa/bonsaiai/cmd/...@latest   # the commands, into ~/go/bin
-bonsaiai service install                          # macOS and Linux: bonsaiaid, which the commands run their models in
-bonsaiai-chat "What is the capital of Japan?"     # the first run downloads the model for the NPU
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # the commands, into ~/go/bin (Windows: or the installer of the releases)
+bonsaiai-chat "What is the capital of Japan?"     # the first run asks, then downloads the model for the NPU
 bonsaiai-chat models                              # the models, and which one this machine picks
 bonsaiai-dev report -o report.md                  # check that bonsaiai runs this machine's NPU
 ```
 
-The commands run their models in bonsaiaid ([docs/design/bonsaiaid.md](docs/design/bonsaiaid.md)); without it they stop and say what to do. Windows has no service yet: run `bonsaiaid serve` beside them.
+The commands run their models in bonsaiaid ([docs/design/bonsaiaid.md](docs/design/bonsaiaid.md)), which a command starts when none runs; `bonsaiai service install` starts it with the system. On Windows the [releases](https://github.com/shibukawa/bonsaiai/releases) have an installer (`.msi`, for the user, no administrator) and a zip.
 
 Setup: [Apple](INSTALL_APPLE.md), [Intel](INSTALL_INTEL.md), [AMD](INSTALL_AMD.md), [Qualcomm](docs/design/qualcomm.md).
 

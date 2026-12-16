@@ -25,6 +25,9 @@ func LogPath() string {
 // LogWhere is where the service's log is.
 func LogWhere() string { return LogPath() }
 
+// OwnLogPath is the log of a bonsaiaid started without launchd (Launch): the service's.
+func OwnLogPath() string { return LogPath() }
+
 // ServiceEnviron is what launchd gives the service beyond the .env files: nothing of the shell's.
 func ServiceEnviron() []string { return nil }
 

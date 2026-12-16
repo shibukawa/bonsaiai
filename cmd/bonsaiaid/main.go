@@ -4,14 +4,16 @@
 // off), so that one Core AI cache (under the name bonsaiaid) and one copy of a model on the Neural
 // Engine serve them all.
 //
-// It is what the service manager (launchd, systemd) runs; it is looked after with bonsaiai service
-// (internal/servicecmd):
+// A client that finds none answering starts it in the background (daemon.Launch: bonsaiaid serve
+// --exit-idle), and it exits when it has been idle. It is also what the service manager (launchd,
+// systemd) runs, and Windows at login (the Run key: bonsaiaid start, through bonsaiaidw); it is
+// looked after with bonsaiai service (internal/servicecmd):
 //
 //	go install ./cmd/bonsaiai ./cmd/bonsaiaid
-//	bonsaiai service install    # a LaunchAgent (Mac) or systemd user units (Linux): started at the first connection
+//	bonsaiai service install    # a LaunchAgent (Mac), systemd user units (Linux), the Run key (Windows)
 //	bonsaiai service status     # what it holds
 //	bonsaiai service restart    # a new executable, the settings as they are now
-//	bonsaiai service start      # not installed: run it here, in the foreground (bonsaiaid serve)
+//	bonsaiai service start      # not running: start it in the background, until stopped (--foreground: here)
 //
 // The supervisor (serve) holds the socket and starts the engine (the same executable with
 // "engine"), which loads and runs the models and exits after BONSAIAI_DAEMON_IDLE (5m) without a
@@ -47,6 +49,7 @@ import (
 
 type cli struct {
 	Serve  ServeCmd  `cmd:"" default:"1" help:"Run the supervisor: listen on the socket (or take launchd's or systemd's) and start the engine for the requests (the command when none is named). bonsaiai service looks after it."`
+	Start  StartCmd  `cmd:"" help:"Start the supervisor in the background unless one answers, and end (what Windows runs at login: bonsaiai service install)."`
 	Engine EngineCmd `cmd:"" hidden:"" help:"Run the engine (the supervisor starts it)."`
 }
 
@@ -66,12 +69,24 @@ func main() {
 
 // ServeCmd runs the supervisor.
 type ServeCmd struct {
-	Socket string         `placeholder:"PATH" help:"The socket to listen on when the service manager did not start it with one (default: BONSAIAI_DAEMON_SOCKET, else bonsaiaid.sock in XDG_RUNTIME_DIR on Linux, in the user cache directory on the Mac)."`
-	Idle   *time.Duration `help:"How long the engine keeps the models without a request (0: always) (default: BONSAIAI_DAEMON_IDLE, else 5m)."`
+	Socket    string         `placeholder:"PATH" help:"The socket to listen on when the service manager did not start it with one (default: BONSAIAI_DAEMON_SOCKET, else bonsaiaid.sock in XDG_RUNTIME_DIR on Linux, in the user cache directory on the Mac and Windows)."`
+	Idle      *time.Duration `help:"How long the engine keeps the models without a request (0: always) (default: BONSAIAI_DAEMON_IDLE, else 5m)."`
+	Log       string         `placeholder:"FILE" help:"Append the log to FILE, not the standard error (a supervisor started in the background)."`
+	StartedBy string         `hidden:"" help:"Who started it in the background (daemon.Launch)."`
+	ExitIdle  bool           `hidden:"" help:"Exit after the idle time without a request, as under a service manager."`
 }
 
 func (c *ServeCmd) Run(ctx context.Context) error {
-	s := &daemon.Supervisor{Socket: c.Socket, Idle: idle(c.Idle)}
+	s := &daemon.Supervisor{Socket: c.Socket, Idle: idle(c.Idle), StartedBy: c.StartedBy, ExitIdle: c.ExitIdle}
+	if c.Log != "" {
+		f, err := daemon.OpenOwnLog(c.Log)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		fmt.Fprintf(f, "\n%s: bonsaiaid serve started\n", time.Now().Format(time.DateTime))
+		s.Log = f
+	}
 	err := s.Run(ctx)
 	if errors.Is(err, daemon.ErrRestart) {
 		// bonsaiai service restart of a supervisor run by hand: the executable as it is now (go
@@ -80,8 +95,20 @@ func (c *ServeCmd) Run(ctx context.Context) error {
 		if xerr != nil {
 			return xerr
 		}
-		return syscall.Exec(exe, os.Args, envfile.Original())
+		return daemon.Exec(exe, os.Args, envfile.Original())
 	}
+	return err
+}
+
+// StartCmd starts the supervisor in the background.
+type StartCmd struct{}
+
+func (c *StartCmd) Run(ctx context.Context) error {
+	cl := daemon.NewClient("")
+	if _, err := cl.Hello(ctx); !errors.Is(err, daemon.ErrNotRunning) {
+		return err
+	}
+	_, err := daemon.Launch(ctx, cl.Socket, daemon.LaunchOptions{By: daemon.ByLogin})
 	return err
 }
 

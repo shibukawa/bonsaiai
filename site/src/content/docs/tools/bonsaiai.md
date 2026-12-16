@@ -6,11 +6,10 @@ sidebar:
 ---
 
 :::note[Before the first run]
-`bonsaiai service install` sets up **bonsaiaid**, the per-user service every Bonsai AI Engine command runs its models in (macOS and Linux; on Windows run `bonsaiaid serve`). Install the commands first:
+Every Bonsai AI Engine command runs its models in **bonsaiaid**, a per-user service, which a command starts when it needs it. Install the commands first (on Windows the installer of the [releases](https://github.com/shibukawa/bonsaiai/releases) does too):
 
 ```sh
 go install github.com/shibukawa/bonsaiai/cmd/...@latest
-bonsaiai service install
 ```
 
 The NPU's driver: [Install](/bonsaiai/install/).
@@ -95,13 +94,17 @@ A use picks its next model when its own is refused or removed; a model named wit
 
 The commands run their models in `bonsaiaid`, a small daemon that loads them, shares the NPU between programs and keeps Apple's compiled programs in one cache.
 
+A command that finds none running starts it in the background, and it exits after 5 minutes without a request. `bonsaiai service` looks after it:
+
 ```sh
-bonsaiai service install     # a LaunchAgent on the Mac, systemd user units on Linux
-bonsaiai service status
-bonsaiai service restart
+bonsaiai service status      # whether it runs, its settings, the models it holds
+bonsaiai service stop        # end it (the next command starts it again)
+bonsaiai service restart     # a new executable, the settings as they are now
+bonsaiai service start       # start it now, until stopped (--foreground: in this terminal)
+bonsaiai service install     # start it with the system: a LaunchAgent on the Mac, systemd user units on Linux, the Run key at login on Windows
 ```
 
-Windows has no service yet: run `bonsaiaid serve` in a terminal of its own while you use the commands.
+Its log: `~/Library/Logs/bonsaiaid.log` on the Mac, `~/.local/state/bonsaiai/bonsaiaid.log` on Linux (`journalctl --user -u bonsaiaid` once installed), `%LOCALAPPDATA%\bonsaiai\bonsaiaid.log` on Windows.
 
 ## When something fails
 

@@ -6,11 +6,10 @@ sidebar:
 ---
 
 :::note[最初に動かす前に]
-`bonsaiai service install` で、Bonsai AI Engine のすべてのコマンドがモデルを動かす、ユーザーごとのサービス **bonsaiaid** を入れます (macOS と Linux。Windows では `bonsaiaid serve` を動かします)。先にコマンドを入れてください:
+Bonsai AI Engine のすべてのコマンドは、モデルをユーザーごとのサービス **bonsaiaid** の中で動かします。要るときにコマンドが起動します。先にコマンドを入れてください (Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases) のインストーラーでも入ります):
 
 ```sh
 go install github.com/shibukawa/bonsaiai/cmd/...@latest
-bonsaiai service install
 ```
 
 NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
@@ -95,13 +94,17 @@ models:
 
 モデルは `bonsaiaid` という小さなデーモンの中で動きます。モデルを読み込み、NPU をプログラムどうしで分け合い、Apple のコンパイル済みのプログラムを 1 つのキャッシュにまとめます。
 
+動いていなければコマンドが裏で起動し、リクエストが 5 分ないと終わります。`bonsaiai service` で扱います:
+
 ```sh
-bonsaiai service install     # Mac は LaunchAgent、Linux は systemd のユーザーユニット
-bonsaiai service status
-bonsaiai service restart
+bonsaiai service status      # 動いているか、設定、持っているモデル
+bonsaiai service stop        # 止める (次のコマンドがまた起動する)
+bonsaiai service restart     # 新しい実行ファイルと、今の設定で動かし直す
+bonsaiai service start       # 今起動し、止めるまで動かす (--foreground: このターミナルで)
+bonsaiai service install     # システムと一緒に起動する: Mac は LaunchAgent、Linux は systemd のユーザーユニット、Windows はログイン時の Run キー
 ```
 
-Windows にはまだサービスがありません: コマンドを使うあいだ、別のターミナルで `bonsaiaid serve` を動かします。
+ログは Mac が `~/Library/Logs/bonsaiaid.log`、Linux が `~/.local/state/bonsaiai/bonsaiaid.log` (install 後は `journalctl --user -u bonsaiaid`)、Windows が `%LOCALAPPDATA%\bonsaiai\bonsaiaid.log`。
 
 ## 失敗したとき
 

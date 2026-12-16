@@ -94,3 +94,19 @@ func TestExtractBundleNone(t *testing.T) {
 		t.Error("a bundle without ggml-base.dll extracted")
 	}
 }
+
+// An installer's folder is one when it has every library Load needs.
+func TestHasBundle(t *testing.T) {
+	dir := t.TempDir()
+	if hasBundle(dir) {
+		t.Fatal("an empty folder has the libraries")
+	}
+	for i, n := range bundleNeeds {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := hasBundle(dir), i == len(bundleNeeds)-1; got != want {
+			t.Errorf("with %v: %v, want %v", bundleNeeds[:i+1], got, want)
+		}
+	}
+}

@@ -5,7 +5,8 @@
 状態: Mac と、AMD の NPU の Linux で段取りの 1 と 3 を実装 (下の「実装したもの」)。残りは設計。bonsaiaid は macOS と Linux のユーザーごとのデーモンで、NPU とモデルを持つ: 変換済みのモデルを落として持ち、
 キャッシュを持ち、プログラムを読み込んで動かす。BonsaiAI のコマンド (`bonsaiai`、`bonsaiai-chat`、`bonsaiai-image`、`bonsaiai-audio`) と
 `ai` のパッケージで作ったアプリは Unix ドメインソケットでこれにつなぐ。自分の実行に要るものを渡し、返ってきたものを描くだけで、
-自分のプロセスで NPU を動かすこともモデルを管理することもしなくなる。Windows は実機で調べてから。
+自分のプロセスで NPU を動かすこともモデルを管理することもしなくなる。動いていなければコマンドが起動する。Windows でも
+(下の「必要なときの起動と Windows」)。
 
 ## 実装したもの
 
@@ -147,7 +148,7 @@ AMD の NPU の Linux でも、同じ監督役とエンジン:
 AMD の NPU の Linux の段取りの 3: Mac と同じコードで、Mac だけのものはない。
 
 - ここでも `BONSAIAI_DAEMON` は既定で `on`: bonsaiaid が答えなければ、`ai` パッケージのコマンドはどれも失敗し、することを言う
-  (`bonsaiai service install`、または `BONSAIAI_DAEMON=off`)
+  (`bonsaiai service install`、または `BONSAIAI_DAEMON=off`)。2026-12-16 からは先に起動する (下)
 - エンジンはどのセッションのモデルも、役によらず並べて持つ (チャットのモデル 2 つ、チャットと Whisper など)。コマンドは NPU の上で
   交互に流れ、あるモデルの呼び出しの間に別のモデルの呼び出しが入る。障壁の要るモデルの障壁 (`stepBarrier`、`GraphOptions.Barrier`)
   はそれぞれのグラフが自分のものを動かすので効く
@@ -163,6 +164,37 @@ AMD の NPU の Linux の段取りの 3: Mac と同じコードで、Mac だけ�
   止まった (ERT_CMD_STATE_TIMEOUT。`label` は 444 のラベルを 8 つずつ埋め込む)。画像のモデルと同じく `GraphOptions.Barrier` で直る。
   ONNX Runtime があるときに CPU 向けに準備した YuNet は、それがなくなると読み込めなかった。`airole.Role.Usable` でストアが
   準備されていないと数え、準備し直すと BonsaiAI の実行器 (`milcpu`。そのために何倍も速くした: [vision-models](vision-models.ja.md)) で動く
+
+必要なときの起動と Windows (2026-12-16。`internal/daemon/launch*.go`、`install_windows.go`、`cmd/bonsaiaidw`。
+bacon の `bacon serve` にならった):
+
+- **クライアントが起動する**。`BONSAIAI_DAEMON=on` (既定) のクライアントは、答えるものがなければ `bonsaiaid serve --exit-idle`
+  を裏で起動し (`daemon.Launch`。クライアントの実行ファイルの隣の `bonsaiaid` (リンクはたどる)、なければ `PATH` のもの)、
+  答えるまで待つ (30 秒)。切り離して起動する (Unix は自分のセッション。Windows は自分のプロセスグループと、ウィンドウのない
+  コンソールで、エンジンも同じコンソールを使うので CTRL_BREAK でエンジンを終わらせられる。ジョブが許せばクライアントのジョブから
+  外す)。環境はクライアントのものから `.env` が設定したものを除いて渡し (手で動かした監督役と同じ)、ログは自分で書く (`--log`、
+  `daemon.OwnLogPath`: `~/Library/Logs/bonsaiaid.log`、`~/.local/state/bonsaiai/bonsaiaid.log`、
+  `%LOCALAPPDATA%\bonsaiai\bonsaiaid.log`。8 MB を超えたら新しく)。launchd が起動したものと同じに終わる: エンジンも
+  リクエストもないままアイドルの時間が過ぎたとき、実行ファイルが入れ替わったとき。2 つのクライアントが同時なら 2 つ起動し、
+  後のものはソケットが答えるのを見て終わる。`auto` は起動しない。テスト (`testing.Testing`) も起動しない
+- `hello` は誰が起動したか (`service`: `launchd`、`systemd`、`a client, on demand`、`bonsaiai service start`、
+  `the Run key, at login`) と、アイドルで終わるか (`exit_idle`) を返す。裏で起動したものの `restart` は、終わらせてから
+  同じやり方で次を起動する
+- **`bonsaiai service start`** は、インストールしていなければ (Windows ではいつも) 裏で起動し、`bonsaiai service stop`
+  まで動かす。`--foreground` で今までどおりターミナルで動かす。`stop` は監督役とエンジンが終わるまで待つ (45 秒): 次に
+  インストーラーがそのファイルを入れ替える
+- **Windows は Run キー**。`bonsaiai service install` は `HKCU\...\Run\bonsaiaid` に `"…\bonsaiaidw.exe" start` を書く:
+  `bonsaiaid start` が監督役を裏で起動して (アイドルでは終わらない) 終わる。Windows のサービスは別のユーザー、別のセッションで
+  動き、ユーザーのキャッシュも NPU のセッションも見えない。`bonsaiaidw.exe` (`-H windowsgui` でビルド。`baconw` や `pythonw` と同じ)
+  は隣の `bonsaiaid.exe` をコンソールなしで動かす。ないとログイン時にコンソールが一瞬出る
+- **MSI** (`packaging/windows`、WiX 5): ユーザーごとに `%LOCALAPPDATA%\Programs\bonsaiai` へ入れ、ユーザーの `Path` に足す。
+  arm64 では GenieX のライブラリをコマンドの隣の `ggml` に置き、そこからそのまま使う (`internal/ggml` の `InstalledDir`)。
+  `bonsaiaid.exe` には付けない (zip は今までどおり付けて、初回に展開する)。更新と削除の前に、入っている
+  `bonsaiai service stop` を、削除では `bonsaiai service uninstall` も動かす。リリースの `msi` のジョブが、ビルドのジョブが
+  揃えたものから Windows で作り、`test-install.ps1` を動かす
+- Snapdragon X2 Plus: bonsaiaid がない状態からのチャットで起動して答える (LFM3-1.7B、60 トークン/秒)。`bonsaiai service stop`
+  はエンジンを CTRL_BREAK で終わらせる (kill ではなく `exited`)。エンジンが ggml のライブラリを開いたまま MSI を入れ直すと
+  1 秒で終わり、再起動は求められない (終了コード 0)
 
 ## なぜ
 
@@ -252,7 +284,8 @@ BonsaiAI の設定は今は環境変数で、プロセスがそれぞれシェ�
   `tailscaled` のように)。インストールしてあれば、`start` は監督役 (つなぐとサービスの管理役が起こす) とエンジン
   (`POST /bonsaiaid/v1/start`) を起こし、`stop` は終わらせ (次の接続でまた起きる)、`restart` は終わるよう頼み
   (`POST /bonsaiaid/v1/restart`)、サービスの管理役が新しいもの (新しい実行ファイルでも) を起こすのを待って、エンジンを起こす。
-  インストールしていなければ、`start` は自分の代わりに `bonsaiaid serve` をフォアグラウンドで動かす (`exec`。起こされたときの環境から
+  インストールしていなければ、`start` は裏で起動する (2026-12-16 から。`--foreground` は次のとおり)。`start --foreground`
+  は自分の代わりに `bonsaiaid serve` をフォアグラウンドで動かす (`exec`。起こされたときの環境から
   ファイルが設定したものを除いて渡し、ファイルは bonsaiaid が自分で読む)。別のターミナルからの `stop` と `restart` も同じに効き、
   手で動かした監督役の `restart` は、同じプロセスで実行ファイルを動かし直す (`Run` が `ErrRestart` を返し、`serve` が自分を
   exec する): ログはそのターミナルに出続ける。pid が同じでも、`hello` の `started` で新しいものと古いものを見分ける
@@ -462,8 +495,8 @@ bonsaiaid に聞く。アプリが自分のプロセスでモデルを動かす�
 
 先に確かめること:
 
-- bonsaiaid は Mac (launchd) と Linux (systemd) で動き、Windows にはまだサービスがない (`install_other.go`):
-  Windows の Intel の NPU は段取り 2 の前にそれが要る
+- bonsaiaid は Mac (launchd)、Linux (systemd)、Windows (クライアントが起動、またはログイン時の Run キー。
+  `install_windows.go`) で動く
 - コマンドのどの道も、`off` と同じにエンジンを通して動くか: 特に CPU での確かめ (`--cpu`、BonsaiAI の CPU の
   インタプリタ) と最初の準備 (`CompileOnLoad`)
 - `bonsaiai-dev` (convert、prebuild、models package) は自分のプロセスのまま: プログラムを作るもので、配るものではない

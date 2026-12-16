@@ -25,14 +25,26 @@ const BundleComment = "bonsaiai ggml native libraries"
 // DSP side's catalog.
 var bundleNeeds = []string{"ggml-base.dll", "ggml.dll", "ggml-hexagon.dll", "libggml-htp.cat"}
 
-// bundleDir is the folder of the libraries of the zip appended to this executable or else to the
-// bonsaiaid beside it (the commands that run models in their own process find the daemon's),
-// extracted once under the cache (native/KEY, KEY from the files' names, sizes and CRC-32s) and
-// used from there after. "" with no error when neither has one.
+// InstalledDir is the folder an installer puts the libraries in, beside the executables (the MSI
+// of packaging/windows): they are used from there, with nothing appended to bonsaiaid and nothing
+// extracted.
+const InstalledDir = "ggml"
+
+// bundleDir is the folder of the libraries an installer put beside this executable (InstalledDir),
+// else of the zip appended to this executable or else to the bonsaiaid beside it (the commands
+// that run models in their own process find the daemon's), extracted once under the cache
+// (native/KEY, KEY from the files' names, sizes and CRC-32s) and used from there after. "" with
+// no error when there is none.
 func bundleDir() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	if d := filepath.Join(filepath.Dir(exe), InstalledDir); hasBundle(d) {
+		return d, nil
 	}
 	cands := []string{exe}
 	if d := filepath.Join(filepath.Dir(exe), "bonsaiaid"+exeSuffix()); !sameFile(d, exe) {
@@ -45,6 +57,16 @@ func bundleDir() (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// hasBundle reports whether dir has the files a bundle must have (bundleNeeds).
+func hasBundle(dir string) bool {
+	for _, n := range bundleNeeds {
+		if fi, err := os.Stat(filepath.Join(dir, n)); err != nil || !fi.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
 }
 
 func exeSuffix() string {
