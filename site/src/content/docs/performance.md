@@ -116,9 +116,10 @@ How many times faster than real time.
 |---|---|---|---|
 | LFM3-1.7B chat | 1.7 GB | 2.2 GB | 3.3 GB (QNN 7.9 GB) |
 | Gemma 4 E2B chat | | 4.6 GB | 4.6 GB (QNN 8.5 GB) |
-| Qwen4-35B-A3B on 16 GB | 8.6 GB (M1, measured) | 9.1 GB (estimated) | |
+| Qwen4-35B-A3B on 16 GB | 8.6 GB (M1, measured) | 7.4 GB, besides 5.5 GB of page cache of the experts read from the disk | |
+| Qwen4-35B-A3B on 48 GB | | 28.4 GB | |
 | Qwen4-35B-A3B on 32 GB | | | 20.9 GB on ggml-hexagon (QNN 19.3 GB) |
-| gpt-oss-20b | | 6.9 GiB of its 12.2 GiB | 15.0 GB (all of it on the NPU) |
+| gpt-oss-20b | | 6.9 GiB of its 12.2 GiB on a 16 GB machine; 13.4 GB with all of it on the NPU on a 64 GB machine | 15.0 GB (all of it on the NPU) |
 | FLUX.2 klein 4B (16 GB of weights), 512 × 512 | 3.1 GB (M1) | 1.9 GB | |
 | FLUX.2 klein 4B, 1024 × 1024, at its peak | 4.9 GB | 3.9 GB | 13.7 GB on ggml-hexagon (32 GB and up); 3.5 GB on QNN |
 | FLUX.3 klein (20 GB of weights), 512 × 512 | | 2.7 GB | |
@@ -128,7 +129,7 @@ How many times faster than real time.
 | Sound effects, 10 s | | 9.1 GB | 5.2 GB (QNN 3.9 GB) |
 | PLaMo-Embedding-1B | | 2.2 GB | 1.2 GB (QNN 4.1 GB) |
 
-AMD's figures of 2026-12-16 are the peak of bonsaiaid's resident memory plus the memory pinned for the NPU (the rise of `/proc/meminfo`'s Unevictable); the page cache of the weights' files is not counted (Anima and Ming-Image read weights from it again at each step). The Snapdragon X2 Plus's column is how much the system's commit charge rose (a chat's cache of 32768 positions). FLUX.2 klein's 13.7 GB on ggml-hexagon (its weights 6.8 GB, the VAE's two stages held about 2.3 GB) does not fit a 16 GB machine, so machines below 32 GB run it on QNN; so FLUX.3 klein, Ming-Image and Qwen4-35B-A3B.
+AMD's figures of 2026-12-16 are the peak of bonsaiaid's resident memory plus the memory pinned for the NPU (the rise of `/proc/meminfo`'s Unevictable); the page cache of the weights' files is not counted (Anima and Ming-Image read weights from it again at each step). Qwen4-35B-A3B's 16 GB row ran under a memory limit of 12 GB. The Snapdragon X2 Plus's column is how much the system's commit charge rose (a chat's cache of 32768 positions). FLUX.2 klein's 13.7 GB on ggml-hexagon (its weights 6.8 GB, the VAE's two stages held about 2.3 GB) does not fit a 16 GB machine, so machines below 32 GB run it on QNN; so FLUX.3 klein, Ming-Image and Qwen4-35B-A3B.
 
 Gemma 4 E2B, PLaMo-Embedding-1B and PLaMo 3 Translate 2B together take 6.3–6.7 GB on a 16 GB machine.
 
