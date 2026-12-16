@@ -1,12 +1,14 @@
 package ai
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/chat"
 )
 
 // TestPinnedExport: an export the definitions pin for a model by name beside its own is found
@@ -68,5 +70,49 @@ func TestPinnedExport(t *testing.T) {
 	}
 	if err := exportUses(NewApp("test"), cat, "no-such-thing"); err == nil || !strings.Contains(err.Error(), `no model "no-such-thing"`) {
 		t.Errorf("a name of nothing: %v", err)
+	}
+}
+
+// TestModelsAppFamily: "models prepare" takes a family as a command's --model does: FAMILY:TAG
+// for the model of the tag, FAMILY for the one this machine picks, FAMILY:Ng for the one a
+// machine of N GB picks, prepared to run as on it.
+func TestModelsAppFamily(t *testing.T) {
+	ownDefinitions(t)
+	t.Setenv(chat.MemoryEnv, "16")
+	t.Setenv(chat.PolicyEnv, "+nsfw") // Anima-Turbo's
+	var f fakes
+	saved := modelRoles
+	modelRoles = func() []*airole.Role {
+		return []*airole.Role{f.role("transcribe", "", chat.KindTranscribe), f.role("image", "", chat.KindImage)}
+	}
+	t.Cleanup(func() { modelRoles = saved })
+	app := NewApp("test")
+	app.Store = testStore(t)
+	for name, want := range map[string]string{
+		"anima-turbo:v1.2":           "image:Anima-Turbo/0",
+		"Anima-Turbo:V1.2":           "image:Anima-Turbo/0",
+		"anima-turbo":                "image:Anima-Turbo/0",
+		"cohere-transcribe:2.0":      "transcribe:cohere-transcribe-2.0/0",
+		"cohere-transcribe":          "transcribe:cohere-transcribe-2.0/0",
+		"cohere-transcribe:8g":       "transcribe:cohere-transcribe-2.0-nano/8",
+		"cohere-transcribe:2.0-nano": "transcribe:cohere-transcribe-2.0-nano/0",
+	} {
+		out, err := ModelsApp(app, name)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var got []string
+		for _, r := range out.reqs {
+			got = append(got, fmt.Sprintf("%s/%d", r.key(), r.as))
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("%s: %v, want %s", name, got, want)
+		}
+	}
+	for _, name := range []string{"anima-turbo:v9", "nosuch"} {
+		if _, err := ModelsApp(app, name); err == nil {
+			t.Errorf("%s: no error", name)
+		}
 	}
 }

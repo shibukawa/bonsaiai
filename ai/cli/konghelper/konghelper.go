@@ -179,7 +179,7 @@ type byNameFlags struct {
 	AcceptLicense bool     `name:"accept-license" help:"Accept the licenses that ask to be accepted before their models are downloaded (they are shown; without this, a terminal is asked)."`
 	Yes           bool     `short:"y" help:"Go on without asking: the sizes to download and on the disk are shown first, and a terminal is asked whether to go on."`
 	Quiet         bool     `short:"q" help:"Only the stages, not the lines of the downloads."`
-	Models        []string `arg:"" optional:"" name:"model" help:"Models of the definitions (their names, OWNER/NAME, or a use: the model it picks for this machine's memory); the program's required models when none is named."`
+	Models        []string `arg:"" optional:"" name:"model" help:"Models of the definitions (their names, OWNER/NAME, FAMILY:TAG, a family or a use: the model it picks for this machine's memory, or FAMILY:16g for a machine of 16 GB); the program's required models when none is named."`
 }
 
 // Options are the flags as cli's options, with the models named, else required; an error when
