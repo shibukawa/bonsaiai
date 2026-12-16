@@ -79,7 +79,7 @@ How the Hexagon NPU works and why the two paths (QNN and ggml-hexagon): [Snapdra
 - The HTP shares no weights between graphs: each image size set, each edit set and the sound effects' 60-second window is a program of its own, so the exports are larger than on a Mac.
 
 **Not good yet**
-- Windows on Arm only (Linux would need Qualcomm's whole runtime), and no service for `bonsaiaid` on Windows yet: run `bonsaiaid serve` by hand.
+- Windows on Arm only (Linux would need Qualcomm's whole runtime).
 - Checked on a Snapdragon X2 Plus (V81) only.
 
 :::caution[The first Snapdragon X (V73) is untested: please try it and tell us]

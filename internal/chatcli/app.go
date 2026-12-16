@@ -2,6 +2,7 @@ package chatcli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,7 +31,8 @@ import (
 // command that lists them.
 var Name = "bonsaiai-chat"
 
-// Yes is --yes-download: a model that is not here is downloaded without asking.
+// Yes is --yes-download: a model that is not here is downloaded without asking, also off a
+// terminal (a script), where it is an error without it.
 var Yes bool
 
 // Store is where bonsaiai-chat's models come from: the commands' layers, with --models' files.
@@ -77,8 +79,10 @@ func setBackend(ctx context.Context, name string) error {
 }
 
 // Open prepares the app's models that are not here, after saying what each takes to download
-// and on the disk and asking on a terminal (aiensure.Confirm; --yes: not asked), and opens its
-// Runtime, whose first load of a model compiles it for the NPU.
+// and on the disk and asking on a terminal (aiensure.Confirm; --yes-download: not asked), and opens
+// its Runtime, whose first load of a model compiles it for the NPU. Off a terminal without
+// --yes-download a model that is not here is an error (aiensure.NotPreparedError): a script
+// downloads nothing it was not told to.
 func Open(ctx context.Context, app *ai.App, opts ...ai.Option) (*ai.Runtime, error) {
 	return OpenAfter(ctx, app, nil, nil, opts...)
 }
@@ -97,7 +101,12 @@ func Said(p *ai.Plan) error {
 // before the Runtime is opened (ready; nil for nothing): /model asks before a download, and
 // lets the model at hand go before the next is loaded.
 func OpenAfter(ctx context.Context, app *ai.App, before func(*ai.Plan) error, ready func(), opts ...ai.Option) (*ai.Runtime, error) {
-	if err := aiensure.Ensure(ctx, app, aiensure.Options{Log: os.Stderr, Yes: Yes, Before: before}); err != nil {
+	// what models prepare does, asked first: the run after reaches nothing (ai/offline.go)
+	prepare := Yes || console.Terminal(os.Stdin)
+	if err := aiensure.Ensure(ctx, app, aiensure.Options{Log: os.Stderr, Yes: Yes, Before: before, Prepare: prepare}); err != nil {
+		if np := (*aiensure.NotPreparedError)(nil); !prepare && errors.As(err, &np) && np.Err == nil {
+			return nil, fmt.Errorf("%w; or --yes-download prepares %s here", err, map[bool]string{true: "it", false: "them"}[len(np.Models) == 1])
+		}
 		return nil, err
 	}
 	if ready != nil {

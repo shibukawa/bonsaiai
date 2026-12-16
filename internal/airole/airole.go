@@ -275,6 +275,10 @@ func Lookup(name string) *Role {
 	return nil
 }
 
+// All are the roles registered, in the order they were registered: the roles a name is looked
+// up for when no model of the definitions is named so (ai.ModelsApp: lfm3:8g).
+func All() []*Role { return slices.Clone(registered) }
+
 // Every are the roles registered that run m (Accepts), in the order they were registered: what
 // a model is prepared for when it is named alone (ai.ModelsApp, bonsaiai models prepare).
 func Every(m catalog.Model) []*Role {

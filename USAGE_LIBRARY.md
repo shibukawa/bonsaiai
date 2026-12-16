@@ -122,7 +122,7 @@ res, err := t.Transcribe(ctx, pcm16k, speech.TranscribeOptions{})
 
 ### Where the models run (bonsaiaid and ai/engine)
 
-An app of the `ai` package does not run its models in its own process by default. It asks bonsaiaid, the per-user service (`bonsaiai service install`; `bonsaiaid serve` on Windows), over a local socket. The code that converts and runs the models (the engine) is not in the app's binary, and the loaded models and the programs compiled for the NPU are shared with the machine's other programs. When bonsaiaid does not answer, `app.Plan` and `app.Open` return an error that says what to do.
+An app of the `ai` package does not run its models in its own process by default. It asks bonsaiaid, the per-user service, over a local socket, and starts it in the background when none runs (the `bonsaiaid` beside the app's executable, else on `PATH`). The code that converts and runs the models (the engine) is not in the app's binary, and the loaded models and the programs compiled for the NPU are shared with the machine's other programs. When bonsaiaid neither answers nor starts, `app.Plan` and `app.Open` return an error that says what to do.
 
 To run the models in the app's own process, import the engine yourself and set `BONSAIAI_DAEMON=off`:
 

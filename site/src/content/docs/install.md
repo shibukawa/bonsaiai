@@ -12,10 +12,11 @@ Bonsai AI Engine's commands install with Go, no clone needed. What differs betwe
 
 ```sh
 go install github.com/shibukawa/bonsaiai/cmd/...@latest   # the commands, into ~/go/bin (put it on your PATH)
-bonsaiai service install        # macOS and Linux: the bonsaiaid service the commands run their models in
 ```
 
-On macOS and Linux the commands run their models in `bonsaiaid`, a per-user service that starts when a command connects and exits when idle (a LaunchAgent on the Mac, systemd user units on Linux). Without it they stop and say so. Windows has no service yet (see Snapdragon X below). After `go install` replaces the binaries, the next start runs the new ones.
+On Windows the [releases](https://github.com/shibukawa/bonsaiai/releases) also have an installer, `bonsaiai_VERSION_windows_ARCH.msi`: it installs the commands for you alone into `%LOCALAPPDATA%\Programs\bonsaiai` (no administrator), puts them on `PATH`, and Settings' Apps removes them. The zip beside it is the same commands to unpack anywhere. Neither is signed: SmartScreen may ask ("More info", then "Run anyway").
+
+The commands run their models in `bonsaiaid`, a per-user service. A command that finds none running starts it in the background, and it exits when it has been idle; nothing needs to be set up. `bonsaiai service install` starts it with the system instead (a LaunchAgent on the Mac and systemd user units on Linux, which start it when a command connects; the Run key at login on Windows). After the binaries are replaced (`go install`, the installer), the next start runs the new ones.
 
 ## Mac (Apple Silicon)
 
@@ -66,8 +67,6 @@ On Windows, Bonsai AI Engine calls the XRT that AMD's NPU driver installs, throu
 
 - AMD's Ryzen AI NPU driver. `C:\Windows\System32\AMD\xrt-smi.exe examine` should list the NPU.
 - Build with `GOOS=windows GOARCH=amd64` and check that `bonsaiai-dev info` shows the NPU with the backend `xrt`.
-- Windows has no service for `bonsaiaid` yet: run `bonsaiaid serve` in a terminal of its own while you use the commands.
-
 Steps: [the Windows section of INSTALL_AMD.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.md)
 
 ## Intel Core Ultra (Linux, Windows)
@@ -104,8 +103,7 @@ If it fails, `bonsaiai issue` drafts the issue with the error and this machine's
 :::
 
 - Windows 11 on Arm with the machine's own NPU driver: its Hexagon NPU Runtime Driver is all it needs. Qualcomm's QNN front end is built into the commands (windows/arm64), so there is nothing else to install.
-- Build on the machine itself (the `go install` above, with Go for windows/arm64).
-- Windows has no service for `bonsaiaid` yet: run `bonsaiaid serve` in a terminal of its own while you use the commands.
+- The installer or the zip of the releases (`windows_arm64`), or the `go install` above with Go for windows/arm64. The libraries of ggml for the Hexagon NPU (GenieX's) come with them: the installer puts them in `ggml` beside the commands, the zip's `bonsaiaid.exe` carries them and extracts them at first use.
 - Most models run there: chat, translation, picture and audio reading, image generation, speech, transcription, music and sound effects, and the vision models. The first run of a model compiles it for the HTP (minutes; an hour or more for the image generators), unless a package compiled ahead is in a source.
 
 Details: [docs/design/qualcomm.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/qualcomm.md)

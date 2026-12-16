@@ -6,8 +6,8 @@ Status: steps 1 and 3 are built on the Mac and on Linux with AMD's NPU (below, "
 models: it downloads and keeps the converted models, holds the caches, loads the programs and runs
 them. BonsaiAI's commands (`bonsaiai`, `bonsaiai-chat`, `bonsaiai-image`, `bonsaiai-audio`) and the apps built on
 the `ai` package reach it over a Unix domain socket. They pass what their run needs and draw what
-comes back; they no longer run the NPU or manage the models in their own processes. Windows comes
-after it has been looked into on a real machine.
+comes back; they no longer run the NPU or manage the models in their own processes. A command
+starts it when none runs; on Windows too (below, "Started on demand, and Windows").
 
 ## Built
 
@@ -194,6 +194,7 @@ Step 3 on Linux with AMD's NPU: the same code as on the Mac; nothing in it is th
 
 - `BONSAIAI_DAEMON` is `on` by default here too: with no bonsaiaid answering, every command of the
   `ai` package fails and says what to do (`bonsaiai service install`, or `BONSAIAI_DAEMON=off`).
+  Since 2026-12-16 it starts one first (below).
 - The engine holds the models of every session side by side, whatever their roles (two chat
   models, a chat and Whisper, ...). Their commands interleave on the NPU, a call of one between
   two calls of another; the barriers of the models that need one (`stepBarrier`,
@@ -214,6 +215,43 @@ Step 3 on Linux with AMD's NPU: the same code as on the Mac; nothing in it is th
   prepared for the CPU while ONNX Runtime was there failed to load once it was gone, where
   `airole.Role.Usable` now makes the store count it as not prepared, and preparing again puts
   it on BonsaiAI's own executor (`milcpu`, made several times faster for it: [vision-models](vision-models.md)).
+
+Started on demand, and Windows (2026-12-16; `internal/daemon/launch*.go`, `install_windows.go`,
+`cmd/bonsaiaidw`), after bacon's `bacon serve`:
+
+- **A client starts it.** With `BONSAIAI_DAEMON=on` (the default) a client that finds none
+  answering starts `bonsaiaid serve --exit-idle` in the background (`daemon.Launch`: the
+  `bonsaiaid` beside the client's executable, links followed, else on `PATH`) and waits for it
+  (30 s). It is detached (a session of its own on Unix; on Windows a process group of its own and a
+  console without a window, which its engine shares so that CTRL_BREAK still ends the engine, out
+  of the client's job when the job lets it), gets the client's environment without what the
+  `.env` files set (as a supervisor run by hand), and writes its own log (`--log`,
+  `daemon.OwnLogPath`: `~/Library/Logs/bonsaiaid.log`, `~/.local/state/bonsaiai/bonsaiaid.log`,
+  `%LOCALAPPDATA%\bonsaiai\bonsaiaid.log`; started anew past 8 MB). It exits as one launchd
+  started does: after the idle time without an engine or a request, and when its executable has
+  been replaced. Two clients at once start two; the second finds the socket answering and ends.
+  `auto` starts none; tests (`testing.Testing`) start none.
+- `hello` says who started it (`service`: `launchd`, `systemd`, `a client, on demand`,
+  `bonsaiai service start`, `the Run key, at login`) and whether it exits when idle (`exit_idle`).
+  `restart` of one started in the background lets it exit and starts the next the same way.
+- **`bonsaiai service start`** not installed (or on Windows) starts it in the background until
+  `bonsaiai service stop`; `--foreground` runs it in the terminal as before. `stop` waits until
+  the supervisor and the engine have exited (45 s): an installer replaces their files next.
+- **Windows: the Run key.** `bonsaiai service install` writes `HKCU\...\Run\bonsaiaid` =
+  `"…\bonsaiaidw.exe" start`: `bonsaiaid start` starts the supervisor in the background (no idle
+  exit) and ends. A service of Windows would run as another user in a session of its own, without
+  the user's cache and the NPU's session. `bonsaiaidw.exe` (built with `-H windowsgui`, as
+  `baconw` and `pythonw`) runs the `bonsaiaid.exe` beside it without a console; without it the
+  console shows for a moment at login.
+- **The MSI** (`packaging/windows`, WiX 5): for the user, `%LOCALAPPDATA%\Programs\bonsaiai`, the
+  user's `Path`; on arm64 GenieX's libraries in `ggml` beside the commands, used there
+  (`internal/ggml`: `InstalledDir`) and not appended to `bonsaiaid.exe` (the zip keeps them
+  appended, extracted at first use). Before an update or a removal it runs the installed
+  `bonsaiai service stop`, and on removal `bonsaiai service uninstall`. The release's `msi` job
+  builds it on Windows from what the build job staged and runs `test-install.ps1`.
+- Snapdragon X2 Plus: a chat from no bonsaiaid starts it and answers (LFM3-1.7B, 60 tokens/s);
+  `bonsaiai service stop` ends the engine with CTRL_BREAK (`exited`, not killed); installing the
+  MSI again while the engine holds ggml's libraries takes 1 s with no restart asked (exit 0).
 
 ## Why
 
@@ -325,7 +363,8 @@ With bonsaiaid they split in two.
   starts it) and the engine (`POST /bonsaiaid/v1/start`), `stop` quits it (the next connection
   starts it again), and `restart` asks it (`POST /bonsaiaid/v1/restart`) to exit and waits for the
   service manager to start a new one (a new executable too), then starts the engine. Not
-  installed, `start` runs `bonsaiaid serve` in its place, in the foreground (`exec`, with the
+  installed, `start` starts it in the background (since 2026-12-16; `--foreground`: as follows),
+  and `start --foreground` runs `bonsaiaid serve` in its place, in the foreground (`exec`, with the
   environment it was started with and not what the files set, to read them itself); `stop` and
   `restart` from another terminal work the same, and `restart` of a supervisor run by hand makes
   it run its executable again in its own process (`Run` returns `ErrRestart`, `serve` execs
@@ -589,8 +628,8 @@ The steps as first written:
 
 To find out first:
 
-- bonsaiaid runs on the Mac (launchd) and Linux (systemd); Windows has no service yet
-  (`install_other.go`): Intel's NPU on Windows needs one before step 2.
+- bonsaiaid runs on the Mac (launchd), Linux (systemd) and Windows (started by a client, or the
+  Run key at login; `install_windows.go`).
 - Whether every path of the commands works through the engine as with `off`: the CPU checks
   (`--cpu`, BonsaiAI's CPU interpreter) and the first preparing (`CompileOnLoad`) in particular.
 - `bonsaiai-dev` (convert, prebuild, models package) stays a process of its own: it makes the

@@ -12,10 +12,11 @@ Bonsai AI Engine のコマンドは Go で入れます (リポジトリを clone
 
 ```sh
 go install github.com/shibukawa/bonsaiai/cmd/...@latest   # コマンドを ~/go/bin に (PATH に入れておく)
-bonsaiai service install        # macOS と Linux: コマンドがモデルを動かす bonsaiaid のサービス
 ```
 
-macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、コマンドがつなぐと起動し、使われなくなると終わります (Mac は LaunchAgent、Linux は systemd のユーザーユニット)。入れていないとコマンドはそう言って止まります。Windows にはまだサービスがありません (下の Snapdragon X を見てください)。`go install` でバイナリーを入れ替えると、次の起動から新しいものが動きます。
+Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases) にインストーラー `bonsaiai_VERSION_windows_ARCH.msi` もあります。コマンドを自分だけに `%LOCALAPPDATA%\Programs\bonsaiai` へ入れ (管理者権限は不要)、`PATH` に足します。消すときは設定の「アプリ」から。隣の zip は同じコマンドで、好きな場所に展開して使います。どちらも署名していないので、SmartScreen が止めたら「詳細情報」から「実行」を選びます。
+
+コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、動いていなければコマンドが裏で起動し、使われなくなると終わります。設定することはありません。`bonsaiai service install` にすると、システムと一緒に起動します (Mac は LaunchAgent、Linux は systemd のユーザーユニットで、コマンドがつなぐと起動。Windows はログイン時の Run キー)。バイナリーを入れ替えると (`go install`、インストーラー)、次の起動から新しいものが動きます。
 
 ## Mac (Apple Silicon)
 
@@ -66,8 +67,6 @@ Windows では、AMD の NPU ドライバーが入れる XRT を、Bonsai AI Eng
 
 - AMD の Ryzen AI の NPU ドライバー。`C:\Windows\System32\AMD\xrt-smi.exe examine` に NPU が出ること。
 - `GOOS=windows GOARCH=amd64` でビルドし、`bonsaiai-dev info` で NPU のバックエンドが `xrt` と出るか見ます。
-- Windows には `bonsaiaid` のサービスがまだありません: コマンドを使うあいだ別のターミナルで `bonsaiaid serve` を動かします。
-
 手順: [INSTALL_AMD.ja.md の Windows の節](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.ja.md)
 
 ## Intel Core Ultra (Linux、Windows)
@@ -104,8 +103,7 @@ bonsaiai-chat -m LFM3-1.7B "日本の首都は？"       # チャットのモデ
 :::
 
 - Windows 11 on Arm と、その機械の NPU ドライバー (中の Hexagon NPU Runtime Driver) だけで動きます。Qualcomm の QNN のフロントエンドはコマンドに組み込んであるので (windows/arm64)、ほかに入れるものはありません。
-- その機械でビルドします (上の `go install`、windows/arm64 の Go で)。
-- Windows には `bonsaiaid` のサービスがまだありません: コマンドを使うあいだ別のターミナルで `bonsaiaid serve` を動かします。
+- リリースのインストーラーか zip (`windows_arm64`)、または上の `go install` (windows/arm64 の Go で)。Hexagon NPU 用の ggml のライブラリ (GenieX のもの) も付いてきます: インストーラーはコマンドの隣の `ggml` に置き、zip は `bonsaiaid.exe` に付けてあって初回に展開します。
 - ほとんどのモデルが動きます: チャット、翻訳、絵や音声を読むモデル、画像生成、音声合成、書き起こし、音楽、効果音、画像認識のモデル。モデルの初回は HTP 向けにコンパイルします (数分。画像生成は 1 時間以上)。先にコンパイルしたパッケージが取得元にあれば、それを使います。
 
 詳しくは [docs/design/qualcomm.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/qualcomm.ja.md)
