@@ -131,7 +131,8 @@ jobs:
           # Linux: the .deb and the .rpm of the same folder (packaging/linux), installed, run and
           # removed here (this runner is linux/amd64) before they are uploaded
           if [[ $GOOS == linux ]]; then
-            env -u GOOS -u GOARCH GOBIN="$RUNNER_TEMP/nfpm" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+            # nFPM wants a newer Go than go.mod's: the one it names is downloaded for it
+            env -u GOOS -u GOARCH GOTOOLCHAIN=auto GOBIN="$RUNNER_TEMP/nfpm" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
             PATH=$RUNNER_TEMP/nfpm:$PATH packaging/linux/build.sh "$out/$name" "$version" "$out/dist"
             packaging/linux/test-install.sh "$out/dist/${name}.deb" "$out/dist/bonsaiai_${version}_linux_x86_64.rpm"
           fi
