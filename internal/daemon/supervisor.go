@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -50,7 +51,7 @@ type Supervisor struct {
 	proxy    *httputil.ReverseProxy
 	active   atomic.Int64
 	last     atomic.Int64 // unix nanoseconds of the last request's end
-	started  time.Time    // the executable's modification time when the supervisor started
+	started  os.FileInfo  // the executable as it was when the supervisor started (replaced)
 	exe      string
 	srv      *http.Server
 	launched bool              // the service manager started it
@@ -94,7 +95,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.environ = func() ([]string, []string, error) { return envfile.Environ(base) }
 	}
 	if fi, err := os.Stat(exe); err == nil {
-		s.started = fi.ModTime()
+		s.started = fi
 	}
 	lns, err := activated(SocketName)
 	if err != nil {
@@ -231,7 +232,7 @@ func (s *Supervisor) watch(ctx context.Context, launched bool, stop chan struct{
 		}
 		since := time.Since(time.Unix(0, s.last.Load()))
 		if s.replaced() {
-			fmt.Fprintf(s.Log, "bonsaiaid: %s has been replaced; exiting for %s to start the new one\n", s.exe, by)
+			fmt.Fprintf(s.Log, "bonsaiaid: %s has been replaced or removed; exiting for %s to start the new one\n", s.exe, by)
 			s.shutdown()
 			return
 		}
@@ -265,10 +266,22 @@ func (s *Supervisor) reload(others int64) []string {
 	return names
 }
 
-// replaced reports whether the executable on disk is not the one that started.
+// replaced reports whether the executable on disk is not the one that started: another file at its
+// path (go install, an installer, a package manager's upgrade, which all rename the new one over
+// it), the same file written again, or none (the package removed).
 func (s *Supervisor) replaced() bool {
-	fi, err := os.Stat(s.exe)
-	return err == nil && !s.started.IsZero() && !fi.ModTime().Equal(s.started)
+	return executableReplaced(s.exe, s.started)
+}
+
+func executableReplaced(exe string, started os.FileInfo) bool {
+	if started == nil {
+		return false
+	}
+	fi, err := os.Stat(exe)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return !os.SameFile(fi, started) || !fi.ModTime().Equal(started.ModTime())
 }
 
 func (s *Supervisor) shutdown() {

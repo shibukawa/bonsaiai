@@ -19,13 +19,13 @@ CPU 内蔵の NPU を cgo なしで Go から使うためのコマンドです (
 ## 試す
 
 ```bash
-go install github.com/shibukawa/bonsaiai/cmd/...@latest   # コマンドを ~/go/bin に (Windows はリリースのインストーラーでも)
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # コマンドを ~/go/bin に (リリースのインストーラーでも: Windows、.deb、.rpm)
 bonsaiai-chat "日本の首都は？"           # 初回は確かめてから、モデルを NPU 向けに落とす
 bonsaiai-chat models                    # 選べるモデルと、このマシンで選ばれるもの
 bonsaiai-dev report -o report.md        # この機械の NPU で bonsaiai が動くかを確かめる
 ```
 
-コマンドはモデルを bonsaiaid の中で動かします ([docs/design/bonsaiaid.ja.md](docs/design/bonsaiaid.ja.md))。動いていなければコマンドが起動します。`bonsaiai service install` でシステムと一緒に起動します。Windows には [リリース](https://github.com/shibukawa/bonsaiai/releases) にインストーラー (`.msi`。ユーザーごと、管理者権限は不要) と zip があります。
+コマンドはモデルを bonsaiaid の中で動かします ([docs/design/bonsaiaid.ja.md](docs/design/bonsaiaid.ja.md))。動いていなければコマンドが起動します。`bonsaiai service install` でシステムと一緒に起動します。Windows には [リリース](https://github.com/shibukawa/bonsaiai/releases) にインストーラー (`.msi`。ユーザーごと、管理者権限は不要) と zip が、Linux には `.deb` と `.rpm` (`/usr/bin` に入れる) と tar.gz があります。
 
 導入の手順は [Apple](INSTALL_APPLE.ja.md)、[Intel](INSTALL_INTEL.ja.md)、[AMD](INSTALL_AMD.ja.md)、[Qualcomm](docs/design/qualcomm.md) にあります。
 

@@ -526,8 +526,10 @@ One process makes some limits shared by every app:
     the role takes, and the version when it differs). The engine refuses one too (`Open`,
     `CheckSettings`), and so does a process of its own (`BONSAIAI_DAEMON=off`): a misspelled name is
     an error everywhere.
-- The supervisor watches its executable: once it is replaced (`go install`) and no engine runs, it
-  exits, and the service manager starts the new one at the next connection. A bonsaiaid whose file
+- The supervisor watches its executable: once it is replaced (`go install`, an installer, a
+  package's upgrade: another file at its path, by its inode and modification time) or removed (the
+  package removed) and no engine runs, it exits, and the service manager, or a client, starts the
+  new one at the next connection. A bonsaiaid whose file
   was never replaced keeps running: the line above is what tells.
 - The socket is mode 0600 and the daemon checks the peer's uid.
 

@@ -8,7 +8,9 @@
 #   nothing is released.
 #
 # On Windows also an MSI a platform (the msi job, packaging/windows), built with WiX on Windows from
-# the files the build job stages, and installed and removed there before it is released.
+# the files the build job stages, and installed and removed there before it is released. On Linux
+# also a .deb and an .rpm (packaging/linux), built with nFPM by the build job from the archive's
+# folder, and installed, run and removed there (the .rpm in Fedora's container) before they are.
 #
 # Nothing is signed. macOS runs the binaries (Go's linker signs them ad hoc), but Gatekeeper
 # refuses what a browser downloaded until its quarantine mark is removed: the release's notes say
@@ -125,6 +127,14 @@ jobs:
           else
             tar -C "$out" --owner=0 --group=0 -czf "$out/dist/$name.tar.gz" "$name"
           fi
+
+          # Linux: the .deb and the .rpm of the same folder (packaging/linux), installed, run and
+          # removed here (this runner is linux/amd64) before they are uploaded
+          if [[ $GOOS == linux ]]; then
+            env -u GOOS -u GOARCH GOBIN="$RUNNER_TEMP/nfpm" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+            PATH=$RUNNER_TEMP/nfpm:$PATH packaging/linux/build.sh "$out/$name" "$version" "$out/dist"
+            packaging/linux/test-install.sh "$out/dist/${name}.deb" "$out/dist/bonsaiai_${version}_linux_x86_64.rpm"
+          fi
           ls -l "$out/dist"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
@@ -223,11 +233,11 @@ jobs:
           | Platform | Archive |
           |---|---|
           | macOS (Apple Silicon) | `bonsaiai_@TAG@_darwin_arm64.tar.gz` |
-          | Linux (x86-64: Intel Core Ultra, AMD Ryzen AI) | `bonsaiai_@TAG@_linux_amd64.tar.gz` |
+          | Linux (x86-64: Intel Core Ultra, AMD Ryzen AI) | `bonsaiai_@TAG@_linux_amd64.deb` (Debian, Ubuntu), `bonsaiai_@TAG@_linux_x86_64.rpm` (Fedora and others), `bonsaiai_@TAG@_linux_amd64.tar.gz` (portable) |
           | Windows (x86-64: Intel Core Ultra, AMD Ryzen AI) | `bonsaiai_@TAG@_windows_x64.msi` (installer), `bonsaiai_@TAG@_windows_amd64.zip` (portable) |
           | Windows on Arm (Qualcomm Snapdragon X) | `bonsaiai_@TAG@_windows_arm64.msi` (installer), `bonsaiai_@TAG@_windows_arm64.zip` (portable) |
 
-          On Windows the `.msi` installs the commands for you alone (`%LOCALAPPDATA%\Programs\bonsaiai`, no administrator) and puts them on `PATH`; Apps (Settings) removes them. Otherwise unpack the archive and put its folder on `PATH`. Keep the commands together in it: they use the `bonsaiaid` beside them, which a command starts when it needs it. The NPU's setup and the first steps: the [README](https://github.com/@REPO@/blob/@TAG@/README.md) ([日本語](https://github.com/@REPO@/blob/@TAG@/README.ja.md)).
+          On Linux the `.deb` (`sudo apt install ./bonsaiai_@TAG@_linux_amd64.deb`) and the `.rpm` (`sudo dnf install ./bonsaiai_@TAG@_linux_x86_64.rpm`) install the commands in `/usr/bin`; the NPU's driver and runtime are installed apart, as the README says. On Windows the `.msi` installs the commands for you alone (`%LOCALAPPDATA%\Programs\bonsaiai`, no administrator) and puts them on `PATH`; Apps (Settings) removes them. Otherwise unpack the archive and put its folder on `PATH`. Keep the commands together in it: they use the `bonsaiaid` beside them, which a command starts when it needs it. The NPU's setup and the first steps: the [README](https://github.com/@REPO@/blob/@TAG@/README.md) ([日本語](https://github.com/@REPO@/blob/@TAG@/README.ja.md)).
 
           The binaries are not signed.
 
