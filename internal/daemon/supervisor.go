@@ -86,6 +86,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		if exe, err = os.Executable(); err != nil {
 			return err
 		}
+		if real, err := filepath.EvalSymlinks(exe); err == nil && Stable(real) != real {
+			// Homebrew's through opt: an upgrade replaces what it links to, which replaced sees
+			exe = Stable(real)
+		}
 	}
 	s.exe = exe
 	s.since = time.Now()
