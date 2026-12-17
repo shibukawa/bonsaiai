@@ -584,6 +584,7 @@ func teacher(ctx context.Context, m *iron.Model, path, tokPath string, bos int32
 	write(logits)
 	score(logits, ids[split])
 	var steps time.Duration // the decode steps alone (not the prompt, not the logits' writing)
+	e0, eerr := m.Device().PowerSample()
 	for p := split; p < len(ids)-1; p++ {
 		t := time.Now()
 		if logits, err = m.Step(ctx, ids[p], p); err != nil {
@@ -594,6 +595,9 @@ func teacher(ctx context.Context, m *iron.Model, path, tokPath string, bos int32
 		score(logits, ids[p+1])
 	}
 	fed := len(ids) - 1 - split
+	if e1, err := m.Device().PowerSample(); eerr == nil && err == nil && fed > 0 {
+		log.Printf("decode: %.2f W on average (%s), %.3f J a token", bonsaiai.AveragePower(e0, e1), e1.Scope, (e1.EnergyJ-e0.EnergyJ)/float64(fed))
+	}
 	if hits, misses, copying := m.PoolStats(); hits+misses > 0 {
 		// experts in places (--expert-places): what the decode steps' choices cost
 		log.Printf("experts' places: %d of the decode steps' %d choices copied in (%.1f %%), %.2f ms a step", misses, hits+misses,
