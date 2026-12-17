@@ -14,9 +14,30 @@ Bonsai AI Engine's commands install with Go, no clone needed. What differs betwe
 go install github.com/shibukawa/bonsaiai/cmd/...@latest   # the commands, into ~/go/bin (put it on your PATH)
 ```
 
+On a Mac (Apple Silicon) and on Linux (x86-64), Homebrew installs the release's commands, with no Go needed:
+
+```sh
+brew install shibukawa/tap/bonsaiai   # brew upgrade bonsaiai updates them
+```
+
+The [releases](https://github.com/shibukawa/bonsaiai/releases) also have the commands as archives to unpack anywhere and put on `PATH`. They are not signed. On a Mac, a browser marks what it downloads as quarantined, and macOS then refuses to run the commands ("Apple could not verify ..."): remove the mark from the unpacked folder once (Homebrew, `go install` and curl set none):
+
+```sh
+xattr -dr com.apple.quarantine bonsaiai_VERSION_darwin_arm64
+```
+
 On Windows the [releases](https://github.com/shibukawa/bonsaiai/releases) also have an installer, `bonsaiai_VERSION_windows_ARCH.msi`: it installs the commands for you alone into `%LOCALAPPDATA%\Programs\bonsaiai` (no administrator), puts them on `PATH`, and Settings' Apps removes them. The zip beside it is the same commands to unpack anywhere. Neither is signed: SmartScreen may ask ("More info", then "Run anyway").
 
-The commands run their models in `bonsaiaid`, a per-user service. A command that finds none running starts it in the background, and it exits when it has been idle; nothing needs to be set up. `bonsaiai service install` starts it with the system instead (a LaunchAgent on the Mac and systemd user units on Linux, which start it when a command connects; the Run key at login on Windows). After the binaries are replaced (`go install`, the installer), the next start runs the new ones.
+On Linux (x86-64) the releases also have a `.deb` and an `.rpm`, which install the commands in `/usr/bin`. The NPU's driver and runtime are installed apart, as your machine's section says.
+
+```sh
+sudo apt install ./bonsaiai_VERSION_linux_amd64.deb      # Debian, Ubuntu
+sudo dnf install ./bonsaiai_VERSION_linux_x86_64.rpm     # Fedora and others
+```
+
+When the package is upgraded or removed, a `bonsaiaid` that runs exits once it is not in use, and the next command starts the new one. After `bonsaiai service install`, run `bonsaiai service uninstall` before removing the package: the user's units are not the package's to remove.
+
+The commands run their models in `bonsaiaid`, a per-user service. A command that finds none running starts it in the background, and it exits when it has been idle; nothing needs to be set up. `bonsaiai service install` starts it with the system instead (a LaunchAgent on the Mac and systemd user units on Linux, which start it when a command connects; the Run key at login on Windows). After the binaries are replaced (`go install`, `brew upgrade`, the installer), the next start runs the new ones.
 
 ## Mac (Apple Silicon)
 

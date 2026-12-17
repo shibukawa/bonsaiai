@@ -97,6 +97,11 @@ func (c *ServeCmd) Run(ctx context.Context) error {
 		}
 		return daemon.Exec(exe, os.Args, envfile.Original())
 	}
+	if err != nil && c.Log != "" {
+		// started in the background, its standard error goes nowhere: another that started at
+		// the same time and holds the socket, a socket it cannot make
+		fmt.Fprintf(s.Log, "bonsaiaid serve: %v\n", err)
+	}
 	return err
 }
 

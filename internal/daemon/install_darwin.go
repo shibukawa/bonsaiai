@@ -90,6 +90,7 @@ func Install(exe string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	exe = Stable(exe) // Homebrew's: opt, not the Cellar's version an upgrade removes
 	if strings.Contains(exe, string(filepath.Separator)+"go-build") {
 		return fmt.Errorf("%s is a go run build, gone when it exits: go install ./cmd/bonsaiaid, then bonsaiai service install", exe)
 	}
