@@ -111,8 +111,10 @@ type HostStep struct {
 	// reads q, the layer's cache and the residual's source, its writes the heads' outputs and
 	// the residual
 	GptOssAttn *GptOssAttn `json:"gptoss_attn,omitempty"`
-	Reads      []Region    `json:"reads"`
-	Writes     []Region    `json:"writes"`
+	// gptoss_window: a sliding layer's keys and values the host keeps (gptosswin.go)
+	GptOssWindow *GptOssWindow `json:"gptoss_window,omitempty"`
+	Reads        []Region      `json:"reads"`
+	Writes       []Region      `json:"writes"`
 }
 
 // Region is a buffer's place in an argument, and the tensor it holds.

@@ -94,7 +94,8 @@ type Model struct {
 	guess *nextGuess
 	// qsa is the sparse attention's groups' keys by layer and its buffers (qsa.go)
 	qsa        map[int]*qsaState
-	attn       *gptossAttnScratch // gptoss_attn host steps' buffers (gptossattn.go)
+	attn       *gptossAttnScratch      // gptoss_attn host steps' buffers (gptossattn.go)
+	win        map[int]*gptossWinStore // sliding layers' keys and values the host keeps, by layer (gptosswin.go)
 	qsaScratch qsaScratch
 	// the gdn host steps' convolution taps by layer (gdn.go), read once
 	gdnMu     sync.Mutex
@@ -1247,6 +1248,10 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 				}
 			case "gptoss_prompt_attn":
 				if err := m.gptossPromptAttn(v, h, start, rows); err != nil {
+					return nil, err
+				}
+			case "gptoss_window":
+				if err := m.gptossWindow(v, h, start, rows); err != nil {
 					return nil, err
 				}
 			case "moe_gather_combine":

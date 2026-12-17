@@ -116,6 +116,34 @@ class GptOssPromptAttnHost:
         raise NotImplementedError("gptoss_prompt_attn runs in bonsaiai (internal/llm/iron/gptossattn.go)")
 
 
+_WINDOW_STATES: dict = {}
+
+
+def _window_states(C: int, P: int, G: int, D: int):
+    """The sliding layers' gptoss_window states (one set, the layers one after another): the
+    chunk's keys and values the host reads, the prefix keys and values (2 x P rows) it writes."""
+    key = (C, P, G, D)
+    if key not in _WINDOW_STATES:
+        _WINDOW_STATES[key] = (tuple(iron.state((C, G, D), bfloat16, name=f"win_c{x}") for x in "kv"),
+                               tuple(iron.state((2 * P, G, D), bfloat16, name=f"win_p{x}") for x in "kv"))
+    return _WINDOW_STATES[key]
+
+
+class GptOssWindowHost:
+    """The host step of a sliding layer's prompt chunk (HOST_ATTN): bonsaiai keeps the layer's
+    keys and values (none on the device but the decode step's ring of its window). Its reads:
+    the chunk's keys and values (chunk x G x D, bf16, its rows from row 0), put into bonsaiai's
+    copy; its writes: keys and values of 2 x prefix rows, the o = min(start, prefix) rows before
+    start at [prefix - o, prefix) (the staging span's prefix: _attend_window)."""
+
+    def __init__(self, layer: int, groups: int, dim: int, prefix: int):
+        self.bonsaiai = dict(kind="gptoss_window", layer=layer,
+                             gptoss_window=dict(groups=groups, dim=dim, prefix=prefix))
+
+    def __call__(self, *args):
+        raise NotImplementedError("gptoss_window runs in bonsaiai (internal/llm/iron/gptosswin.go)")
+
+
 def host_route(experts: int) -> bool:
     """Whether the decode step routes on the host (HOST_ROUTE, or more than GptOssStep's 32)."""
     return HOST_ROUTE or experts > 32
@@ -376,6 +404,7 @@ class SinkCache(KVCache):
 
     layer = -1  # the layer's index (GptOssLayer's), for the host steps
     host = False  # a full layer's attention on the host (HOST_ATTN): no keys and values on the device
+    hostwin = False  # a sliding layer's keys and values on the host (HOST_ATTN): the ring alone here
 
     def __init__(self, c, window=None):
         if HOST_ATTN and window is None:
@@ -384,6 +413,22 @@ class SinkCache(KVCache):
             # a host step (attend)
             self.chunk, self.window, self.ring, self.host = c.prefill_chunk, None, None, True
             self.groups, self.dim = c.num_key_value_heads, c.head_dim
+            return
+        if HOST_ATTN:
+            # a sliding layer: bonsaiai keeps its keys and values (as a full layer's), the device
+            # the decode step's ring of the window and a prompt chunk's staging span (iron_window's,
+            # shared by the layers): no cache by position (3 GiB of pinned memory at 128K)
+            import iron_gptoss_layer as gl
+            import iron_window
+
+            G, D, C = c.num_key_value_heads, c.head_dim, c.prefill_chunk
+            self.chunk, self.window, self.ring, self.hostwin = C, window, None, True
+            self.groups, self.dim = G, D
+            self.span = iron_window.spans(C, window)[0]
+            self.kv_ring = window + 1 == gl.TOK
+            if not self.kv_ring:
+                raise ValueError(f"SinkCache: a window of {window} is no ring of {gl.TOK} rows")
+            self.kv = iron.state((gl.TOK, 2, G, D))
             return
         super().__init__(c, window)
         # The decode step's array of the layer's keys and values (GptOssStep reads a group's
@@ -402,6 +447,8 @@ class SinkCache(KVCache):
         self.kv = iron.state((gl.TOK if self.kv_ring else c.max_seq_len + c.prefill_chunk, 2, G, D))
 
     def attend(self, call, q, k, v, scale=None):
+        if self.hostwin:
+            return self._attend_window(call, q, k, v, scale)
         if self.host:  # the host's: the chunk's rows into its copy, the attention over it
             n, H, D = q.shape
             G = self.groups
@@ -428,6 +475,45 @@ class SinkCache(KVCache):
                 return super().attend(call, q, k, v, scale)
         finally:
             blocks.MHA, iron_window._MHA = base_mha, base_window
+
+
+    def _attend_window(self, call, q, k, v, scale):
+        """A sliding layer's prompt chunk with the host's keys and values (hostwin): the chunk's
+        rows into the staging span at o = min(start, prefix), the host's step puts them into its
+        copy and writes the o rows before start at 0, the attention over the span's first o +
+        chunk rows (as iron_window's form: the span ends at start + chunk)."""
+        import iron_window
+        from iron.lm import blocks
+
+        assert call.prompt, "a sliding layer's decode step is GptOssStep's"
+        C, span, G = self.chunk, self.span, self.groups
+        P = span - C
+        n, H, D = q.shape
+        staged = iron_window._staging(span, G, D)
+        chunk, prefix = _window_states(C, P, G, D)
+        # the chunk's rows to the host, which puts them in its copy and writes the o rows before
+        # start at [P - o, P) of prefix (a host step writes no state a device step writes: not
+        # the staging span itself); P rows from P - o into the span, then the chunk's at o over
+        # those past the o
+        for x, dst in zip((k, v), chunk):
+            Copy.step(x, dst[: call.rows])
+        iron.on_host(GptOssWindowHost(self.layer, G, D, P), *chunk, writes=prefix)
+        o = iron.clamp(call.start, hi=P)
+        for pre, stage in zip(prefix, staged):
+            Copy.step(pre[P - o : 2 * P - o], stage[:P])
+        for x, stage in zip((k, v), staged):
+            stage[o : o + C][: call.rows] = x
+        count = iron.clamp(call.start + C, hi=span)
+        q = dataclasses.replace(q, valid={})
+        base = blocks.MHA
+        blocks.MHA = iron_sinks.sink_class(base)
+        try:
+            with iron_sinks.using(self.sinks):
+                out = blocks.MHA.step(q, *(stage[:count] for stage in staged), heads_interleaved=True,
+                                      kv_interleaved=True, window=self.window, scale=scale)
+        finally:
+            blocks.MHA = base
+        return out[: call.rows].reshape(n, H * D)
 
 
 class GptOssMoe(iron.Graph):
