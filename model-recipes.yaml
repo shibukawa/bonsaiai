@@ -707,16 +707,22 @@ models:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       # 6: tools/amd's files it reads changed (iron_moep's prompt experts, through iron_qwen35;
       # gpt-oss's own experts are iron_gptoss_moe's, so its exports should not change; 2026-12-09)
-      version: 6
+      # 7: a context of 32768 (--max-seq-len 32768), 8192 before: the same speed at a position (a
+      # decode step 60 ms at 1K, 77 ms at 32K on a Ryzen AI 9 365) and the same logits below 8192,
+      # 1.7 GiB more pinned (KV of 48 KiB a token). Known: the decode step's attention streams at
+      # most 64 objects of 128 rows (iron_gptoss_layer's _att), so its keys past 8192 are not the
+      # right ones (KL against the float32 reference 0.05 below 8192, 0.6 past it): to be fixed by
+      # streaming the cache in several descriptors. 64K hung at position 32768 (2026-12-17)
+      version: 7
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       # 16 GB: 16 of each layer's 32 experts in places, the decode step routed on the host; every expert from 24 GB
       script: iron_export_lm.py
-      args: [iron_gptoss_lm:GptOss, "{in}", "{out}", --max-seq-len, "8192", --prefill-chunk, "256", --expert-places, "16", --host-route]
+      args: [iron_gptoss_lm:GptOss, "{in}", "{out}", --max-seq-len, "32768", --prefill-chunk, "256", --expert-places, "16", --host-route]
       variants:
-        24: [iron_gptoss_lm:GptOss, "{in}", "{out}", --max-seq-len, "8192", --prefill-chunk, "256"]
+        24: [iron_gptoss_lm:GptOss, "{in}", "{out}", --max-seq-len, "32768", --prefill-chunk, "256"]
       extra: *lm-extra
     intel:
       convert: {format: int8}

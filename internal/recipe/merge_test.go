@@ -63,7 +63,7 @@ func TestDecodeLayer(t *testing.T) {
 	if a, _ := f.AMDOf("gpt-oss-20b"); a.Version != builtin.Version || a.Args[4] != "4096" || len(a.Variants) != len(builtin.Variants) {
 		t.Errorf("merged: %+v", a)
 	}
-	if a, _ := b.AMDOf("gpt-oss-20b"); a.Args[4] != "8192" {
+	if a, _ := b.AMDOf("gpt-oss-20b"); a.Args[4] != "32768" {
 		t.Errorf("the built-in recipes changed: %v", a.Args)
 	}
 	bad, _ := DecodeLayer("mine", []byte("version: 1\nmodels:\n  new-model:\n    apple:\n      convert: {x: 1}\n"))

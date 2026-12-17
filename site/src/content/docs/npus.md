@@ -44,7 +44,7 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 
 **Tips**
 - Buffers are pinned and cannot be swapped out. The chat commands and the server give them back after `--idle` (5 minutes) without a request; the next one loads again in 1–2 s.
-- MoE models keep only some experts on the NPU (`--expert-places`) and read the others from the disk when chosen: gpt-oss-20b in 6.9 GiB instead of 12.2; Qwen4-35B-A3B keeps 48 of each layer's 256 on 16 GB.
+- MoE models keep only some experts on the NPU (`--expert-places`) and read the others from the disk when chosen: gpt-oss-20b in 8.6 GiB instead of 13.9 at its context of 32768; Qwen4-35B-A3B keeps 48 of each layer's 256 on 16 GB.
 - Qwen4-35B-A3B from 48 GB and FrogNano-4B run on AMD FastFlowLM's overlays (Powered by [FastFlowLM](https://github.com/ROCm/FastFlowLM)), which keep the array as it is between steps: Qwen4-35B-A3B 6.4 → 12.7 tokens/s and a prompt of 1442 tokens 17.9 → 6.6 s; FrogNano-4B 21.5–31.8 tokens/s (62 on a code edit with drafts), a prompt of 1560 tokens in 1.4 s (Ryzen AI 9 365).
 - Switching between operations is costly on this NPU, so tiny models are faster on the CPU: face detection, small object detection, OCR, pitch and notes run there. ONNX Runtime, if installed (`BONSAIAI_ONNXRUNTIME`), makes them faster.
 

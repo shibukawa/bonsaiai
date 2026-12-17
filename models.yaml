@@ -357,8 +357,8 @@ models:
         ggml-hexagon: 24d723cb010dd5fbf7207c6f2b48308f68e60a41
     exports:
       amd-xdna2:
-        gpt-oss-20b.amd-npu2: v6 sha256:250161057a6d54a68b1895df366cffee23698cdc48b494a31ee3b5adcdd4992e
-        gpt-oss-20b.amd-npu2-p16: v6 sha256:05432997c79416e782db2f36caf79d5be86a71d4b771e2ce6a2d1f4064d90e1a
+        gpt-oss-20b.amd-npu2: v7 sha256:132dca6682ca866bac2119eabeef47c05068d5f1d7d0f7b53ab6da5f3261ba2c
+        gpt-oss-20b.amd-npu2-p16: v7 sha256:3763d1f2318772d71f9e674d2399aa81fea22b8e53d3033364b2fac3d486e929
       coreai:
         chat/M1: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v7 sha256:49ad428927edda29a99f4b60f7b344bc6a4f56aa80f8f0020a224ff1203b07b9
         chat/M2: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v7 sha256:49ad428927edda29a99f4b60f7b344bc6a4f56aa80f8f0020a224ff1203b07b9
@@ -384,9 +384,9 @@ models:
     # positions): 28.7 tokens/s for a 300 token answer (the machine 0.87 J a token, the NPU 0.10),
     # a prompt of 2313 tokens in 3.2 s; loading 43 s; the system's commit charge 15.0 GB over it.
     # No QNN packages: on a machine of 16 GB it does not fit
-    memory: {amd: 8.3, apple: 6.7, intel: 8.3, qualcomm: 15.0}
+    memory: {amd: 10.0, apple: 6.7, intel: 8.3, qualcomm: 15.0}
     variants:
-      24: {memory: {amd: 14.6, apple: 12.2}, export: {amd-xdna2: gpt-oss-20b.amd-npu2}}
+      24: {memory: {amd: 15.4, apple: 12.2}, export: {amd-xdna2: gpt-oss-20b.amd-npu2}}
     # bytes: Qualcomm's the ggml-hexagon package (version 1)
     bytes: {amd: 19.64e9, apple: 12.44e9, qualcomm: 12.14e9}
     features: [tools, thinking]

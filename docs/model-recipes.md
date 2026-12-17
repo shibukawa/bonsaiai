@@ -101,9 +101,9 @@ models:
   gpt-oss-20b:
     amd:
       script: iron_export_lm.py                                  # tools/amd のスクリプト
-      args: [gptoss, "{in}", "{out}", --max-seq-len, "8192", --prefill-chunk, "256", --expert-places, "16", --host-route]
+      args: [gptoss, "{in}", "{out}", --max-seq-len, "32768", --prefill-chunk, "256", --expert-places, "16", --host-route]
       variants:                                                  # models.yaml の variants と同じ GB のキー
-        24: [gptoss, "{in}", "{out}", --max-seq-len, "8192", --prefill-chunk, "256"]
+        24: [gptoss, "{in}", "{out}", --max-seq-len, "32768", --prefill-chunk, "256"]
       extra:
         xdna1: [--cols, "4"]                                     # 既定の extra のあとに足す
   FLUX.2-klein-4B:

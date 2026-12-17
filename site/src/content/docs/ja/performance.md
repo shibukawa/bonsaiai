@@ -120,7 +120,7 @@ SigLIP 2 の既定の 444 ラベルの埋め込みは Snapdragon X2 Plus の bas
 | Qwen4-35B-A3B、16 GB | 8.6 GB (M1、測定) | 7.4 GB。ほかにディスクから読む専門家のページキャッシュ 5.5 GB | |
 | Qwen4-35B-A3B、48 GB | | 28.4 GB | |
 | Qwen4-35B-A3B、32 GB | | | ggml-hexagon で 20.9 GB (QNN 19.3 GB) |
-| gpt-oss-20b | 6.6 GB (M1) | 16 GB の機械で 12.2 GiB のところ 6.9 GiB。64 GB の機械では全部を NPU に置いて 13.4 GB | 15.0 GB (全部を NPU に) |
+| gpt-oss-20b | 6.6 GB (M1) | 16 GB の機械で 13.9 GiB のところ 8.6 GiB。64 GB の機械では全部を NPU に置いて約 15.1 GB (2026-12-17 から文脈 32768: 固定が 1.7 GiB 増) | 15.0 GB (全部を NPU に) |
 | FLUX.2 klein 4B (重み 16 GB)、512 × 512 | 3.1 GB (M1) | 1.9 GB | |
 | FLUX.2 klein 4B、1024 × 1024 の最大 | 4.5 GB (M1) | 3.9 GB | ggml-hexagon で 13.7 GB (32 GB 以上)。QNN で 3.5 GB |
 | FLUX.3 klein (重み 20 GB)、512 × 512 | | 2.7 GB | |

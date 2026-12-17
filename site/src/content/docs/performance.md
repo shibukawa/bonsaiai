@@ -120,7 +120,7 @@ How many times faster than real time.
 | Qwen4-35B-A3B on 16 GB | 8.6 GB (M1, measured) | 7.4 GB, besides 5.5 GB of page cache of the experts read from the disk | |
 | Qwen4-35B-A3B on 48 GB | | 28.4 GB | |
 | Qwen4-35B-A3B on 32 GB | | | 20.9 GB on ggml-hexagon (QNN 19.3 GB) |
-| gpt-oss-20b | 6.6 GB (M1) | 6.9 GiB of its 12.2 GiB on a 16 GB machine; 13.4 GB with all of it on the NPU on a 64 GB machine | 15.0 GB (all of it on the NPU) |
+| gpt-oss-20b | 6.6 GB (M1) | 8.6 GiB of its 13.9 GiB on a 16 GB machine; about 15.1 GB with all of it on the NPU on a 64 GB machine (a context of 32768 from 2026-12-17: 1.7 GiB more pinned) | 15.0 GB (all of it on the NPU) |
 | FLUX.2 klein 4B (16 GB of weights), 512 × 512 | 3.1 GB (M1) | 1.9 GB | |
 | FLUX.2 klein 4B, 1024 × 1024, at its peak | 4.5 GB (M1) | 3.9 GB | 13.7 GB on ggml-hexagon (32 GB and up); 3.5 GB on QNN |
 | FLUX.3 klein (20 GB of weights), 512 × 512 | | 2.7 GB | |
