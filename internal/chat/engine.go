@@ -91,6 +91,10 @@ type Config struct {
 	// through ggml's Hexagon backend), in place of Packages: a folder of model.gguf and
 	// tokenizer.json (docs/design/qualcomm-hexagon.md).
 	GGML string
+	// GGMLContext is the positions GGML's cache holds, over the recipe's (qualcomm.ggml.context):
+	// the model's setting ggml-context of the machine's memory (models.yaml's variants), 0 for
+	// the recipe's. BONSAIAI_DEV=ggml.context goes over both.
+	GGMLContext int
 	// Experts says which of a mixture of experts' experts the host keeps wired when they do not
 	// all fit: Model.ExpertsCore and this application's counts (ExpertsUsage).
 	Experts experts.Placement

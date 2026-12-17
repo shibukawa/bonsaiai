@@ -136,6 +136,24 @@ func applyRecipe(f *recipe.File, m *Model, by string) error {
 		}
 		m.Variants[gb] = v
 	}
+	// a variant the recipe has none of runs the recipe's variant of the most memory below it, as
+	// the recipe makes it (recipe.AMDModel.argsOn): gpt-oss-20b's of 32 GB, for the Snapdragon's
+	// cache, has the export of 24's
+	for gb, v := range m.Variants {
+		if _, ok := r.Variants[gb]; ok || v.AMDExport != nil {
+			continue
+		}
+		best := 0
+		for rg := range r.Variants {
+			if rg < gb && rg > best {
+				best = rg
+			}
+		}
+		if best > 0 {
+			v.AMDExport = m.Variants[best].AMDExport
+			m.Variants[gb] = v
+		}
+	}
 	return nil
 }
 

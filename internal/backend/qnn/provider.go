@@ -98,8 +98,25 @@ func releaseRuntimeLocked() {
 // Enumerate reports the Hexagon NPU when the HTP backend opens on QnnHtp.dll: the one named
 // (BONSAIAI_QNN_LIB), else the one linked in, when the Snapdragon's NPU driver brought the Hexagon
 // NPU Runtime Driver (hnrdInstalled). Nothing on other machines (an NVIDIA or Ampere Windows on
-// Arm), and nothing when neither DLL is there.
+// Arm), and nothing when neither DLL is there. Found once (enumerated); the backend it made is
+// closed again unless a device or a graph holds it.
 func (Provider) Enumerate(context.Context) ([]types.DeviceInfo, error) {
+	enumOnce.Do(func() { enumInfo, enumErr = enumerate() })
+	return slices.Clone(enumInfo), enumErr
+}
+
+var (
+	enumOnce sync.Once
+	enumInfo []types.DeviceInfo
+	enumErr  error
+)
+
+// enumerate is Enumerate's devices. A backend held only for them takes a process domain on the
+// HTP, which ggml's graphs in another session then go without: gpt-oss-20b's cache of 131072
+// positions on ggml's graphs ended the DSP's session (dspqueue_read 0xd) when its process and two
+// others (bonsaiaid serve, bonsaiai-dev) held one each, not with its own alone, nor with four
+// others' alone (docs/design/qualcomm-hexagon.md, "The HTP session's room").
+func enumerate() ([]types.DeviceInfo, error) {
 	if os.Getenv(qnn.LibEnv) == "" && (!qnn.Linked() || !hnrdInstalled()) {
 		return nil, nil
 	}
@@ -111,7 +128,7 @@ func (Provider) Enumerate(context.Context) ([]types.DeviceInfo, error) {
 	if len(b.Info) > 0 && b.Info[0].Arch != 0 {
 		name = fmt.Sprintf("Qualcomm Hexagon NPU (HTP V%d, VTCM %d MB)", b.Info[0].Arch, b.Info[0].VTCMMB)
 	}
-	return []types.DeviceInfo{{
+	info := []types.DeviceInfo{{
 		Vendor:  types.VendorQualcomm,
 		Backend: "qnn",
 		ID:      "htp0",
@@ -119,7 +136,16 @@ func (Provider) Enumerate(context.Context) ([]types.DeviceInfo, error) {
 		Path:    b.UserDriver(),
 		Caps:    types.CapGraph | types.CapCompile | types.CapHostCoherent | types.CapStrictVerify | types.CapPowerControl,
 		Driver:  api.BuildID(),
-	}}, nil
+	}}
+	if !devenv.IsOff("qnn.enumfree") { // BONSAIAI_DEV=qnn.enumfree=off keeps it (as before)
+		rtMu.Lock()
+		if rtB != nil && rtDevs == 0 && rtGraphs == 0 {
+			rtB.Close()
+			rtB, rtUsed = nil, false
+		}
+		rtMu.Unlock()
+	}
+	return info, nil
 }
 
 // Open opens the HTP device, with its performance voted by the power policy (perfOf).
