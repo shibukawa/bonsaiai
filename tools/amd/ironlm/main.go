@@ -109,6 +109,7 @@ func main() {
 	recordCalls := flag.Int("record-calls", 4, "the calls -record writes: the prompt's, then greedy decode steps")
 	stateBF16 := flag.Bool("state-bf16", false, "marks' recurrent states in bf16 (iron.Model.StateBF16, the chat engine's under 48 GB)")
 	flm := flag.Bool("flm", false, "decode steps on AMD FastFlowLM's overlay (the export's flm files, iron.Model.OpenFLM), as the chat engine runs them")
+	rewind := flag.String("rewind", "", "a text file: check going back and the rows' export (iron.Model.ExportRows, ImportRows) on its first -split tokens: decode steps past them, one again at an earlier position, the rows put back after another prompt, a prompt resumed within the first")
 	ring := flag.Bool("ring", false, "check going back in the recurrent states' ring (--state-ring) on check/'s prompt: the last boundary read again, the first one refused once dropped, a mark taken and put back")
 	flag.Parse()
 	dir := flag.Arg(0)
@@ -178,6 +179,10 @@ func main() {
 			log.Fatal(err)
 		}
 		generate(ctx, m, tmpl, *prompt, *tokPath, *maxTokens, !*think)
+		return
+	}
+	if *rewind != "" {
+		rewindCheck(ctx, m, *rewind, *tokPath, int32(*bos), *split)
 		return
 	}
 	if *forced != "" {
@@ -817,6 +822,75 @@ func ringCheck(ctx context.Context, m *iron.Model, dir string) {
 	if want := 0.9999; cos < want && !m.StateBF16 || cos < 0.99 { // a mark in bf16 is not exact
 		ok = false
 	}
+	if !ok {
+		fmt.Println("FAIL")
+		os.Exit(1)
+	}
+	fmt.Println("PASS")
+}
+
+// rewindCheck checks a sequence's state where it goes back: a prompt of n tokens of path, 200
+// decode steps after it (more than a sliding window's ring), then (1) a step again at n+50 (the
+// rings filled again from the rows), (2) the rows of [0, n+200) exported, another prompt over
+// them, the rows imported and the step at n+200, (3) a prompt resumed at n-300 (no chunk
+// boundary) and the step at n: (1) and (2) the same logits as the first time, (3) close.
+func rewindCheck(ctx context.Context, m *iron.Model, path, tokPath string, bos int32, n int) {
+	tok, err := tokenizer.Load(tokPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := append([]int32{bos}, tok.Encode(string(text))...)
+	if len(ids) < n+201 {
+		log.Fatalf("%s: %d tokens, %d wanted", path, len(ids), n+201)
+	}
+	step := func(p int) []float32 {
+		l, err := m.Step(ctx, ids[p], p)
+		if err != nil {
+			log.Fatalf("step at %d: %v", p, err)
+		}
+		return slices.Clone(l)
+	}
+	diff := func(what string, a, b []float32, exact bool) bool {
+		var worst float64
+		for i := range a {
+			worst = max(worst, math.Abs(float64(a[i]-b[i])))
+		}
+		ok := worst == 0 || !exact && worst < 1 && argmax(a) == argmax(b)
+		log.Printf("%s: logits at most %.4g apart, top %d / %d: %v", what, worst, argmax(a), argmax(b), map[bool]string{true: "ok", false: "DIFFERENT"}[ok])
+		return ok
+	}
+	first, err := m.Prompt(ctx, ids[:n], 0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	first = slices.Clone(first)
+	at := map[int][]float32{}
+	for p := n; p <= n+200; p++ {
+		at[p] = step(p)
+	}
+	ok := diff("(1) a step again at n+50", step(n+50), at[n+50], true)
+	for p := n + 51; p < n+200; p++ { // back where the rows were
+		step(p)
+	}
+	rows, err := m.ExportRows(0, n+200)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if _, err := m.Prompt(ctx, ids[n+200-1000:n+200], 0); err != nil { // other rows in their place
+		log.Fatal(err)
+	}
+	if err := m.ImportRows(0, rows); err != nil {
+		log.Fatal(err)
+	}
+	ok = diff("(2) the rows put back, the step at n+200", step(n+200), at[n+200], true) && ok
+	if _, err := m.Prompt(ctx, ids[n-300:n], n-300); err != nil {
+		log.Fatal(err)
+	}
+	ok = diff("(3) a prompt resumed at n-300, the step at n", step(n), at[n], false) && ok
 	if !ok {
 		fmt.Println("FAIL")
 		os.Exit(1)
