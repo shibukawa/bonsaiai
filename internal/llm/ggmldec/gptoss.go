@@ -95,8 +95,10 @@ func OpenGptOss(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*GptOss, er
 		f.Close()
 		return nil, err
 	}
+	// the sliding window layers' caches in rings of 1280 rows: 24 KB a position, not 48, which
+	// leaves the HTP session room for longer caches (docs/design/qualcomm-hexagon.md)
 	sh := shape{Hidden: cfg.Hidden, Layers: cfg.Layers, Vocab: cfg.Vocab, Eps: cfg.Eps, SWA: cfg.SWA, Window: cfg.Window,
-		Conv: make([]bool, cfg.Layers)}
+		Conv: make([]bool, cfg.Layers), SWARing: true}
 	for range cfg.Layers {
 		sh.KVDim = append(sh.KVDim, cfg.Head*cfg.KVHeads)
 	}

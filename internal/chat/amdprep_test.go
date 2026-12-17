@@ -66,12 +66,34 @@ func TestAMDExportRecipes(t *testing.T) {
 			AMDExportDir(m.On(24)), AMDExportDir(m.On(64)))
 	}
 	if m, _ := Lookup("gpt-oss-20b"); !strings.HasSuffix(AMDExportDir(m.On(16)), "gpt-oss-20b.amd-npu2-p16") ||
-		!strings.HasSuffix(AMDExportDir(m.On(24)), "gpt-oss-20b.amd-npu2") || m.Machine != 16 {
-		t.Errorf("gpt-oss-20b: machine %d, on 16 GB %s, on 24 GB %s", m.Machine, AMDExportDir(m.On(16)), AMDExportDir(m.On(24)))
+		!strings.HasSuffix(AMDExportDir(m.On(24)), "gpt-oss-20b.amd-npu2") || m.MachineFor("amd") != 16 ||
+		m.MachineFor("qualcomm") != 24 {
+		t.Errorf("gpt-oss-20b: machine %d (AMD) %d (Qualcomm), on 16 GB %s, on 24 GB %s", m.MachineFor("amd"), m.MachineFor("qualcomm"), AMDExportDir(m.On(16)), AMDExportDir(m.On(24)))
+	}
+	// from 32 GB the Snapdragon's cache of 131072 positions (ggml-context), the AMD export 24's
+	if m, _ := Lookup("gpt-oss-20b"); !strings.HasSuffix(AMDExportDir(m.On(32)), "gpt-oss-20b.amd-npu2") {
+		t.Errorf("gpt-oss-20b: on 32 GB %s", AMDExportDir(m.On(32)))
 	}
 	for name := range want {
 		if m, ok := Lookup(name); !ok || len(m.AMDExport) == 0 {
 			t.Errorf("%s has no amd_export", name)
+		}
+	}
+}
+
+// gpt-oss-20b's cache on ggml's graphs: the recipe's 32768 positions below 32 GB, 131072 from it
+// on a Snapdragon (the HTP session's room: docs/design/qualcomm-hexagon.md), none on another NPU.
+func TestGptOssGGMLContext(t *testing.T) {
+	defer func(f func() string) { HereVendor = f }(HereVendor)
+	m, _ := Lookup("gpt-oss-20b")
+	for _, c := range []struct {
+		vendor string
+		gb     int
+		want   string
+	}{{"qualcomm", 16, ""}, {"qualcomm", 24, "65536"}, {"qualcomm", 32, "131072"}, {"qualcomm", 64, "131072"}, {"amd", 32, ""}, {"apple", 32, ""}} {
+		HereVendor = func() string { return c.vendor }
+		if got := m.On(c.gb).Settings["ggml-context"]; got != c.want {
+			t.Errorf("%s, %d GB: ggml-context %q, want %q", c.vendor, c.gb, got, c.want)
 		}
 	}
 }

@@ -48,6 +48,7 @@ var Keys = map[string]string{
 	"qnn.live":           "set: show the registrations of shared memory with the HTP and the bytes allocated, as they change (internal/backend/qnn)",
 	"qnn.reserve":        "MB: the room held for the cache's chunks in the NPU's process domain of the step program's attention while the prompt's programs load (chain.Reserve; 512, 0 for none)",
 	"qnn.renew":          "off: keep the HTP backend (its process domain) after the last device and graph closed, instead of making a new one for the next load (internal/backend/qnn)",
+	"qnn.enumfree":       "off: keep the HTP backend (its process domain) that finding the devices (Enumerate) made, instead of closing it when no device or graph uses it (internal/backend/qnn)",
 	"qnn.shared":         "0: the QNN backend copies every input and output in and out of each call (client buffers) instead of sharing their memory with the HTP (rpcmem)",
 	"ai.linger":          "SECONDS: how long bonsaiaid keeps a model after its last client before it unloads it (300; 0 at once)",
 	"qnn.poll":           "US: the longest the host polls the Hexagon NPU's RPC for a call's end with qnn.perf=poll, the default vote, in µs (4000)",

@@ -112,6 +112,78 @@ Each wave: A/B against QNN (speed, memory, then quality), then switch the recipe
 - **Building the host needs the Hexagon SDK:** its terms are checked in P0.
 - **Benchmark noise on this machine:** restart, best-performance power mode, A/B interleaved.
 
+## The HTP session's room (hard limits)
+
+Measured on a Snapdragon X2 Plus of 31.6 GB (v81, GenieX b13041), 2026-12-17, with gpt-oss-20b (`TestGptOssLongContext`, `GPTOSS_CTX`; `GPTOSS_RINGS=0` for the cache without rings).
+
+- **A process's HTP session maps about 16 GiB in all, whatever the machine's memory.** That covers the weights as the HTP repacks them, the KV caches and the graphs' compute buffers. Past it, `fastrpc_mmap` fails with 0x200 and ggml-hexagon logs `buffer mapping failed ... possibly out of IOVA space`. Qwen4's 22.7 GB hit it first (P0, and its budget `Qwen4HTPBytes`).
+- **One session only:** two virtual sessions (`GGML_HEXAGON_DEVICES=2`) failed HTP1's `dspqueue_write` (Qwen4, wave 3), so the room can't be doubled that way.
+- **What fails is the mapping, not the memory.** The system's commit charge peaked at 30–33 GB, with 13 GB of other processes, and the failing runs still had room. The cache itself is allocated and mapped. What fails is the compute buffer the scheduler maps for the first graph (`warmUp`), which grows with the cache: 807 MB at 98304 positions, 992 MB at 131072.
+
+### gpt-oss-20b's cache
+
+10.9 GiB of gpt-oss-20b's weights are on HTP0. Each of its 24 layers keeps f16 keys and values, 1 KB a position each.
+
+- **Sliding window layers in rings** (`shape.SWARing`, since 2026-12-17): the 12 sliding window layers keep a ring of 1280 rows, not a row a position (`ringRows`: a call's 1024 rows and the 127 before its first, in steps of 256).
+  - A position goes to row `pos mod 1280` (`inIdxS`). The attention reads the whole ring, each row masked by the position it holds (`ringMask`).
+  - A check's rows that `Commit` drops stay in the ring. They're taken for positions 1280 earlier, past every window, until they're written over.
+  - The rings' last 127 rows are part of the state (`State`, `SetState`), as the convolutions' windows are. The prompt store and going back to a mark keep them; `ExportRows` has the 12 full attention layers alone. The store's key has the rows' size, so the entries kept before the rings are not read.
+  - The cache is 24 KB a position, not 48.
+- **Checks** (`TestGptOssRing`: rings against a row a position, the same tokens; `TestRingMask`: a ring followed through calls, checks and going back):
+  - On the CPU device, 600 tokens (no wrap): mean KL 0.018. Reading the whole cache through the old views, which is the same model, differs by 0.016. The decode step's attention sums its rows in another order (the CPU's f16 sums of the values, skipping masked rows), and a router's top 4 flips now and then.
+  - On HTP0, 3944 tokens (the ring wraps): mean KL 0.065, against 0.102 for the whole cache. Reading again after a mark gives the same logits (KL 0) with both.
+- **How long a cache loads** (rings: a test's process; bonsaiaid's engine since Enumerate lets QNN's backend go):
+
+  | cache (positions) | a row a position | rings |
+  |---|---|---|
+  | 65536 | yes | yes |
+  | 81920 | yes | yes |
+  | 98304 | no: a buffer of 807 MB not mapped | yes, 80007 tokens read |
+  | 114688 | no: 992 MB not mapped | yes |
+  | 131072 | no: 992 MB not mapped | yes, 126771 tokens read (126161 in the engine, 460 s) |
+  | 163840 | – | yes |
+  | 196608 | – | no: 807 MB not mapped |
+
+- **QNN's backends take the DSP's room too.** QNN's `Enumerate` made the HTP backend and kept it, and every process that looked for devices did: bonsaiai-dev, bonsaiaid serve and the engine (each has `QnnHtpV81StubDrv.dll` and `HtpUsrDrv.dll` loaded). With a cache of 131072, the engine ended the DSP's session (`dspqueue_read` 0xd, three times out of three) in its first graph's computation, after the graph was allocated. A test's process, with QNN's backends held as the dev daemon's processes hold them (2026-12-17):
+
+  | QNN's backend in ggml's process | in other processes | 131072 |
+  |---|---|---|
+  | no | 0 | loads |
+  | yes | 0 | loads |
+  | yes | 1 | loads |
+  | yes | 2 | the DSP's session ends (0xd), twice out of twice |
+  | no | 3 or 4 | loads |
+
+  The engine's process alone, or other processes alone, did not end it. Neither did the engine's code run in one process (`BONSAIAI_DAEMON=off`), a new process group, or output through a pipe. Since 2026-12-17, `Enumerate` finds the devices once and closes the backend unless a device or a graph holds it (`BONSAIAI_DEV=qnn.enumfree=off` keeps it, as before); a device's `Open` makes it again. bonsaiaid's engine then loaded 131072 three times out of three and read 126161 tokens.
+- **What may still end it:** a QNN model running in the engine beside gpt-oss-20b, while QNN models run in two other processes. That is the row above that ended it. 98304 loaded in the engine with QNN's backends held in it and in two other processes.
+- **The system's commit charge over the rest** (the model and a prompt read):
+
+  | cache | a row a position | rings |
+  |---|---|---|
+  | 32768 | 14.9 GB | 14.1–14.5 GB |
+  | 65536 | 16.6–16.8 GB | 15.3 GB |
+  | 98304 | – | 16.1 GB |
+  | 131072 | – | 17.2 GB |
+
+- **Setting** (2026-12-18): gpt-oss-20b on a Snapdragon from 24 GB only (models.yaml's `machine: {qualcomm: 24}`: its 14.5 GB do not fit 16). 24 GB: 65536 positions (variant 24, 15.3 GB); from 32 GB: 131072, the model's own (variant 32, 17.2 GB); both through `settings: {ggml-context: {qualcomm: "N"}}` and `chat.Config.GGMLContext`. The recipe's 32768 is left for a machine without a variant. A longer cache costs memory alone: the speed goes by the prompt actually read (below).
+- **Speed** (HTP0, greedy). Rings against a row a position, in turn on the same machine (28467 tokens, 32768 positions, twice each): prompt 557–559 against 550–552 tok/s, the answer after it 14.3–14.4 against 13.1–13.4 tok/s. At depth, with rings:
+
+  | prompt | read at | the answer after it |
+  |---|---|---|
+  | 7140 | 811 tok/s | 26.1 tok/s |
+  | 28467 | 557 tok/s | 13.3–14.4 tok/s |
+  | 60936 | 397 tok/s | 7.7 tok/s |
+  | 80007 | 348 tok/s | 6.4 tok/s |
+  | 126771 | 275 tok/s | 4.2 tok/s |
+
+  These are later in the day than the first measurements without rings (7140: 1073 tok/s, 60936: 505), when the whole machine ran slower; the turn above compares them.
+- **Quality at depth is the model's, not the HTP's.** We hid a line ("the secret code word is …") in docs/design's text and asked for it with low reasoning:
+  - Found: at token 3.5K of 7K, at 14K of 28K, and at 34K of 45K.
+  - At 63K of 126K: found through bonsaiaid's engine (temperature 0.6). With greedy decoding in the test, the model saw it but didn't settle on it within 200 tokens, as at 1.3K of 45K.
+  - Not found: at 28.7K of 60.9K, or at 37.5K of 80K. Both times the model took the line at token 51816 for the text's first.
+  - The CPU device, over the same graph and the same 60936 tokens, gave the same answer. Reading the prompt there took 53 minutes, at 19 tok/s.
+- **The prompt store with rings** (bonsaiaid's engine, 98304 positions, before `Enumerate` let QNN's backend go): a prompt of 79699 tokens read again came back from the store, 0 tokens read again, in 1.3 s.
+
 ## Results
 
 ### P0 (2026-12-13, Snapdragon X2 Plus, v81, GenieX v0.13.0 = llama.cpp 56354d9 / b13041)
@@ -198,6 +270,7 @@ Each wave: A/B against QNN (speed, memory, then quality), then switch the recipe
 - **The package** is llama.cpp's converter's (it repacks the checkpoint's MXFP4 experts as they are) quantized by `llama-quantize MXFP4_MOE` (the rest Q8_0): 12.11 GB, the same as ggml-org's file. Converting needs torch (`BONSAIAI_GGUF_PYTHON`).
 - **Speed** (the test, 2048 + 128): prefill 1567 tok/s, decode 28.9 tok/s (the machine 0.77 J a token, the NPU 0.10), GenieX's numbers. Through bonsaiai-chat: 28.7 tok/s for a 300 token answer (0.87 J a token), a prompt of 2313 tokens in 3.2 s, loading 43 s, the system's commit charge 15.0 GB with a cache of 32768 positions (48 KB a position).
 - **Quality** against the CPU device's graph over the same file (160 tokens): read a token a step, mean KL 0.027 (top-1 150/160); read whole, 0.184 (136/160): the HTP's W8A8 matrix products of the prompt. With FP16 HMX (`GGML_HEXAGON_MM_SELECT=2`) the whole read's KL is 0.035 (149/160) and prefill 1112 tok/s, decode the same; the setting is the process's, every model's, so it is left to a decision of its own (the default kept, as FrogNano's).
+- **Context** (2026-12-18): 65536 positions on 24 GB and 131072, the model's own, from 32 GB (Snapdragons of 16 GB do not take the model), the sliding window layers' caches in rings (see "The HTP session's room").
 
 ### P3 wave 3: LFM3-VL-2B, its text model on ggml (2026-12-14, Snapdragon X2 Plus)
 

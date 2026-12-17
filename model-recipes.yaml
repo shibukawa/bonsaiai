@@ -742,7 +742,8 @@ models:
       # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.GptOss): the
       # whole model on the HTP. 1: llama-quantize's MXFP4_MOE (the checkpoint's MXFP4 experts as
       # they are, llama.cpp's converter repacking them; the rest Q8_0); a cache of 32768 positions
-      # (48 KB a position)
+      # (24 KB a position: the sliding window layers' caches in rings of 1280 rows, ggmldec's
+      # shape.SWARing; 48 before 2026-12-17). On 24 GB 65536, from 32 GB 131072 (models.yaml's variants)
       # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
       ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: mxfp4_moe, context: 32768}
   Qwen4-35B-A3B:
