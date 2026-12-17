@@ -161,13 +161,15 @@ Its form changes with the machine's memory, so the rows are split.
 
 | | M1 | M2 | M3 | Ryzen AI 9 365 | Snapdragon X2 Plus |
 |---|---|---|---|---|---|
-| 1024 × 1024 (s) | | | | 111–113 | 92 (32 GB and up; QNN 675–678) |
-| Memory, 1024 × 1024 | | | | 5.1 GB | 9.1 GB (32 GB and up); 2.5 GB on QNN |
+| 512 × 512 (s) | 69–70 | | | | |
+| 1024 × 1024 (s) | 193 | | | 111–113 | 92 (32 GB and up; QNN 675–678) |
+| Memory, 1024 × 1024 | 3.5 GB | | | 5.1 GB | 9.1 GB (32 GB and up); 2.5 GB on QNN |
 | Power, 1024 × 1024 | | | | 2.05 kJ a picture | 1.30–1.32 kJ a picture (QNN 7.9–8.2 kJ) |
 
+- The M1 on 2026-12-17, the command from start to end (its load included, after the compilation): the prompt 3.9 s (Ling 3.4 s), 11 steps of 17.0 s (5.9 s at 512 × 512). The memory is the peak over both sizes.
 - The Ryzen AI 9 365 on 2026-12-16, the second picture and after with the model loaded; 9.5 s a step.
 - On the Snapdragon X2 Plus the DiT runs on ggml-hexagon, Ling runs its experts on the CPU, and its other parts and the VAE stay on QNN.
-- First run: about an hour on the Snapdragon X2 Plus, its edits about 11 hours; the DiT is not compiled on ggml-hexagon.
+- First run: 8 h 39 min on the M1 (its 11 DiT groups and the VAE compiled on the device); about an hour on the Snapdragon X2 Plus, its edits about 11 hours; the DiT is not compiled on ggml-hexagon.
 
 ### Anima
 
@@ -214,7 +216,7 @@ Memory (the M3, the peak of the process and the Neural Engine together): SigLIP 
 | | M1 | M2 | M3 | Ryzen AI 9 365 | Snapdragon X2 Plus |
 |---|---|---|---|---|---|
 | Searching 200 documents (s) | 10.5 | | | 36 | 5.5–5.8 (QNN 26.4–26.5) |
-| Memory | | | | 2.2 GB | 1.2 GB (QNN 4.1 GB) |
+| Memory | 1.1 GB | | | 2.2 GB | 1.2 GB (QNN 4.1 GB) |
 | Power, searching 200 documents | | | | | 174–188 J (QNN 542–565 J) |
 
 - 200 documents (docs/design's Japanese, about 20,000 characters) and 10 queries; documents of about 17,000 characters on the M1. 0.18 s a document on the Ryzen AI 9 365.
