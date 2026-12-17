@@ -1,0 +1,89 @@
+# The .deb and the .rpm of Bonsai AI Engine for Linux (x86-64), with nFPM; packaging/linux/build.sh
+# runs it:
+#
+#   STAGE=the release's folder VERSION=v0.6.0 nfpm package -f packaging/linux/nfpm.yaml -p deb -t OUT
+#
+# The commands go to /usr/bin, bonsaiaid with them: a command starts it when it needs it, and it
+# exits when idle or when a package's upgrade or removal has replaced its executable (nothing to
+# do here for that). It is not installed as a service: bonsaiai service install makes the user's
+# own systemd units, which run /usr/bin/bonsaiaid. The binaries are static (no cgo): no Depends.
+# The NPU's driver and runtime are the machine's (AMD's XRT from its PPA, Intel's NPU packages):
+# only suggested, as either is enough and AMD's is not in the distributions' archives.
+name: bonsaiai
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: "1"
+section: utils
+priority: optional
+maintainer: Yoshiki Shibukawa
+vendor: Yoshiki Shibukawa
+homepage: https://github.com/shibukawa/bonsaiai
+license: Apache-2.0
+# the files as root installs them, whatever the umask of the checkout (nFPM's own leaves group
+# write)
+umask: 0o022
+description: |-
+  Bonsai AI Engine: language, speech and image models on the NPU
+  Chat, a coding agent, an OpenAI compatible server, speech and images on the
+  machine's NPU (AMD Ryzen AI, Intel Core Ultra), from the terminal. The models
+  come from Hugging Face, made ready for the NPU. bonsaiaid, which holds the NPU
+  and the models for the commands, is started by them when they need it.
+
+contents:
+  # the commands (bonsaiai, bonsaiai-*, bonsaiaid)
+  - src: ${STAGE}/bonsaiai*
+    dst: /usr/bin/
+    expand: true
+    file_info:
+      mode: 0755
+
+  - src: ${STAGE}/README.md
+    dst: /usr/share/doc/bonsaiai/README.md
+    expand: true
+    type: doc
+  - src: ${STAGE}/README.ja.md
+    dst: /usr/share/doc/bonsaiai/README.ja.md
+    expand: true
+    type: doc
+
+  # the package's own directories, which rpm removes with it only when the package lists them
+  - dst: /usr/share/doc/bonsaiai
+    type: dir
+    file_info:
+      mode: 0755
+  - dst: /usr/share/licenses/bonsaiai
+    type: dir
+    packager: rpm
+    file_info:
+      mode: 0755
+
+  # the licenses: Debian's copyright file; Fedora's licenses directory
+  - src: ${STAGE}/LICENSE
+    dst: /usr/share/doc/bonsaiai/copyright
+    expand: true
+    packager: deb
+  - src: ${STAGE}/licenses
+    dst: /usr/share/doc/bonsaiai/licenses
+    expand: true
+    type: tree
+    packager: deb
+  - src: ${STAGE}/LICENSE
+    dst: /usr/share/licenses/bonsaiai/LICENSE
+    expand: true
+    type: license
+    packager: rpm
+  - src: ${STAGE}/licenses
+    dst: /usr/share/licenses/bonsaiai/licenses
+    expand: true
+    type: tree
+    packager: rpm
+
+overrides:
+  deb:
+    suggests:
+      - libxrt-npu2
+      - amdxdna-dkms
+      - intel-level-zero-npu
+      - intel-driver-compiler-npu

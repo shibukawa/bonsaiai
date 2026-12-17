@@ -14,9 +14,30 @@ Bonsai AI Engine のコマンドは Go で入れます (リポジトリを clone
 go install github.com/shibukawa/bonsaiai/cmd/...@latest   # コマンドを ~/go/bin に (PATH に入れておく)
 ```
 
+Mac (Apple Silicon) と Linux (x86-64) は、Homebrew でリリースのコマンドを入れられます。Go は要りません。
+
+```sh
+brew install shibukawa/tap/bonsaiai   # 更新は brew upgrade bonsaiai
+```
+
+[リリース](https://github.com/shibukawa/bonsaiai/releases) には、好きな場所に展開して `PATH` に入れるアーカイブもあります。署名はしていません。Mac では、ブラウザでダウンロードすると隔離の印が付き、macOS がコマンドの実行を拒否します (「Apple は検証できませんでした」)。展開したフォルダーから一度、印を外してください (Homebrew、`go install`、curl で入れたときは付きません)。
+
+```sh
+xattr -dr com.apple.quarantine bonsaiai_VERSION_darwin_arm64
+```
+
 Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases) にインストーラー `bonsaiai_VERSION_windows_ARCH.msi` もあります。コマンドを自分だけに `%LOCALAPPDATA%\Programs\bonsaiai` へ入れ (管理者権限は不要)、`PATH` に足します。消すときは設定の「アプリ」から。隣の zip は同じコマンドで、好きな場所に展開して使います。どちらも署名していないので、SmartScreen が止めたら「詳細情報」から「実行」を選びます。
 
-コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、動いていなければコマンドが裏で起動し、使われなくなると終わります。設定することはありません。`bonsaiai service install` にすると、システムと一緒に起動します (Mac は LaunchAgent、Linux は systemd のユーザーユニットで、コマンドがつなぐと起動。Windows はログイン時の Run キー)。バイナリーを入れ替えると (`go install`、インストーラー)、次の起動から新しいものが動きます。
+Linux (x86-64) は、リリースに `.deb` と `.rpm` もあります。コマンドを `/usr/bin` に入れます。NPU のドライバーとランタイムは下の節のとおり別に入れます。
+
+```sh
+sudo apt install ./bonsaiai_VERSION_linux_amd64.deb      # Debian、Ubuntu
+sudo dnf install ./bonsaiai_VERSION_linux_x86_64.rpm     # Fedora など
+```
+
+パッケージを更新・削除すると、動いている `bonsaiaid` は使われていない時に終わり、次のコマンドが新しいものを起動します。`bonsaiai service install` をしていたら、パッケージを消す前に `bonsaiai service uninstall` をします (ユーザーのユニットはパッケージが消せません)。
+
+コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、動いていなければコマンドが裏で起動し、使われなくなると終わります。設定することはありません。`bonsaiai service install` にすると、システムと一緒に起動します (Mac は LaunchAgent、Linux は systemd のユーザーユニットで、コマンドがつなぐと起動。Windows はログイン時の Run キー)。バイナリーを入れ替えると (`go install`、`brew upgrade`、インストーラー)、次の起動から新しいものが動きます。
 
 ## Mac (Apple Silicon)
 
