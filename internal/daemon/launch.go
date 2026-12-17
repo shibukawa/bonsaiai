@@ -41,7 +41,7 @@ var launchable = func() bool { return !testing.Testing() }
 
 // Executable is bonsaiaid's executable: this one when it is bonsaiaid, else the bonsaiaid beside it
 // (links followed: the commands of a package manager's links are beside theirs), else the one on
-// PATH.
+// PATH; Homebrew's as its opt link (Stable).
 func Executable() (string, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -55,10 +55,10 @@ func Executable() (string, error) {
 		name += ".exe"
 	}
 	if strings.EqualFold(filepath.Base(self), name) {
-		return self, nil
+		return Stable(self), nil
 	}
 	if p := filepath.Join(filepath.Dir(self), name); isFile(p) {
-		return p, nil
+		return Stable(p), nil
 	}
 	if p, err := exec.LookPath("bonsaiaid"); err == nil {
 		return filepath.Abs(p)
@@ -147,4 +147,28 @@ func OpenOwnLog(path string) (*os.File, error) {
 // next.
 func startedBackground(by string) bool {
 	return by == ByClient || by == ByStart || by == ByLogin
+}
+
+// Stable is exe as a path that outlives an upgrade: Homebrew's opt/NAME link for one in its
+// Cellar/NAME/VERSION (the folder an upgrade removes), else exe. A LaunchAgent, a systemd unit and
+// a supervisor's check that its executable was replaced need the path the next version is at.
+func Stable(exe string) string {
+	sep := string(filepath.Separator)
+	i := strings.LastIndex(exe, sep+"Cellar"+sep)
+	if i < 0 {
+		return exe
+	}
+	parts := strings.SplitN(exe[i+len(sep+"Cellar"+sep):], sep, 3) // NAME, VERSION, the rest
+	if len(parts) < 3 {
+		return exe
+	}
+	opt := filepath.Join(exe[:i], "opt", parts[0], parts[2])
+	a, err := os.Stat(opt)
+	if err != nil {
+		return exe
+	}
+	if b, err := os.Stat(exe); err != nil || !os.SameFile(a, b) {
+		return exe
+	}
+	return opt
 }
