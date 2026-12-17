@@ -1245,6 +1245,10 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 				if err := m.qsaStep(v, h, start, rows); err != nil {
 					return nil, err
 				}
+			case "gptoss_prompt_attn":
+				if err := m.gptossPromptAttn(v, h, start, rows); err != nil {
+					return nil, err
+				}
 			case "moe_gather_combine":
 				if rowPlans[h.Layer] != nil { // the rows form made the layer's output
 					delete(rowPlans, h.Layer)

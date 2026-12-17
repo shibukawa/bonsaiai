@@ -1,12 +1,17 @@
 #include "textflag.h"
 
-// func gptossScoresI8(q *float32, k *int8, out *float32)
-// out[h][t] = sum_d q[h][d] * k[d][t] for 8 heads (q: 8 rows of 64 floats) and a block of 16
-// positions (k: 64 dims of 16 int8, dims-major); out: 8 rows of 16 floats.
-TEXT ·gptossScoresI8(SB), NOSPLIT, $0-24
+// func gptossScoresBF16(q *uint16, k *uint16, out *float32, stride int)
+// out[h*stride+t] = sum_d q[h][d] * k[t][d] for 8 heads (q: 8 rows of 64 bf16) and a block of
+// 16 positions (k: 32 pairs of dims of 16 positions' 2 bf16, [D/2][16][2]); out: 8 rows of 16
+// floats, stride floats apart. VDPBF16PS (AVX512_BF16; Go's assembler has no name for it: its bytes) adds a pair's
+// two products a lane.
+TEXT ·gptossScoresBF16(SB), NOSPLIT, $0-32
 	MOVQ q+0(FP), SI
 	MOVQ k+8(FP), DI
 	MOVQ out+16(FP), DX
+	MOVQ stride+24(FP), R9
+	SHLQ $2, R9
+	LEAQ 512(SI), R8
 	VPXORD Z0, Z0, Z0
 	VPXORD Z1, Z1, Z1
 	VPXORD Z2, Z2, Z2
@@ -15,30 +20,37 @@ TEXT ·gptossScoresI8(SB), NOSPLIT, $0-24
 	VPXORD Z5, Z5, Z5
 	VPXORD Z6, Z6, Z6
 	VPXORD Z7, Z7, Z7
-	MOVQ $64, CX
+	MOVQ $32, CX
 scores:
-	VPMOVSXBD (DI), Z8
-	VCVTDQ2PS Z8, Z8
-	VFMADD231PS.BCST 0(SI), Z8, Z0
-	VFMADD231PS.BCST 256(SI), Z8, Z1
-	VFMADD231PS.BCST 512(SI), Z8, Z2
-	VFMADD231PS.BCST 768(SI), Z8, Z3
-	VFMADD231PS.BCST 1024(SI), Z8, Z4
-	VFMADD231PS.BCST 1280(SI), Z8, Z5
-	VFMADD231PS.BCST 1536(SI), Z8, Z6
-	VFMADD231PS.BCST 1792(SI), Z8, Z7
-	ADDQ $16, DI
+	VMOVDQU32 (DI), Z8
+	BYTE $0x62; BYTE $0xF2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x46; BYTE $0x00 // VDPBF16PS.BCST 0(SI), Z8, Z0
+	BYTE $0x62; BYTE $0xF2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x4E; BYTE $0x20 // VDPBF16PS.BCST 128(SI), Z8, Z1
+	BYTE $0x62; BYTE $0xF2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x56; BYTE $0x40 // VDPBF16PS.BCST 256(SI), Z8, Z2
+	BYTE $0x62; BYTE $0xF2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x5E; BYTE $0x60 // VDPBF16PS.BCST 384(SI), Z8, Z3
+	BYTE $0x62; BYTE $0xD2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x60; BYTE $0x00 // VDPBF16PS.BCST 0(R8), Z8, Z4
+	BYTE $0x62; BYTE $0xD2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x68; BYTE $0x20 // VDPBF16PS.BCST 128(R8), Z8, Z5
+	BYTE $0x62; BYTE $0xD2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x70; BYTE $0x40 // VDPBF16PS.BCST 256(R8), Z8, Z6
+	BYTE $0x62; BYTE $0xD2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x78; BYTE $0x60 // VDPBF16PS.BCST 384(R8), Z8, Z7
+	ADDQ $64, DI
 	ADDQ $4, SI
+	ADDQ $4, R8
 	DECQ CX
 	JNZ scores
-	VMOVUPS Z0, 0(DX)
-	VMOVUPS Z1, 64(DX)
-	VMOVUPS Z2, 128(DX)
-	VMOVUPS Z3, 192(DX)
-	VMOVUPS Z4, 256(DX)
-	VMOVUPS Z5, 320(DX)
-	VMOVUPS Z6, 384(DX)
-	VMOVUPS Z7, 448(DX)
+	VMOVUPS Z0, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z1, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z2, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z3, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z4, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z5, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z6, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z7, (DX)
 	VZEROUPPER
 	RET
 
@@ -126,5 +138,88 @@ done:
 	VMOVUPS Z13, 832(DX)
 	VMOVUPS Z14, 896(DX)
 	VMOVUPS Z15, 960(DX)
+	VZEROUPPER
+	RET
+
+// func gptossMax(w *float32, n int) float32
+// The largest of w's n floats (n a multiple of 16, more than 0).
+TEXT ·gptossMax(SB), NOSPLIT, $0-20
+	MOVQ w+0(FP), SI
+	MOVQ n+8(FP), CX
+	SHRQ $4, CX
+	VMOVUPS (SI), Z0
+	ADDQ $64, SI
+	DECQ CX
+	JZ maxdone
+maxloop:
+	VMAXPS (SI), Z0, Z0
+	ADDQ $64, SI
+	DECQ CX
+	JNZ maxloop
+maxdone:
+	VEXTRACTF32X8 $1, Z0, Y1
+	VMAXPS Y1, Y0, Y0
+	VEXTRACTF128 $1, Y0, X1
+	VMAXPS X1, X0, X0
+	VPERMILPS $0x4E, X0, X1
+	VMAXPS X1, X0, X0
+	VPERMILPS $0xB1, X0, X1
+	VMAXPS X1, X0, X0
+	MOVSS X0, ret+16(FP)
+	VZEROUPPER
+	RET
+
+// func gptossShift(w *float32, n int, m float32)
+// w[i] = max(w[i]-m, -80) for n floats (n a multiple of 16).
+TEXT ·gptossShift(SB), NOSPLIT, $0-20
+	MOVQ w+0(FP), SI
+	MOVQ n+8(FP), CX
+	SHRQ $4, CX
+	VBROADCASTSS m+16(FP), Z1
+	MOVL $0xc2a00000, AX // -80
+	VPBROADCASTD AX, Z2
+	TESTQ CX, CX
+	JZ shiftdone
+shiftloop:
+	VMOVUPS (SI), Z0
+	VSUBPS Z1, Z0, Z0
+	VMAXPS Z2, Z0, Z0
+	VMOVUPS Z0, (SI)
+	ADDQ $64, SI
+	DECQ CX
+	JNZ shiftloop
+shiftdone:
+	VZEROUPPER
+	RET
+
+// func gptossSumScale(w, vs *float32, n int) float32
+// The sum of w's n floats (n a multiple of 16), w[i] *= vs[i] after.
+TEXT ·gptossSumScale(SB), NOSPLIT, $0-28
+	MOVQ w+0(FP), SI
+	MOVQ vs+8(FP), DI
+	MOVQ n+16(FP), CX
+	SHRQ $4, CX
+	VPXORD Z0, Z0, Z0
+	TESTQ CX, CX
+	JZ sumdone
+sumloop:
+	VMOVUPS (SI), Z1
+	VADDPS Z1, Z0, Z0
+	VMULPS (DI), Z1, Z1
+	VMOVUPS Z1, (SI)
+	ADDQ $64, SI
+	ADDQ $64, DI
+	DECQ CX
+	JNZ sumloop
+sumdone:
+	VEXTRACTF32X8 $1, Z0, Y1
+	VADDPS Y1, Y0, Y0
+	VEXTRACTF128 $1, Y0, X1
+	VADDPS X1, X0, X0
+	VPERMILPS $0x4E, X0, X1
+	VADDPS X1, X0, X0
+	VPERMILPS $0xB1, X0, X1
+	VADDPS X1, X0, X0
+	MOVSS X0, ret+24(FP)
 	VZEROUPPER
 	RET

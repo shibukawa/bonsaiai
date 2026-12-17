@@ -101,6 +101,21 @@ class GptOssAttnHost:
         raise NotImplementedError("gptoss_attn runs in bonsaiai (internal/llm/iron/gptossattn.go)")
 
 
+class GptOssPromptAttnHost:
+    """The host step of a full layer's attention in a prompt chunk (HOST_ATTN): bonsaiai puts the
+    chunk's keys and values (rows from the call's start) into its copy of the layer's and attends
+    the chunk's queries over every key up to each (causally), in float32 with the sinks. Its
+    reads: q (chunk x H x D), k and v (chunk x G x D), bf16; its write: the heads' outputs
+    (chunk x H*D)."""
+
+    def __init__(self, layer: int, sinks, heads: int, groups: int, dim: int):
+        self.bonsaiai = dict(kind="gptoss_prompt_attn", layer=layer, gptoss_attn=dict(
+            heads=heads, groups=groups, dim=dim, row=2 * groups * dim, sinks=[float(s) for s in sinks]))
+
+    def __call__(self, *args):
+        raise NotImplementedError("gptoss_prompt_attn runs in bonsaiai (internal/llm/iron/gptossattn.go)")
+
+
 def host_route(experts: int) -> bool:
     """Whether the decode step routes on the host (HOST_ROUTE, or more than GptOssStep's 32)."""
     return HOST_ROUTE or experts > 32
@@ -359,7 +374,17 @@ class SinkCache(KVCache):
     kv = None
     kv_ring = False
 
+    layer = -1  # the layer's index (GptOssLayer's), for the host steps
+    host = False  # a full layer's attention on the host (HOST_ATTN): no keys and values on the device
+
     def __init__(self, c, window=None):
+        if HOST_ATTN and window is None:
+            # the host keeps the keys and values (gptossStore): none on the device; the decode
+            # step's q, k and v come out whole (no cache row written) and the prompt chunk's go to
+            # a host step (attend)
+            self.chunk, self.window, self.ring, self.host = c.prefill_chunk, None, None, True
+            self.groups, self.dim = c.num_key_value_heads, c.head_dim
+            return
         super().__init__(c, window)
         # The decode step's array of the layer's keys and values (GptOssStep reads a group's
         # key and value of a row together; IRON's operators take no such view of one array, so
@@ -377,6 +402,21 @@ class SinkCache(KVCache):
         self.kv = iron.state((gl.TOK if self.kv_ring else c.max_seq_len + c.prefill_chunk, 2, G, D))
 
     def attend(self, call, q, k, v, scale=None):
+        if self.host:  # the host's: the chunk's rows into its copy, the attention over it
+            n, H, D = q.shape
+            G = self.groups
+            if getattr(self, "_out", None) is None:
+                C = self.chunk
+                self._out = iron.state((C, H * D), bfloat16, name=f"attn_po{self.layer}")
+                # q, k and v copied into states the host reads (as Qwen4's qsa): the arena's
+                # planner gave v's buffer to k, the host step's reads not holding it
+                self._in = tuple(iron.state((C, w), bfloat16, name=f"attn_p{x}{self.layer}")
+                                 for x, w in (("q", H * D), ("k", G * D), ("v", G * D)))
+            for x, dst, w in ((q, self._in[0], H * D), (k, self._in[1], G * D), (v, self._in[2], G * D)):
+                Copy.step(x.reshape(n, w), dst[:n])
+            iron.on_host(GptOssPromptAttnHost(self.layer, self.sinks, H, G, D), *self._in,
+                         writes=(self._out,))
+            return self._out[:n]
         import iron_window
         from iron.lm import blocks
 
@@ -614,6 +654,7 @@ class GptOssLayer(DecoderLayer):
 
     def __init__(self, c: GptOssConfig, i: int):
         cache = SinkCache(c, c.window if c.sliding(i) else None)
+        cache.layer = i
         super().__init__(c, i, SinkAttention(c, i), iron.Graph(), cache)
         self.mlp = GptOssMoe(c, i)
 
@@ -804,8 +845,11 @@ class GptOss(CausalLM):
         if getattr(self, "_zero_ah", None) is None:  # ah of the steps that attend on the device (unread)
             self._zero_ah = iron.param(np.zeros(gl.ATTB, bfloat16))
         # a full layer's cache in segments of gl.SEG objects (the array's, every step's)
-        full = [x for x in layers if x.self_attn and x.cache.window is None] or layers
-        segs = -(-int(np.prod(full[0].cache.kv.shape)) // ROW // gl.TOK // gl.SEG)
+        full = [x for x in layers if x.self_attn and x.cache.window is None and not x.cache.host] or layers
+        segs = 1 if full[0].cache.host else -(-int(np.prod(full[0].cache.kv.shape)) // ROW // gl.TOK // gl.SEG)
+        if HOST_ATTN and getattr(self, "_host_kv", None) is None:
+            # the KV operand of the host layers' steps (their Q writes no cache row, A does not run)
+            self._host_kv = iron.state((gl.TOK * ROW,), bfloat16, name="attn_kv")
         for l in range(L + 1):
             prev, cur = layers[max(l - 1, 0)], layers[min(l, L - 1)]
             a, m, pm = cur.self_attn, cur.mlp, prev.mlp
@@ -823,7 +867,9 @@ class GptOss(CausalLM):
                 n = iron.clamp(n, hi=-(-(cur.cache.window + 1) // gl.TOK))
             values = dict(kw=pos * ROW, apos=pos * gl.D, ntok=pos + 1, nslide=iron.clamp(pos + 1, hi=c.window + 1),
                           nkv1=n - 1)
-            if not sliding:  # the cache's segments (iron_gptoss_layer's SEG): each reads one object at least
+            if cur.cache.host:  # q, k and v all into yq: no cache row, no attention on the device
+                values = {k: x for k, x in values.items() if k in ("apos", "ntok", "nslide")}
+            elif not sliding:  # the cache's segments (iron_gptoss_layer's SEG): each reads one object at least
                 values["nkv1"] = iron.clamp(n, hi=gl.SEG) - 1
                 for s in range(1, segs):
                     values[f"nkv1_{s}"] = iron.clamp(n - s * gl.SEG, lo=1, hi=gl.SEG) - 1
@@ -837,9 +883,9 @@ class GptOss(CausalLM):
                 values.update({f"e{i}": e[i] * pm.gu_bytes for i in range(top)})
                 values.update({f"d{i}": e[i] * pm.dn_bytes for i in range(top)})
             table = cur.rope.table  # the call's row of the angles is read from the table itself
-            kv = cur.cache.kv.reshape(int(np.prod(cur.cache.kv.shape)))
+            kv = self._host_kv if cur.cache.host else cur.cache.kv.reshape(int(np.prod(cur.cache.kv.shape)))
             common = dict(grows=pm.gu.shape[0], drows=pm.dn.shape[0], qrows=a.qkv_x.shape[0], orows=a.o_x.shape[0],
-                          hrows=head.shape[0], angn=int(np.prod(table.shape)), kvn=int(np.prod(cur.cache.kv.shape)),
+                          hrows=head.shape[0], angn=int(np.prod(table.shape)), kvn=int(np.prod(kv.shape)),
                           eps=c.eps, segs=segs, sliding=sliding, picked=l - 1, routed=l if l < L else -1,
                           fed_at=self.fed_at(l), **values)
             ops = lambda h_in, ah_in: (pm.gu, pm.dn, a.qkv_x, a.o_x, m.router_x, head, h_in,  # noqa: E731
@@ -855,8 +901,10 @@ class GptOss(CausalLM):
                 first = (gl.PH_E if l > 0 else 0) | gl.PH_Q
                 _, ye, yq, _, _, _, _, _, _, _ = Step.step(*ops(h, self._zero_ah), phases=first, **common)
                 src, res_at = (ye, moe.TOP * moe.IPAD) if l > 0 else (h, 0)
+                # the host's copy holds the keys and values (no cache on the device): q, k, v in yq
+                reads = (yq, src) if cur.cache.host else (yq, kv, src)
                 iron.on_host(GptOssAttnHost(l, a.sink_values, c.num_attention_heads, c.num_key_value_heads,
-                                            gl.D, ROW, res_at, HP), yq, kv, src,
+                                            gl.D, ROW, res_at, HP), *reads,
                              writes=(self._host_ah[l], self._host_res[l]))
                 second = gl.PH_O | (0 if hosted else gl.PH_R | gl.PH_T)
                 _, _, _, _, yo, _, yw, image, _, yh = Step.step(*ops(self._host_res[l], self._host_ah[l]),

@@ -11,15 +11,19 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 )
 
-// gptossStore is a full layer's keys and values on the host in int8 (a scale a position and a
-// group, max |x| / 127), laid out for the AVX-512 kernels: a group's keys in blocks of 16
-// positions, dims-major ([block][Dim][16]: a block's scores of 8 heads in one pass without sums
-// across lanes), its values by position ([position][Dim]). Pages of gptossPage positions.
+// gptossStore is a full layer's keys and values on the host: the keys in bf16 as the device
+// wrote them, the values in int8 (a scale a position and a group, max |x| / 127). gpt-oss's keys
+// have channels up to 100 times their row's median: int8 a row crushes the rest (the prompt's
+// attention ten times as far off as with the values in int8), so they stay bf16. Laid out for
+// the AVX-512 kernels: a group's keys in blocks of 16 positions, pairs of dims major
+// ([block][Dim/2][16][2]: a block's scores of 8 heads in one pass of VDPBF16PS, a pair a lane,
+// without sums across lanes), its values by position ([position][Dim]). Pages of gptossPage positions.
 type gptossStore struct {
 	groups, dim int
 	n           int         // the positions put so far (a prompt or an import makes it less)
-	k, v        [][]int8    // [page]: [group][gptossPage x dim]
-	ks, vs      [][]float32 // [page]: [group][gptossPage]
+	k           [][]uint16  // [page]: [group][gptossPage x dim]
+	v           [][]int8    // [page]: [group][gptossPage x dim]
+	vs          [][]float32 // [page]: [group][gptossPage]
 }
 
 const gptossPage = 1024
@@ -29,15 +33,14 @@ func newGptossStore(groups, dim int) *gptossStore { return &gptossStore{groups: 
 func (s *gptossStore) page(pg int) {
 	for len(s.k) <= pg {
 		n := s.groups * gptossPage * s.dim
-		s.k, s.v = append(s.k, make([]int8, n)), append(s.v, make([]int8, n))
-		s.ks = append(s.ks, make([]float32, s.groups*gptossPage))
+		s.k, s.v = append(s.k, make([]uint16, n)), append(s.v, make([]int8, n))
 		s.vs = append(s.vs, make([]float32, s.groups*gptossPage))
 	}
 }
 
 // Bytes is the memory the store holds.
 func (s *gptossStore) Bytes() int64 {
-	return int64(len(s.k)) * int64(s.groups*gptossPage) * int64(2*s.dim+8)
+	return int64(len(s.k)) * int64(s.groups*gptossPage) * int64(3*s.dim+4)
 }
 
 // put writes position p's keys and values (bf16, groups x dim each); tmp holds dim floats.
@@ -46,13 +49,11 @@ func (s *gptossStore) put(p int, keys, vals []uint16, tmp []float32) {
 	s.page(pg)
 	D := s.dim
 	for g := range s.groups {
-		sc := quantRow(tmp, keys[g*D:g*D+D])
-		s.ks[pg][g*gptossPage+r] = sc
-		blk := s.k[pg][g*gptossPage*D+(r/16)*D*16:]
+		blk := s.k[pg][g*gptossPage*D+(r/16)*D*16+(r%16)*2:]
 		for d := range D {
-			blk[d*16+r%16] = int8(tmp[d])
+			blk[(d>>1)*32+d&1] = keys[g*D+d]
 		}
-		sc = quantRow(tmp, vals[g*D:g*D+D])
+		sc := quantRow(tmp, vals[g*D:g*D+D])
 		s.vs[pg][g*gptossPage+r] = sc
 		row := s.v[pg][g*gptossPage*D+r*D : g*gptossPage*D+r*D+D]
 		for d := range D {
@@ -81,8 +82,8 @@ func quantRow(tmp []float32, x []uint16) float32 {
 	return sc
 }
 
-// attendI8 is attend over the int8 store st, a task a group's page of positions in one pass:
-// the scores a block of 16 positions at a time (gptossScoresI8, times the keys' scales), the
+// attendI8 is attend over the store st, a task a group's page of positions in one pass: the
+// scores a block of 16 positions at a time (gptossScoresBF16), the
 // page's own maximum, weights and sum, the weighted values 4 heads a pass (gptossValuesI8, the
 // weights times the values' scales); the pages are joined at the end (each at the heads' largest
 // maximum, the sink in it).
@@ -90,12 +91,7 @@ func (s *gptossAttnScratch) attendI8(a *GptOssAttn, qv []uint16, st *gptossStore
 	H, G, D := a.Heads, a.Groups, a.Dim
 	HG := H / G
 	t0 := time.Now()
-	qf := make([]float32, H*D)
-	scale := float32(1 / math.Sqrt(float64(D)))
-	for i := range qf { // times 1/sqrt(D), rounded to bf16 as the device reads it
-		b := math.Float32bits(math.Float32frombits(uint32(qv[i])<<16) * scale)
-		qf[i] = math.Float32frombits((b + 0x7fff + (b>>16)&1) &^ 0xffff)
-	}
+	qf := gptossScaledQ(qv, D)
 	pages := (n + gptossPage - 1) / gptossPage
 	tasks := G * pages
 	s.part = grow(s.part, tasks*HG*D) // [task][head of the group][D]
@@ -103,44 +99,31 @@ func (s *gptossAttnScratch) attendI8(a *GptOssAttn, qv []uint16, st *gptossStore
 	s.sum = grow(s.sum, tasks*HG)
 	clear(s.part)
 	parallel(gptossThreads(), tasks, 1, func(lo, hi int) {
-		out := make([]float32, HG*16)
 		wt := make([]float32, HG*gptossPage)
 		for t := lo; t < hi; t++ {
 			g, pg := t/pages, t%pages
 			p0 := pg * gptossPage
 			L := min(n, p0+gptossPage) - p0
-			ks, vs := st.ks[pg][g*gptossPage:], st.vs[pg][g*gptossPage:]
+			vs := st.vs[pg][g*gptossPage:]
 			kb := st.k[pg][g*gptossPage*D:]
+			Lp := (L + 15) &^ 15 // the rows' stride: whole blocks, the last's lanes past L -Inf
 			for b := 0; b*16 < L; b++ {
-				scoresI8(qf[g*HG*D:], kb[b*D*16:], out)
-				for lane := range min(16, L-b*16) {
-					r := b*16 + lane
-					for j := range HG {
-						wt[j*L+r] = out[j*16+lane] * ks[r]
-					}
-				}
+				scoresBF16(qf[g*HG*D:], kb[b*D*16:], wt[b*16:], Lp)
 			}
 			for j := range HG {
-				w := wt[j*L : j*L+L]
-				m := float32(math.Inf(-1))
-				for _, x := range w {
-					m = max(m, x)
+				w := wt[j*Lp : j*Lp+Lp]
+				for r := L; r < Lp; r++ {
+					w[r] = float32(math.Inf(-1))
 				}
-				for r := range w {
-					w[r] = max(w[r]-m, -80)
-				}
+				m := rowMax(w)
+				rowShift(w, m)
 				f32.Exp(w, w)
-				var sum float32
-				for r, x := range w {
-					sum += x
-					w[r] = x * vs[r] // the weight times the value's scale
-				}
-				s.mx[t*HG+j], s.sum[t*HG+j] = m, sum
+				s.mx[t*HG+j], s.sum[t*HG+j] = m, rowSumScale(w, vs[:Lp]) // weights times the values' scales
 			}
 			acc := s.part[t*HG*D : (t+1)*HG*D]
 			vb := st.v[pg][g*gptossPage*D:]
 			for h0 := 0; h0 < HG; h0 += 4 {
-				valuesI8(acc[h0*D:], wt[h0*L:], vb, L, L)
+				valuesI8(acc[h0*D:], wt[h0*Lp:], vb, L, Lp)
 			}
 		}
 	})
@@ -176,6 +159,100 @@ func (s *gptossAttnScratch) attendI8(a *GptOssAttn, qv []uint16, st *gptossStore
 	s.prof[2] += time.Since(t1)
 }
 
+// gptossScaledQ is the queries qv times 1/sqrt(dim), rounded to bf16 (as the device reads them).
+func gptossScaledQ(qv []uint16, dim int) []uint16 {
+	q := make([]uint16, len(qv))
+	scale := float32(1 / math.Sqrt(float64(dim)))
+	for i, u := range qv {
+		q[i] = bf16Bits32(math.Float32frombits(uint32(u)<<16) * scale)
+	}
+	return q
+}
+
+// gptossChunkQueries is a prompt task's queries: a page's keys and values (192 KiB) read from
+// L2 by as many queries in turn, not from memory by each.
+const gptossChunkQueries = 32
+
+// attendChunk is attendI8 for a prompt chunk's rows queries from position start (qv: rows x H
+// x D), query i over the keys up to start+i (causal), its heads' outputs into out (rows x H x
+// D, bf16). A task a group and gptossChunkQueries queries: the pages in turn, each query's
+// softmax kept running over them (from the sink's: its maximum, a sum of 1).
+func attendChunk(a *GptOssAttn, qv []uint16, st *gptossStore, start, rows int, out []uint16) {
+	H, G, D := a.Heads, a.Groups, a.Dim
+	HG := H / G
+	qf := gptossScaledQ(qv, D)
+	Q := gptossChunkQueries
+	blocks := (rows + Q - 1) / Q
+	parallel(gptossThreads(), G*blocks, 1, func(lo, hi int) {
+		wt := make([]float32, HG*gptossPage)
+		acc := make([]float32, Q*HG*D)
+		mx := make([]float32, Q*HG)
+		sum := make([]float32, Q*HG)
+		o := make([]float32, D)
+		for t := lo; t < hi; t++ {
+			g, qb := t/blocks, t%blocks
+			i0, i1 := qb*Q, min(rows, qb*Q+Q)
+			clear(acc)
+			for i := range i1 - i0 {
+				for j := range HG {
+					mx[i*HG+j], sum[i*HG+j] = a.Sinks[g*HG+j], 1
+				}
+			}
+			end := start + i1 // the block's last query sees keys up to end-1
+			for pg := 0; pg*gptossPage < end; pg++ {
+				p0 := pg * gptossPage
+				kb := st.k[pg][g*gptossPage*D:]
+				vb := st.v[pg][g*gptossPage*D:]
+				vs := st.vs[pg][g*gptossPage:]
+				for i := i0; i < i1; i++ {
+					L := min(start+i+1, p0+gptossPage) - p0
+					if L <= 0 {
+						continue
+					}
+					q := qf[(i*H+g*HG)*D:]
+					Lp := (L + 15) &^ 15 // as attendI8's
+					for b := 0; b*16 < L; b++ {
+						scoresBF16(q, kb[b*D*16:], wt[b*16:], Lp)
+					}
+					ai := (i - i0) * HG
+					for j := range HG {
+						w := wt[j*Lp : j*Lp+Lp]
+						for r := L; r < Lp; r++ {
+							w[r] = float32(math.Inf(-1))
+						}
+						m := max(mx[ai+j], rowMax(w))
+						if m > mx[ai+j] { // the running sum and values at the new maximum
+							f := float32(math.Exp(float64(mx[ai+j] - m)))
+							sum[ai+j] *= f
+							for d := range D {
+								acc[(ai+j)*D+d] *= f
+							}
+							mx[ai+j] = m
+						}
+						rowShift(w, m)
+						f32.Exp(w, w)
+						sum[ai+j] += rowSumScale(w, vs[:Lp])
+					}
+					for h0 := 0; h0 < HG; h0 += 4 {
+						valuesI8(acc[(ai+h0)*D:], wt[h0*Lp:], vb, L, Lp)
+					}
+				}
+			}
+			for i := i0; i < i1; i++ {
+				ai := (i - i0) * HG
+				for j := range HG {
+					inv := 1 / sum[ai+j]
+					for d := range o {
+						o[d] = acc[(ai+j)*D+d] * inv
+					}
+					hd := g*HG + j
+					flmdec.PackBF16(out[(i*H+hd)*D:(i*H+hd)*D+D], o)
+				}
+			}
+		}
+	})
+}
+
 // gptossThreads is the goroutines of the host attention: BONSAIAI_DEV=iron.gptoss.threads, else
 // GOMAXPROCS.
 func gptossThreads() int {
@@ -187,17 +264,40 @@ func gptossThreads() int {
 	return runtime.GOMAXPROCS(0)
 }
 
-// scoresI8Go is gptossScoresI8 in Go.
-func scoresI8Go(q []float32, k []int8, out []float32) {
+// scoresBF16Go is gptossScoresBF16 in Go.
+func scoresBF16Go(q, k []uint16, out []float32, stride int) {
 	for h := range 8 {
 		for t := range 16 {
 			var sum float32
 			for d := range 64 {
-				sum += q[h*64+d] * float32(k[d*16+t])
+				sum += math.Float32frombits(uint32(q[h*64+d])<<16) * math.Float32frombits(uint32(k[(d>>1)*32+t*2+d&1])<<16)
 			}
-			out[h*16+t] = sum
+			out[h*stride+t] = sum
 		}
 	}
+}
+
+func rowMaxGo(w []float32) float32 {
+	m := w[0]
+	for _, x := range w {
+		m = max(m, x)
+	}
+	return m
+}
+
+func rowShiftGo(w []float32, m float32) {
+	for i := range w {
+		w[i] = max(w[i]-m, -80)
+	}
+}
+
+func rowSumScaleGo(w, vs []float32) float32 {
+	var sum float32
+	for i, x := range w {
+		sum += x
+		w[i] = x * vs[i]
+	}
+	return sum
 }
 
 // valuesI8Go is gptossValuesI8 in Go.
@@ -210,4 +310,30 @@ func valuesI8Go(acc, w []float32, v []int8, n, stride int) {
 			}
 		}
 	}
+}
+
+// get writes position p's keys and values (dequantized, bf16) into keys and vals (groups x dim each).
+func (s *gptossStore) get(p int, keys, vals []uint16) {
+	pg, r := p/gptossPage, p%gptossPage
+	D := s.dim
+	if pg >= len(s.k) {
+		clear(keys)
+		clear(vals)
+		return
+	}
+	for g := range s.groups {
+		vs := s.vs[pg][g*gptossPage+r]
+		blk := s.k[pg][g*gptossPage*D+(r/16)*D*16+(r%16)*2:]
+		row := s.v[pg][g*gptossPage*D+r*D:]
+		for d := range D {
+			keys[g*D+d] = blk[(d>>1)*32+d&1]
+			vals[g*D+d] = bf16Bits32(float32(row[d]) * vs)
+		}
+	}
+}
+
+// bf16Bits32 is f in bf16 (to nearest, ties to even).
+func bf16Bits32(f float32) uint16 {
+	b := math.Float32bits(f)
+	return uint16((b + 0x7fff + (b>>16)&1) >> 16)
 }

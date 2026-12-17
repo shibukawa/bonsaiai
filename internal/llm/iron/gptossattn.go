@@ -86,7 +86,9 @@ func (m *Model) gptossAttnForget(from int) {
 // reads q, the cache and the residual's source, its writes the heads' outputs and the residual.
 func (m *Model) gptossAttnStep(v *version, h *HostStep, position int) error {
 	a := h.GptOssAttn
-	if a == nil || len(h.Reads) != 3 || len(h.Writes) != 2 {
+	// three reads (q, the device's cache, the residual's source), or two where the host alone keeps
+	// the keys and values (q, k and v; the residual's source)
+	if a == nil || len(h.Reads) < 2 || len(h.Reads) > 3 || len(h.Writes) != 2 {
 		return fmt.Errorf("iron: gptoss_attn of layer %d: no shape, or %d reads and %d writes", h.Layer, len(h.Reads), len(h.Writes))
 	}
 	if err := a.check(); err != nil {
@@ -98,6 +100,9 @@ func (m *Model) gptossAttnStep(v *version, h *HostStep, position int) error {
 		m.attn = &gptossAttnScratch{synced: map[int]int{}}
 	}
 	s := m.attn
+	if len(h.Reads) == 2 { // no cache on the device: q, k and v in the first read, the host's copy
+		return m.gptossHostAttn(v, h, position)
+	}
 	q, err := m.viewRegion(v, h.Reads[0], 2*H*D)
 	if err != nil {
 		return fmt.Errorf("iron: gptoss_attn of layer %d: %w", h.Layer, err)
@@ -405,4 +410,139 @@ func (s *gptossAttnScratch) storeI8(layer int, a *GptOssAttn) *gptossStore {
 		s.i8[layer] = st
 	}
 	return st
+}
+
+// gptossHostAttn is a gptoss_attn step of a layer whose keys and values only the host keeps (an
+// export whose full layers keep no cache on the device): its first read the decode step's q, k
+// and v (H, then G, then G rows of D, bf16), the call's k and v put into the int8 copy at
+// position, the attention over it.
+func (m *Model) gptossHostAttn(v *version, h *HostStep, position int) error {
+	a := h.GptOssAttn
+	H, G, D := a.Heads, a.Groups, a.Dim
+	qkv, err := m.viewRegion(v, h.Reads[0], 2*(H+2*G)*D)
+	if err != nil {
+		return fmt.Errorf("iron: gptoss_attn of layer %d: %w", h.Layer, err)
+	}
+	s := m.attn
+	st := s.storeI8(h.Layer, a)
+	u := u16view(qkv, (H+2*G)*D)
+	st.put(position, u[H*D:(H+G)*D], u[(H+G)*D:(H+2*G)*D], make([]float32, D))
+	st.n = position + 1
+	s.attendI8(a, u[:H*D], st, position+1)
+	if err := m.writeRegion(v, h.Writes[0], u16bytes(s.out)); err != nil {
+		return err
+	}
+	res, err := m.viewRegion(v, h.Reads[1], 2*(a.ResAt+a.Hidden))
+	if err != nil {
+		return fmt.Errorf("iron: gptoss_attn of layer %d: %w", h.Layer, err)
+	}
+	return m.writeRegion(v, h.Writes[1], res[2*a.ResAt:2*(a.ResAt+a.Hidden)])
+}
+
+// gptossPromptAttn runs a prompt chunk's host step gptoss_prompt_attn of layer h.Layer: the
+// chunk's rows from start (rows of them) put into the layer's copy, each query attending
+// over every key up to its own; its write the heads' outputs, a row a query (H x D).
+func (m *Model) gptossPromptAttn(v *version, h *HostStep, start, rows int) error {
+	a := h.GptOssAttn
+	if a == nil || len(h.Reads) != 3 || len(h.Writes) != 1 {
+		return fmt.Errorf("iron: gptoss_prompt_attn of layer %d: no shape, or %d reads and %d writes", h.Layer, len(h.Reads), len(h.Writes))
+	}
+	if err := a.check(); err != nil {
+		return fmt.Errorf("iron: gptoss_prompt_attn of layer %d: %w", h.Layer, err)
+	}
+	H, G, D := a.Heads, a.Groups, a.Dim
+	q, err := m.viewRegion(v, h.Reads[0], 2*rows*H*D)
+	if err != nil {
+		return err
+	}
+	k, err := m.viewRegion(v, h.Reads[1], 2*rows*G*D)
+	if err != nil {
+		return err
+	}
+	vv, err := m.viewRegion(v, h.Reads[2], 2*rows*G*D)
+	if err != nil {
+		return err
+	}
+	if m.attn == nil {
+		m.attn = &gptossAttnScratch{synced: map[int]int{}}
+	}
+	s := m.attn
+	st := s.storeI8(h.Layer, a)
+	ku, vu := u16view(k, rows*G*D), u16view(vv, rows*G*D)
+	st.page((start + rows - 1) / gptossPage) // the pages before the rows go in in parallel
+	parallel(gptossThreads(), rows, 16, func(lo, hi int) {
+		tmp := make([]float32, D)
+		for i := lo; i < hi; i++ {
+			st.put(start+i, ku[i*G*D:(i+1)*G*D], vu[i*G*D:(i+1)*G*D], tmp)
+		}
+	})
+	st.n = start + rows
+	out := make([]uint16, rows*H*D)
+	attendChunk(a, u16view(q, rows*H*D), st, start, rows, out)
+	return m.writeRegion(v, h.Writes[0], u16bytes(out))
+}
+
+// gptossHostLayers are the decode step's gptoss_attn steps of layers whose keys and values the
+// host alone keeps (two reads: no cache on the device).
+func (m *Model) gptossHostLayers() []*HostStep {
+	if m.decode == nil {
+		return nil
+	}
+	var out []*HostStep
+	for i := range m.decode.m.Host {
+		if h := &m.decode.m.Host[i]; h.Kind == "gptoss_attn" && h.GptOssAttn != nil && len(h.Reads) == 2 {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// gptossRowBytes is a position's bytes of the host's rows in ExportRows: each such layer's keys,
+// then its values (bf16, G x D each).
+func (m *Model) gptossRowBytes() int {
+	n := 0
+	for _, h := range m.gptossHostLayers() {
+		n += 2 * 2 * h.GptOssAttn.Groups * h.GptOssAttn.Dim
+	}
+	return n
+}
+
+// gptossExport writes positions [from, to)'s host rows (the int8 copies' values in bf16) at
+// offset o of each position's rb bytes of out.
+func (m *Model) gptossExport(out []byte, rb, o, from, to int) {
+	for _, h := range m.gptossHostLayers() {
+		a := h.GptOssAttn
+		w := a.Groups * a.Dim
+		st := m.attnStore(h.Layer, a)
+		for p := from; p < to; p++ {
+			row := u16view(out[(p-from)*rb+o:], 2*w)
+			st.get(p, row[:w], row[w:])
+		}
+		o += 4 * w
+	}
+}
+
+// gptossImport puts n positions from from of rows (ExportRows' layout, the host rows at offset
+// o) into the host's copies.
+func (m *Model) gptossImport(rows []byte, rb, o, from, n int) {
+	for _, h := range m.gptossHostLayers() {
+		a := h.GptOssAttn
+		w := a.Groups * a.Dim
+		st := m.attnStore(h.Layer, a)
+		tmp := make([]float32, a.Dim)
+		for i := range n {
+			row := u16view(rows[i*rb+o:], 2*w)
+			st.put(from+i, row[:w], row[w:], tmp)
+		}
+		st.n = from + n
+		o += 4 * w
+	}
+}
+
+// attnStore is layer's host copy (gptossStore), made where missing.
+func (m *Model) attnStore(layer int, a *GptOssAttn) *gptossStore {
+	if m.attn == nil {
+		m.attn = &gptossAttnScratch{synced: map[int]int{}}
+	}
+	return m.attn.storeI8(layer, a)
 }

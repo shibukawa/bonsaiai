@@ -265,7 +265,8 @@ func (m *Model) RowBytes() int {
 	for _, c := range cs {
 		n += c.row
 	}
-	return n + m.qsaRowBytes() // the sparse attention's rows the host keeps (qsakv.go)
+	// the rows the host keeps: the sparse attention's (qsakv.go), gpt-oss's full layers' (gptossattn.go)
+	return n + m.qsaRowBytes() + m.gptossRowBytes()
 }
 
 // RowFormat returns the common element dtype ("bf16" or "f16") and a guaranteed power-of-two head
@@ -338,6 +339,7 @@ func (m *Model) ExportRows(from, to int) ([]byte, error) {
 		o += c.row
 	}
 	m.qsaExport(out, rb, o, from, to)
+	m.gptossExport(out, rb, o+m.qsaRowBytes(), from, to)
 	return out, nil
 }
 
@@ -378,6 +380,7 @@ func (m *Model) ImportRows(from int, rows []byte) error {
 		o += c.row
 	}
 	m.qsaImport(rows, rb, o, from, n) // the sparse attention's rows, its groups from them on
+	m.gptossImport(rows, rb, o+m.qsaRowBytes(), from, n)
 	return m.joinKV(from, from+n)
 }
 

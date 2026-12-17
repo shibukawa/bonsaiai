@@ -3,6 +3,7 @@ package iron
 import (
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 )
@@ -141,21 +142,21 @@ func TestGptOssAttendStore(t *testing.T) {
 	}
 }
 
-// The int8 kernels are their Go forms; attendI8 is attendStore over int8 copies (the same
-// quantization: a scale a position and a group).
+// The kernels are their Go forms; attendI8 is attendStore over bf16 keys and int8 values (the
+// same quantization: a scale a position and a group).
 func TestGptOssI8(t *testing.T) {
 	r := rand.New(rand.NewPCG(7, 8))
-	q := make([]float32, 8*64)
+	q := make([]uint16, 8*64)
 	for i := range q {
-		q[i] = float32(r.NormFloat64())
+		q[i] = bf16Bits32(float32(r.NormFloat64()))
 	}
-	k := make([]int8, 64*16)
+	k := make([]uint16, 64*16)
 	for i := range k {
-		k[i] = int8(r.IntN(255) - 127)
+		k[i] = bf16Bits32(float32(r.NormFloat64() * 4))
 	}
 	a, b := make([]float32, 8*16), make([]float32, 8*16)
-	scoresI8(q, k, a)
-	scoresI8Go(q, k, b)
+	scoresBF16(q, k, a, 16)
+	scoresBF16Go(q, k, b, 16)
 	for i := range a {
 		if math.Abs(float64(a[i]-b[i])) > 1e-3*math.Max(1, math.Abs(float64(b[i]))) {
 			t.Fatalf("scores %d: %g, Go %g", i, a[i], b[i])
@@ -190,6 +191,7 @@ func TestGptOssI8(t *testing.T) {
 		kv := randRows(r, N*R, 1)
 		s1 := &gptossAttnScratch{synced: map[int]int{}}
 		st := s1.store(1, KVInt8, ga)
+		st[0] = newQSAStore(KVBF16, ga.Groups*D, D) // the keys stay bf16 in gptossStore
 		tmp := make([]float32, ga.Groups*D)
 		s2 := &gptossAttnScratch{}
 		st8 := newGptossStore(ga.Groups, D)
@@ -210,8 +212,114 @@ func TestGptOssI8(t *testing.T) {
 			worst = math.Max(worst, math.Abs(ref-bf16Val(s2.out[i]))/math.Max(1, math.Abs(ref)))
 		}
 		if worst > 0.02 {
-			t.Errorf("n %d: attendI8 %.4f (relative) off attendStore's int8", N, worst)
+			t.Errorf("n %d: attendI8 %.4f (relative) off attendStore's", N, worst)
 		}
+	}
+}
+
+// rowMax, rowShift and rowSumScale are their Go forms.
+func TestGptOssRowKernels(t *testing.T) {
+	r := rand.New(rand.NewPCG(11, 12))
+	for _, n := range []int{16, 48, 1024} {
+		w, vs := make([]float32, n), make([]float32, n)
+		for i := range w {
+			w[i], vs[i] = float32(r.NormFloat64()*30), float32(r.Float64())
+		}
+		w[r.IntN(n)] = 1e4
+		if m, g := rowMax(w), rowMaxGo(w); m != g || m != 1e4 {
+			t.Fatalf("n %d: rowMax %g, Go %g", n, m, g)
+		}
+		a, b := slices.Clone(w), slices.Clone(w)
+		rowShift(a, 7)
+		rowShiftGo(b, 7)
+		if !slices.Equal(a, b) {
+			t.Fatalf("n %d: rowShift differs", n)
+		}
+		sa, sb := rowSumScale(a, vs), rowSumScaleGo(b, vs)
+		if math.Abs(float64(sa-sb)) > 1e-4*math.Abs(float64(sb)) || !slices.Equal(a, b) {
+			t.Fatalf("n %d: rowSumScale %g, Go %g", n, sa, sb)
+		}
+	}
+}
+
+// A store's rows read back (as ExportRows does) and put into another (ImportRows) are the same
+// rows: the keys as they were, the values requantized to the same levels.
+func TestGptOssStoreRows(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 6))
+	G, D, n := 8, 64, 1100
+	a, b := newGptossStore(G, D), newGptossStore(G, D)
+	tmp := make([]float32, D)
+	kv := randRows(r, n*2*G*D, 2)
+	for p := range n {
+		a.put(p, kv[p*2*G*D:p*2*G*D+G*D], kv[p*2*G*D+G*D:(p+1)*2*G*D], tmp)
+	}
+	k1, v1 := make([]uint16, G*D), make([]uint16, G*D)
+	k2, v2 := make([]uint16, G*D), make([]uint16, G*D)
+	for p := range n {
+		a.get(p, k1, v1)
+		if !slices.Equal(k1, kv[p*2*G*D:p*2*G*D+G*D]) {
+			t.Fatalf("position %d: keys changed", p)
+		}
+		b.put(p, k1, v1, tmp)
+		b.get(p, k2, v2)
+		if !slices.Equal(k1, k2) || !slices.Equal(v1, v2) {
+			t.Fatalf("position %d: rows differ after a round trip", p)
+		}
+	}
+}
+
+// attendChunk's rows are attendI8's for each query over the keys up to its own (chunks across
+// pages, a last block short of gptossChunkQueries).
+func TestGptOssAttendChunk(t *testing.T) {
+	r := rand.New(rand.NewPCG(9, 10))
+	a := gptOssShape(r)
+	H, G, D, R := a.Heads, a.Groups, a.Dim, a.Row
+	for _, c := range []struct{ start, rows int }{{0, 45}, {1000, 70}, {2030, 33}} {
+		n := c.start + c.rows
+		kv := randRows(r, n*R, 1)
+		st := newGptossStore(G, D)
+		tmp := make([]float32, D)
+		for p := range n {
+			st.put(p, kv[p*R:p*R+G*D], kv[p*R+G*D:p*R+R], tmp)
+		}
+		qv := randRows(r, c.rows*H*D, 3)
+		out := make([]uint16, c.rows*H*D)
+		attendChunk(a, qv, st, c.start, c.rows, out)
+		s := &gptossAttnScratch{}
+		var worst float64
+		for i := range c.rows {
+			s.attendI8(a, qv[i*H*D:(i+1)*H*D], st, c.start+i+1)
+			for g := range G {
+				HG := H / G
+				for x := range HG * D {
+					ref := bf16Val(s.out[g*2*HG*D+x])
+					got := bf16Val(out[(i*H+g*HG)*D+x])
+					worst = math.Max(worst, math.Abs(ref-got)/math.Max(1, math.Abs(ref)))
+				}
+			}
+		}
+		if worst > 0.01 {
+			t.Errorf("start %d rows %d: attendChunk %.4f (relative) off attendI8", c.start, c.rows, worst)
+		}
+	}
+}
+
+// BenchmarkGptOssAttendChunk is a full layer's prompt attention of a 256-row chunk from 32000.
+func BenchmarkGptOssAttendChunk(b *testing.B) {
+	r := rand.New(rand.NewPCG(3, 4))
+	a := gptOssShape(r)
+	start, rows, D, R := 32000, 256, a.Dim, a.Row
+	n := start + rows
+	kv := randRows(r, n*R, 1)
+	st := newGptossStore(a.Groups, D)
+	tmp := make([]float32, D)
+	for p := range n {
+		st.put(p, kv[p*R:p*R+a.Groups*D], kv[p*R+a.Groups*D:p*R+R], tmp)
+	}
+	q := randRows(r, rows*a.Heads*D, 3)
+	out := make([]uint16, rows*a.Heads*D)
+	for b.Loop() {
+		attendChunk(a, q, st, start, rows, out)
 	}
 }
 
