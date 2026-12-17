@@ -8,11 +8,14 @@
 #   nothing is released.
 #
 # On Windows also an MSI a platform (the msi job, packaging/windows), built with WiX on Windows from
-# the files the build job stages, and installed and removed there before it is released.
+# the files the build job stages, and installed and removed there before it is released. On Linux
+# also a .deb and an .rpm (packaging/linux), built with nFPM by the build job from the archive's
+# folder, and installed, run and removed there (the .rpm in Fedora's container) before they are.
 #
 # Nothing is signed. macOS runs the binaries (Go's linker signs them ad hoc), but Gatekeeper
 # refuses what a browser downloaded until its quarantine mark is removed: the release's notes say
-# how. xrtshim.dll (AMD on Windows, native/xrtshim) needs XRT to build and is not in the archive.
+# how. Homebrew downloads with curl, which sets none: the homebrew job writes the release's formula
+# to the tap (packaging/homebrew). xrtshim.dll (AMD on Windows, native/xrtshim) needs XRT to build and is not in the archive.
 name: release
 
 on:
@@ -125,6 +128,15 @@ jobs:
           else
             tar -C "$out" --owner=0 --group=0 -czf "$out/dist/$name.tar.gz" "$name"
           fi
+
+          # Linux: the .deb and the .rpm of the same folder (packaging/linux), installed, run and
+          # removed here (this runner is linux/amd64) before they are uploaded
+          if [[ $GOOS == linux ]]; then
+            # nFPM wants a newer Go than go.mod's: the one it names is downloaded for it
+            env -u GOOS -u GOARCH GOTOOLCHAIN=auto GOBIN="$RUNNER_TEMP/nfpm" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+            PATH=$RUNNER_TEMP/nfpm:$PATH packaging/linux/build.sh "$out/$name" "$version" "$out/dist"
+            packaging/linux/test-install.sh "$out/dist/${name}.deb" "$out/dist/bonsaiai_${version}_linux_x86_64.rpm"
+          fi
           ls -l "$out/dist"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
@@ -217,27 +229,29 @@ jobs:
             exit 0
           fi
 
-          sed "s/@TAG@/$TAG/g; s|@REPO@|$GH_REPO|g" > "$RUNNER_TEMP/notes.md" <<'EOF'
+          sed "s/@TAG@/$TAG/g; s|@REPO@|$GH_REPO|g; s|@OWNER@|${GH_REPO%%/*}|g" > "$RUNNER_TEMP/notes.md" <<'EOF'
           ## Download
 
           | Platform | Archive |
           |---|---|
           | macOS (Apple Silicon) | `bonsaiai_@TAG@_darwin_arm64.tar.gz` |
-          | Linux (x86-64: Intel Core Ultra, AMD Ryzen AI) | `bonsaiai_@TAG@_linux_amd64.tar.gz` |
+          | Linux (x86-64: Intel Core Ultra, AMD Ryzen AI) | `bonsaiai_@TAG@_linux_amd64.deb` (Debian, Ubuntu), `bonsaiai_@TAG@_linux_x86_64.rpm` (Fedora and others), `bonsaiai_@TAG@_linux_amd64.tar.gz` (portable) |
           | Windows (x86-64: Intel Core Ultra, AMD Ryzen AI) | `bonsaiai_@TAG@_windows_x64.msi` (installer), `bonsaiai_@TAG@_windows_amd64.zip` (portable) |
           | Windows on Arm (Qualcomm Snapdragon X) | `bonsaiai_@TAG@_windows_arm64.msi` (installer), `bonsaiai_@TAG@_windows_arm64.zip` (portable) |
 
-          On Windows the `.msi` installs the commands for you alone (`%LOCALAPPDATA%\Programs\bonsaiai`, no administrator) and puts them on `PATH`; Apps (Settings) removes them. Otherwise unpack the archive and put its folder on `PATH`. Keep the commands together in it: they use the `bonsaiaid` beside them, which a command starts when it needs it. The NPU's setup and the first steps: the [README](https://github.com/@REPO@/blob/@TAG@/README.md) ([日本語](https://github.com/@REPO@/blob/@TAG@/README.ja.md)).
+          On macOS (Apple Silicon) and Linux (x86-64) Homebrew installs them, with nothing for macOS to allow: `brew install @OWNER@/tap/bonsaiai` (`brew upgrade bonsaiai` updates them).
+
+          On Linux the `.deb` (`sudo apt install ./bonsaiai_@TAG@_linux_amd64.deb`) and the `.rpm` (`sudo dnf install ./bonsaiai_@TAG@_linux_x86_64.rpm`) install the commands in `/usr/bin`; the NPU's driver and runtime are installed apart, as the README says. On Windows the `.msi` installs the commands for you alone (`%LOCALAPPDATA%\Programs\bonsaiai`, no administrator) and puts them on `PATH`; Apps (Settings) removes them. Otherwise unpack the archive and put its folder on `PATH`. Keep the commands together in it: they use the `bonsaiaid` beside them, which a command starts when it needs it. The NPU's setup and the first steps: the [README](https://github.com/@REPO@/blob/@TAG@/README.md) ([日本語](https://github.com/@REPO@/blob/@TAG@/README.ja.md)).
 
           The binaries are not signed.
 
-          - **macOS**: a browser marks what it downloads as quarantined, and macOS then refuses to run the commands ("Apple could not verify ..."). Remove the mark from the unpacked folder, or download with curl, which sets none:
+          - **macOS**: Homebrew (above) needs nothing of this. The archive: a browser marks what it downloads as quarantined, and macOS then refuses to run the commands ("Apple could not verify ..."). Remove the mark from the unpacked folder, or download with curl, which sets none:
             ```sh
             xattr -dr com.apple.quarantine bonsaiai_@TAG@_darwin_arm64
             # or
             curl -L https://github.com/@REPO@/releases/download/@TAG@/bonsaiai_@TAG@_darwin_arm64.tar.gz | tar xz
             ```
-            ブラウザでダウンロードすると隔離の印が付き、macOS がコマンドの実行を拒否します。展開したフォルダに上の `xattr` を実行するか、curl でダウンロードしてください。
+            Homebrew で入れたときは、この操作は要りません。アーカイブをブラウザでダウンロードすると隔離の印が付き、macOS がコマンドの実行を拒否します。展開したフォルダに上の `xattr` を実行するか、curl でダウンロードしてください。
           - **Windows**: SmartScreen may stop the installer or the first run: "More info", then "Run anyway".
 
           `SHA256SUMS` has the archives' SHA-256 sums: `sha256sum -c SHA256SUMS --ignore-missing` (macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`).
@@ -251,3 +265,44 @@ jobs:
           gh release create "$TAG" --verify-tag --title "$TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" --generate-notes --prerelease="$pre" \
             bonsaiai_* SHA256SUMS
+
+  # The Homebrew formula of a release (not a prerelease) in the tap OWNER/homebrew-tap
+  # (packaging/homebrew): brew install OWNER/tap/bonsaiai downloads with curl, which sets no
+  # quarantine mark, so macOS runs the commands with nothing to allow. The tap is written with
+  # the repository's secret HOMEBREW_TAP_TOKEN: a token with Contents: Read and write on the tap.
+  homebrew:
+    if: (github.event_name == 'push' || inputs.tag != '') && !contains(inputs.tag || github.ref_name, '-')
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+      - name: write the formula to the tap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          TAP: ${{ github.repository_owner }}/homebrew-tap
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z $TAP_TOKEN ]]; then
+            echo "::error::HOMEBREW_TAP_TOKEN is not set: the release is out, its formula is not in $TAP (set the secret, then run this workflow again with the tag)"
+            exit 1
+          fi
+          gh release download "$TAG" -p SHA256SUMS -D "$RUNNER_TEMP" --clobber
+          git clone --depth 1 "https://x-access-token:$TAP_TOKEN@github.com/$TAP.git" "$RUNNER_TEMP/tap"
+          mkdir -p "$RUNNER_TEMP/tap/Formula"
+          packaging/homebrew/formula.sh "$TAG" "$GH_REPO" "$RUNNER_TEMP/SHA256SUMS" > "$RUNNER_TEMP/tap/Formula/bonsaiai.rb"
+          cd "$RUNNER_TEMP/tap"
+          git add Formula/bonsaiai.rb
+          if git diff --cached --quiet; then
+            echo "the formula of $TAG is in $TAP already"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "bonsaiai ${TAG#v}"
+          git push -q origin HEAD
+          echo "bonsaiai ${TAG#v} written to $TAP"
