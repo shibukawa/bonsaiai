@@ -78,6 +78,27 @@ POOL = dict(out=None, layers={})
 # each command anyway when the experts have fewer places than experts.
 HOST_ROUTE = os.environ.get("GPTOSS_HOST_ROUTE", "0") == "1"
 ROUTE = dict(layers={})
+# The decode step's full attention on the host (GPTOSS_HOST_ATTN=1): a full layer's command ends
+# after its q, k, v (the experts before it, Q's row written into the cache); bonsaiai reads q and
+# the cache, attends in float32 (the sinks in the softmax) and writes the heads' outputs and the
+# residual, which the next command's O reads (GptOssAttnHost, internal/llm/iron/gptossattn.go)
+HOST_ATTN = os.environ.get("GPTOSS_HOST_ATTN", "0") == "1"
+
+
+class GptOssAttnHost:
+    """The host step of a full layer's decode attention (HOST_ATTN): ``bonsaiai`` names it for
+    bonsaiai, which runs it in Go. Its reads: q (the Q phase's yq: H x D bf16 with RoPE, before the
+    1/sqrt(D) scale), the layer's cache (rows of ROW: the groups' keys then their values) and the
+    residual's source (the experts' output ye from res_at, else the step's h); its writes: the
+    heads' outputs in ya's layout and the residual."""
+
+    def __init__(self, layer: int, sinks, heads: int, groups: int, dim: int, row: int, res_at: int, hidden: int):
+        self.bonsaiai = dict(kind="gptoss_attn", layer=layer, gptoss_attn=dict(
+            heads=heads, groups=groups, dim=dim, row=row, res_at=res_at, hidden=hidden,
+            sinks=[float(s) for s in sinks]))
+
+    def __call__(self, *args):
+        raise NotImplementedError("gptoss_attn runs in bonsaiai (internal/llm/iron/gptossattn.go)")
 
 
 def host_route(experts: int) -> bool:
@@ -780,6 +801,11 @@ class GptOss(CausalLM):
         if host_route(c.num_local_experts) and getattr(self, "_host_rw", None) is None:
             self._host_rw = [iron.state((moe.WV,), bfloat16, name=f"moe_rw{l}") for l in range(L)]
         ye = None
+        if getattr(self, "_zero_ah", None) is None:  # ah of the steps that attend on the device (unread)
+            self._zero_ah = iron.param(np.zeros(gl.ATTB, bfloat16))
+        # a full layer's cache in segments of gl.SEG objects (the array's, every step's)
+        full = [x for x in layers if x.self_attn and x.cache.window is None] or layers
+        segs = -(-int(np.prod(full[0].cache.kv.shape)) // ROW // gl.TOK // gl.SEG)
         for l in range(L + 1):
             prev, cur = layers[max(l - 1, 0)], layers[min(l, L - 1)]
             a, m, pm = cur.self_attn, cur.mlp, prev.mlp
@@ -797,6 +823,10 @@ class GptOss(CausalLM):
                 n = iron.clamp(n, hi=-(-(cur.cache.window + 1) // gl.TOK))
             values = dict(kw=pos * ROW, apos=pos * gl.D, ntok=pos + 1, nslide=iron.clamp(pos + 1, hi=c.window + 1),
                           nkv1=n - 1)
+            if not sliding:  # the cache's segments (iron_gptoss_layer's SEG): each reads one object at least
+                values["nkv1"] = iron.clamp(n, hi=gl.SEG) - 1
+                for s in range(1, segs):
+                    values[f"nkv1_{s}"] = iron.clamp(n - s * gl.SEG, lo=1, hi=gl.SEG) - 1
             if sliding and cur.cache.kv_ring:  # the ring's one object, the call's row at its place in it
                 del values["nkv1"]
                 values["kw"] = pos % gl.TOK * ROW
@@ -807,15 +837,32 @@ class GptOss(CausalLM):
                 values.update({f"e{i}": e[i] * pm.gu_bytes for i in range(top)})
                 values.update({f"d{i}": e[i] * pm.dn_bytes for i in range(top)})
             table = cur.rope.table  # the call's row of the angles is read from the table itself
-            _, ye, _, _, yo, _, yw, image, _, yh = Step.step(
-                pm.gu, pm.dn, a.qkv_x, a.o_x, m.router_x, head, h, prev.post_attention_layernorm.weight,
-                cur.input_layernorm.weight if l < L else self.model.norm.weight,
-                cur.post_attention_layernorm.weight, table.reshape(int(np.prod(table.shape))), a.sinks_x,
-                rw, m.prog_x, cur.cache.kv.reshape(int(np.prod(cur.cache.kv.shape))), grows=pm.gu.shape[0], drows=pm.dn.shape[0],
-                qrows=a.qkv_x.shape[0], orows=a.o_x.shape[0], hrows=head.shape[0], angn=int(np.prod(table.shape)),
-                kvn=int(np.prod(cur.cache.kv.shape)), eps=c.eps,
-                phases=phases, sliding=sliding, picked=l - 1, routed=l if l < L else -1,
-                fed_at=self.fed_at(l), **values)
+            kv = cur.cache.kv.reshape(int(np.prod(cur.cache.kv.shape)))
+            common = dict(grows=pm.gu.shape[0], drows=pm.dn.shape[0], qrows=a.qkv_x.shape[0], orows=a.o_x.shape[0],
+                          hrows=head.shape[0], angn=int(np.prod(table.shape)), kvn=int(np.prod(cur.cache.kv.shape)),
+                          eps=c.eps, segs=segs, sliding=sliding, picked=l - 1, routed=l if l < L else -1,
+                          fed_at=self.fed_at(l), **values)
+            ops = lambda h_in, ah_in: (pm.gu, pm.dn, a.qkv_x, a.o_x, m.router_x, head, h_in,  # noqa: E731
+                                       prev.post_attention_layernorm.weight,
+                                       cur.input_layernorm.weight if l < L else self.model.norm.weight,
+                                       cur.post_attention_layernorm.weight, table.reshape(int(np.prod(table.shape))),
+                                       a.sinks_x, rw, m.prog_x, kv, ah_in)
+            if l < L and HOST_ATTN and not sliding:
+                # the experts and q, k, v; the host attends; then o_proj (and the routing)
+                if getattr(self, "_host_ah", None) is None:
+                    self._host_ah = [iron.state((gl.ATTB,), bfloat16, name=f"attn_ah{i}") for i in range(L)]
+                    self._host_res = [iron.state((HP,), bfloat16, name=f"attn_res{i}") for i in range(L)]
+                first = (gl.PH_E if l > 0 else 0) | gl.PH_Q
+                _, ye, yq, _, _, _, _, _, _, _ = Step.step(*ops(h, self._zero_ah), phases=first, **common)
+                src, res_at = (ye, moe.TOP * moe.IPAD) if l > 0 else (h, 0)
+                iron.on_host(GptOssAttnHost(l, a.sink_values, c.num_attention_heads, c.num_key_value_heads,
+                                            gl.D, ROW, res_at, HP), yq, kv, src,
+                             writes=(self._host_ah[l], self._host_res[l]))
+                second = gl.PH_O | (0 if hosted else gl.PH_R | gl.PH_T)
+                _, _, _, _, yo, _, yw, image, _, yh = Step.step(*ops(self._host_res[l], self._host_ah[l]),
+                                                                phases=second, hostattn=True, **common)
+            else:
+                _, ye, _, _, yo, _, yw, image, _, yh = Step.step(*ops(h, self._zero_ah), phases=phases, **common)
             if l < L and hosted:
                 ROUTE.setdefault("names", {})[l] = dict(yo=yo.name, rw=self._host_rw[l].name)
                 iron.on_host(lambda: None)  # the host routes layer l: the next command's words and weights

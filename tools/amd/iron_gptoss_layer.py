@@ -67,6 +67,8 @@ assert (BLOCK, MT, CORES, COLS) == (iron_q8x.BLOCK, iron_q8x.MT, iron_q8x.CORES,
 HP = 3072  # the residual stream (padded)
 D, G, H = 64, 8, 64  # the head dimension, the key-value groups, the heads
 TOK = 128  # the attention: tokens an object (a key and a value each); a descriptor runs 64 times: 8192 rows
+SEG = 64  # objects a descriptor's outer dimension counts at most: a full layer's cache goes in segments of it
+MAXSEG = 10  # the segments' words (nkv1, nkv1_1 ... nkv1_9): a context up to 81920
 XO = TOK * 2 * D  # x's object: 16384 (the experts' need 12688)
 ROW = 2 * G * D  # a cache row: the groups' keys, then their values
 NW_AT, ANG_AT, RES_AT, SINK_AT = 6144, 9216, 12288, 13312  # kernels/gptoss_layer.cc's GL_NW, GL_ANG, GL_RES, GL_SINK
@@ -198,7 +200,7 @@ def step_operator():
     st_t = np.ndarray[(1024,), np.dtype[np.float32]]  # gptoss_layer.cc's gl_state (and room)
     cnt_t = np.ndarray[(12,), np.dtype[np.int32]]  # the phase's counts, the core's column and place
 
-    def kernels(eps: float, rope_rows: int, houts: int, lane: int, core: int, att: int):
+    def kernels(eps: float, rope_rows: int, houts: int, lane: int, core: int, att: int, segs: int = 1):
         """The core's kernels: the attention on cores 0 and 1, the router on cores 2 and 3, the
         routing on column 0's last core (a core's program holds what it runs: 16 KB)."""
         kdir = Path(config.aie_kernels_dir())
@@ -207,13 +209,13 @@ def step_operator():
             ["ROUTE"] if (lane, core) == (0, CORES - 1) else [])
         flags = [f"-DMX_K={KD}", f"-DMX_KT={KT}", f"-DMX_XE={IPAD}", f"-DMX_W={XN + R}",
                  f"-DGL_EPS={float(eps)!r}f", f"-DGL_ROPE_ROWS={rope_rows}", f"-DGL_HOUTS={houts}",
-                 f"-DGL_ATTN={att}", *(f"-DGL_{p}=1" for p in parts)]
+                 f"-DGL_ATTN={att}", f"-DGL_SEGS={segs}", *(f"-DGL_{p}=1" for p in parts)]
         tag = "_".join(p.lower() for p in parts) or "base"
         flags.append(f"-DGL_TAG={tag}")
         common = dict(source_file=str(here / "gptoss_layer.cc"),
                       include_dirs=[str(here), str(kdir / "flm_gemma4"), str(kdir), config.cxx_header_path()],
                       compile_flags=flags,
-                      object_file_name=f"gptoss_layer_{tag}_{rope_rows}_{houts}_{att}_{abs(hash(float(eps))) % 10**8}.o")
+                      object_file_name=f"gptoss_layer_{tag}_{rope_rows}_{houts}_{att}_s{segs}_{abs(hash(float(eps))) % 10**8}.o")
         f = lambda name, args: ExternalFunction(f"{tag}_{name}", arg_types=args, **common)  # noqa: E731
         i32 = np.int32
         return [f("gl_plan", [cnt_t, i32, i32, i32, i32]), f("gl_begin", [x_t, st_t, cnt_t]),
@@ -247,8 +249,13 @@ def step_operator():
         # alone) were removed 2026-11-26; it stays 1, in the repr, the device symbols and -DGL_ATTN
         # (which the kernel no longer reads), so that the builds stay as they were
         att: int = param(default=1, array=True)
+        # a full layer's cache in segments of SEG objects, one descriptor each (a descriptor's outer
+        # dimension counts at most 64: one of 8192 rows read its first ones again past them); the
+        # cores read every segment's objects, those past the call's tokens masked out
+        segs: int = param(default=1, array=True)
         phases: int = param(default=PH_E)  # the step's phases: its sequence, not the array's
         sliding: bool = param(default=False)  # A: the layer's attention reads its window's keys
+        hostattn: bool = param(default=False)  # O: the heads' outputs from ah (the host's attention), not ya
         picked: int = param(default=-1, repr=False)  # E: the reference's experts (iron_moe_ops.PICKED's key)
         routed: int = param(default=-1, repr=False)  # T: the key the reference's routing is kept under
         fed_at: int = param(default=FED_AT)  # T: the first of the next command's words the routing writes
@@ -269,6 +276,8 @@ def step_operator():
         rw = In(WV, obj_shape=(XO,), per=(num_aie_columns,), replicate=True)  # E: the routing weights
         prog = In(PROG, obj_shape=(XO,), per=(num_aie_columns,), replicate=True)  # T: the routing's program
         KV = InOut(kvn, obj_shape=(CB,), per=(num_aie_columns,))  # the layer's cache (Q writes the call's row, A reads)
+        # O: the heads' outputs as A writes them (ya's layout) where the host attended (hostattn)
+        ah = In(ATTB, obj_shape=(XO,), per=(num_aie_columns,), replicate=True)
         ye = Out(YE, obj_shape=(CB,), per=(num_aie_columns,))  # E: the activations, then the layer's output
         yq = Out(QN, obj_shape=(CB,), per=(num_aie_columns,))  # Q: q (k and v where the caches are not written)
         ya = Out(ATTB, obj_shape=(CB,), per=(num_aie_columns,))  # A: the heads' outputs (a column's 512, then unused)
@@ -290,6 +299,17 @@ def step_operator():
         apos = per_call(derive=lambda op: 0)  # Q: the element of the call's row of the angles' table
         kfirst = per_call(derive=lambda op: 0)  # A: the element of the first row read
         nkv1 = per_call(derive=lambda op: 0)  # A: the objects read, less one (their descriptor's extra runs)
+        # A: a full layer's later segments' objects, less one (each reads one at least: segments past
+        # the call's tokens read an object the cores mask out)
+        nkv1_1 = per_call(derive=lambda op: 0)
+        nkv1_2 = per_call(derive=lambda op: 0)
+        nkv1_3 = per_call(derive=lambda op: 0)
+        nkv1_4 = per_call(derive=lambda op: 0)
+        nkv1_5 = per_call(derive=lambda op: 0)
+        nkv1_6 = per_call(derive=lambda op: 0)
+        nkv1_7 = per_call(derive=lambda op: 0)
+        nkv1_8 = per_call(derive=lambda op: 0)
+        nkv1_9 = per_call(derive=lambda op: 0)
         # the cores': the tokens a full layer's attention reads, and a sliding one's (every step
         # binds both: the steps' cores read the same words)
         ntok = per_call(derive=lambda op: 1)
@@ -358,10 +378,10 @@ def step_operator():
                     place = Buffer(initial_value=np.array([0, 0, 0, 0, 0, 0, i, j, 0, 0, 0, 0], np.int32))
                     workers.append(Worker(core, [w_l1[i][j].cons(), x_l1[i].cons(), y_l1[i][j].prod(), rtp,
                                                  Buffer(st_t), place,
-                                                 *kernels(self.eps, self.rope_rows, self.hrows // (2 * HKB) // n, i, j, self.att)]))
+                                                 *kernels(self.eps, self.rope_rows, self.hrows // (2 * HKB) // n, i, j, self.att, self.segs)]))
             for name in ("Wg", "Wd", "Wq", "Wo", "Wr", "Wh"):
                 getattr(self, name).bind([f.prod() for f in w_l3])
-            for name in ("h", "nwe", "nwq", "nwr", "ang", "sinks", "rw", "prog"):
+            for name in ("h", "nwe", "nwq", "nwr", "ang", "sinks", "rw", "prog", "ah"):
                 getattr(self, name).bind([f.prod() for f in x_l3])
             for name in ("KV", "ye", "yq", "ya", "yo", "yr", "yw", "image", "yj", "yh"):
                 getattr(self, name).bind([f.cons() for f in y_l3])
@@ -465,7 +485,13 @@ def step_operator():
 
         def _att(self):
             n = self.num_aie_columns
-            nmax = min(self.kvn // ROW // TOK, 64)  # objects in the cache, a descriptor's runs at most
+            nobj = self.kvn // ROW // TOK  # objects in the cache
+            # a sliding layer: one descriptor (its window is an object or two); a full one: segs of SEG
+            nseg = 1 if self.sliding else -(-nobj // SEG)
+            if not self.sliding and nseg != self.segs:
+                raise ValueError(f"GptOssStep: a cache of {nobj} objects in {nseg} segments, the array's segs is {self.segs}")
+            if nseg > MAXSEG:
+                raise ValueError(f"GptOssStep: {nseg} segments of the cache, at most {MAXSEG}")
             first = bound(self, "kfirst")
             # a column's cores 0 and 1 hold heads 8 g + 4 c + j and send each in two objects of 32
             # (object 2 j + d // 32 of core c): head by head into the column's 512, the other
@@ -476,10 +502,13 @@ def step_operator():
                 self.h.fill(TAP((QN,), l * 512, [SINK_AT // 512, 512], [0, 1]), lane=l, source=self.yq, managed=False)
                 self.sinks.fill(TAP((H,), l * 8, [(XO - SINK_AT) // 8, 8], [0, 1]), lane=l, managed=False)
             for l in range(n):
-                # an object of x: 128 rows' key and value of the group
-                self.h.fill(TAP((self.kvn,), l * D, [nmax, TOK, 2, D], [TOK * ROW, ROW, G * D, 1]), lane=l,
-                            source=self.KV, offset_parameter=first, repeat_parameter=bound(self, "nkv1"),
-                            managed=False)
+                # an object of x: 128 rows' key and value of the group; a segment's objects a descriptor
+                for s in range(nseg):
+                    size = min(SEG, nobj - s * SEG) if not self.sliding else min(nobj, SEG)
+                    word = "nkv1" if s == 0 else f"nkv1_{s}"
+                    self.h.fill(TAP((self.kvn,), l * D + s * SEG * TOK * ROW, [size, TOK, 2, D], [TOK * ROW, ROW, G * D, 1]),
+                                lane=l, source=self.KV, offset_parameter=first, repeat_parameter=bound(self, word),
+                                managed=False)
             for d in drains:
                 d.await_()
 
@@ -488,10 +517,11 @@ def step_operator():
             run = self.orows * BLOCK // n
             drains = [self.yo.drain(TAP((HP,), l * R, [R], [1]), lane=l, wait=True, managed=False) for l in range(n)]
             for l in range(n):  # the heads' outputs (each column's 512, three times: to RES_AT), the residual
-                self.h.fill(TAP((ATTB,), 0, [RES_AT // ATT, COLS, 512], [0, 1024, 1]), lane=l, source=self.ya,
+                heads = self.ah if self.hostattn else self.ya
+                self.h.fill(TAP((ATTB,), 0, [RES_AT // ATT, COLS, 512], [0, 1024, 1]), lane=l, source=heads,
                             managed=False)
                 self._stream(l, l * R, [R], [1])
-                self.h.fill(TAP((ATTB,), 0, [XO - RES_AT - R], [1]), lane=l, source=self.ya, managed=False)
+                self.h.fill(TAP((ATTB,), 0, [XO - RES_AT - R], [1]), lane=l, source=heads, managed=False)
             for l in range(n):
                 self.Wo.fill(TAP((self.orows * BLOCK,), l * run, [run], [1]), lane=l, managed=False)
             for d in drains:
@@ -575,8 +605,8 @@ def step_operator():
 
         # --- the reference ---
 
-        def reference(self, Wg, Wd, Wq, Wo, Wr, Wh, h, nwe, nwq, nwr, ang, sinks, rw, prog, KV, *, e0=0, e1=0, e2=0,
-                      e3=0, d0=0, d1=0, d2=0, d3=0, kw=None, apos=0, kfirst=0, nkv1=0, ntok=1, nslide=1):
+        def reference(self, Wg, Wd, Wq, Wo, Wr, Wh, h, nwe, nwq, nwr, ang, sinks, rw, prog, KV, ah=None, *, e0=0, e1=0,
+                      e2=0, e3=0, d0=0, d1=0, d2=0, d3=0, kw=None, apos=0, kfirst=0, nkv1=0, ntok=1, nslide=1, **segments):
             ph, eps = self.phases, float(self.eps)
             ye, yq, ya, yo = np.zeros(YE, bfloat16), np.zeros(QN, bfloat16), np.zeros(ATTB, bfloat16), np.zeros(HP, bfloat16)
             yr, yw, image, yj = np.zeros(YR, bfloat16), np.zeros(WV, bfloat16), np.zeros(2 * SLOTS, bfloat16), np.zeros(PROG, bfloat16)
@@ -623,6 +653,8 @@ def step_operator():
                 real[:] = o.reshape(-1)
                 ya = np.concatenate([np.concatenate([real[g * 512 : (g + 1) * 512], np.zeros(512)]) for g in range(G)]).astype(bfloat16)
             if ph & PH_O:
+                if self.hostattn:  # the host's heads' outputs
+                    ya = np.asarray(ah, bfloat16)
                 w, b = q8x_dequant(Wo, HP, ATT)
                 x = ya.astype(np.float64).reshape(G, 1024)[:, :512].reshape(-1)
                 yo = (w.astype(np.float64) @ x + b + hv).astype(bfloat16)
@@ -848,6 +880,7 @@ def _check(a) -> int:
             self.dn = iron.param(dn.reshape(-1, BLOCK))
             self.wq, self.wo, self.wr, self.wh = iron.param(wq), iron.param(wo), iron.param(wr), iron.param(wh)
             self.KV = iron.state((rows * ROW,), bfloat16, name="kv")
+            self.ah = iron.param(np.zeros(ATTB, bfloat16))  # the host's heads' outputs (unused here)
 
         def step(self, phases, h, nw, ang, sinks, rw, prog, es, position):
             n1 = position + 1
@@ -857,7 +890,7 @@ def _check(a) -> int:
             if a.ring:  # the window's rows are the ring: one object, the call's row at position % 128
                 slide, row = {}, position % TOK * ROW
             return Step.step(self.gu, self.dn, self.wq, self.wo, self.wr, self.wh, h, nw, nw, nw, ang, sinks, rw, prog,
-                             self.KV, grows=self.gu.shape[0], drows=self.dn.shape[0], qrows=self.wq.shape[0],
+                             self.KV, self.ah, grows=self.gu.shape[0], drows=self.dn.shape[0], qrows=self.wq.shape[0],
                              orows=self.wo.shape[0], hrows=self.wh.shape[0], kvn=rows * ROW, eps=eps, phases=phases,
                              sliding=a.sliding,
                              kw=row, ntok=n1, nslide=iron.clamp(n1, hi=128), **slide,

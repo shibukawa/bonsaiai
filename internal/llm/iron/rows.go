@@ -343,6 +343,7 @@ func (m *Model) ExportRows(from, to int) ([]byte, error) {
 
 // ImportRows writes rows (ExportRows's layout) at positions from on.
 func (m *Model) ImportRows(from int, rows []byte) error {
+	m.gptossAttnForget(from)
 	if m.released {
 		return errReleased
 	}

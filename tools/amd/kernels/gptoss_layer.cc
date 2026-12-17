@@ -402,6 +402,9 @@ static inline void gl_route(const float *logit, const int32_t *program, bf16 *w,
 
 // The entries are named for the core's variant (GL_TAG: its GL_ATT, GL_ROUTER, GL_ROUTE): a
 // design's kernels of one name are one object's.
+#ifndef GL_SEGS
+#define GL_SEGS 1
+#endif
 #ifndef GL_TAG
 #define GL_TAG base
 #endif
@@ -434,7 +437,12 @@ GL_COLD void GL_FN(gl_plan)(int32_t *cnt, int32_t ph, int32_t kinds, int32_t nto
   cnt[1] = p[0];
   cnt[2] = p[1];
   cnt[3] = p[2];
-  cnt[4] = kind == K_A ? (n + GL_TOK - 1) / GL_TOK : 0;
+  // A: the objects the descriptors send: a full layer's cache comes in GL_SEGS segments of 64
+  // objects, each of one at least (segments past the call's tokens send an object masked out)
+  const int objs = (n + GL_TOK - 1) / GL_TOK;
+  const int segs = (kinds >> 28) & 1 ? 1 : GL_SEGS;
+  const int used = (objs + 63) / 64;
+  cnt[4] = kind == K_A ? objs + (segs > used ? segs - used : 0) : 0;
   cnt[5] = p[3];
   cnt[8] = !p[4] || cnt[6] == 0;
   cnt[10] = n;
