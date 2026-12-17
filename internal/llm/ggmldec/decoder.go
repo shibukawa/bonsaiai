@@ -24,6 +24,10 @@ type shape struct {
 	// SWA marks the sliding window attention layers, of Window positions
 	SWA    []bool
 	Window int
+	// SWARing keeps the sliding window layers' keys and values in a ring of their last positions
+	// (decoder.ring), not a row a position of the whole cache: gpt-oss's 12 of 24 layers, half its
+	// cache (docs/design/qualcomm-hexagon.md, "The HTP session's room")
+	SWARing bool
 	// KVFrom is each layer's source of keys and values when it reads another's and writes none
 	// (Gemma 4's shared layers); nil or -1 for its own
 	KVFrom []int
@@ -51,7 +55,8 @@ type rowInputs interface {
 
 // decoder is a model's trunk on one backend, what LFM3 and PLaMo 3 share: weights, the
 // attention layers' f16 KV cache (every position, the sliding window layers' too, reading only
-// their window), the short convolution layers' windows, the graphs of the calls.
+// their window, unless shape.SWARing puts theirs in rings), the short convolution layers'
+// windows, the graphs of the calls.
 type decoder struct {
 	sh   shape
 	arch archGraph
@@ -59,6 +64,9 @@ type decoder struct {
 	be   ggml.Backend
 	ctx  int // positions the cache holds
 	pos  int
+	// ring is the rows of the sliding window layers' caches when they are rings (shape.SWARing),
+	// 0 when each holds every position: position p in row p mod ring (ringRows)
+	ring int
 
 	file   *gguf.File
 	rowSrc func(int32) ([]float32, bool) // negative tokens' rows (SetRowSource)
@@ -95,6 +103,9 @@ func (m *decoder) statsRef() *Stats { return &m.Stats }
 func openDecoder(l *ggml.Lib, be ggml.Backend, f *gguf.File, ctx int, sh shape, skip func(string) bool) (*decoder, error) {
 	m := &decoder{sh: sh, l: l, be: be, ctx: ctx, file: f,
 		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, pend: map[int]ggml.Tensor{}}
+	if r := ringRows(sh.Window); swaRings && sh.SWARing && slices.Contains(sh.SWA, true) && r < ctx {
+		m.ring = r
+	}
 	names := f.Names()
 	if skip != nil {
 		names = slices.DeleteFunc(names, skip)
@@ -164,8 +175,12 @@ func (m *decoder) makeState() error {
 			m.conv[il] = c.New1D(ggml.F32, w*int64(sh.Hidden))
 			m.pend[il] = c.New1D(ggml.F32, (w+CheckRowsN)*int64(sh.Hidden))
 		} else if kv := int64(sh.KVDim[il]); kv > 0 && sh.kvFrom(il) < 0 {
-			m.kc[il] = c.New2D(ggml.F16, kv, int64(m.ctx))
-			m.vc[il] = c.New2D(ggml.F16, kv, int64(m.ctx))
+			rows := int64(m.ctx)
+			if m.ringLayer(il) {
+				rows = int64(m.ring)
+			}
+			m.kc[il] = c.New2D(ggml.F16, kv, rows)
+			m.vc[il] = c.New2D(ggml.F16, kv, rows)
 		}
 	}
 	if m.sbuf, err = c.Alloc(m.be); err != nil {
@@ -318,6 +333,11 @@ func (m *decoder) runMode(emb []float32, toks []int32, all, dec, hid bool) ([]fl
 	if n == 0 || m.pos+n > m.ctx {
 		return nil, fmt.Errorf("ggmldec: %d rows at position %d of %d", n, m.pos, m.ctx)
 	}
+	if m.ring > 0 && (n > m.ring-m.sh.Window+1 || dec) {
+		// a ring holds a call's rows and the window before its first: no more rows, and no
+		// decision model's both-ways attention
+		return nil, fmt.Errorf("ggmldec: %d rows (decision %v) in rings of %d", n, dec, m.ring)
+	}
 	st := &m.Stats
 	st.Calls++
 	t1 := time.Now()
@@ -341,7 +361,10 @@ func (m *decoder) runMode(emb []float32, toks []int32, all, dec, hid bool) ([]fl
 	} else {
 		ggml.Set(m.l, b.inMask, causalMask(n, b.kv, 0, b.start, 0, 0))
 	}
-	if b.inMaskS != nil {
+	if b.inMaskS != nil && m.ring > 0 {
+		ggml.Set(m.l, b.inMaskS, ringMask(n, m.ring, b.start, m.sh.Window))
+		ggml.Set(m.l, b.inIdxS, b.ringIndices())
+	} else if b.inMaskS != nil {
 		ggml.Set(m.l, b.inMaskS, causalMask(n, b.swaLen, b.kv-b.swaLen, b.start, 0, m.sh.Window))
 	}
 	ggml.Set(m.l, b.inIdx, b.indices())
@@ -378,6 +401,10 @@ func (m *decoder) runMode(emb []float32, toks []int32, all, dec, hid bool) ([]fl
 // model where reading it whole read it at 0.24 (Q4_0). A power of two, so exact.
 const inScale = 64
 
+// swaRings: the sliding window layers' caches are rings where the model asks (shape.SWARing;
+// off: a row a position, for tests)
+var swaRings = true
+
 // swaViews: the sliding window layers read the last rows of the cache their windows need (off:
 // the whole cache, for tests)
 var swaViews = true
@@ -401,6 +428,9 @@ type dGraph struct {
 // the last of them, enough for the first row's window (kv is at most kvPad-1 past the rows),
 // fixed for a graph's key.
 func (m *decoder) swaRows(n, kv int) int {
+	if m.ring > 0 {
+		return m.ring // the whole ring, each row masked by the position it holds (ringMask)
+	}
 	if !swaViews {
 		return kv
 	}
@@ -448,6 +478,8 @@ type dBuilder struct {
 	hid bool
 
 	inEmb, inPos, inMask, inMaskS, inIdx ggml.Tensor
+	// inIdxS is the rows' places in the sliding window layers' rings (decoder.ring), nil without
+	inIdxS ggml.Tensor
 	// inRows is an architecture's own input by token (rowInputs), nil for none
 	inRows ggml.Tensor
 	// kw, vw are each layer's cache after this call's rows are written, for the layers that
@@ -505,6 +537,9 @@ func (b *dBuilder) inputs() {
 		b.inMaskS = c.Input(c.New2D(ggml.F16, int64(b.swaLen), n))
 	}
 	b.inIdx = c.Input(c.New1D(ggml.I64, n))
+	if b.m.ring > 0 {
+		b.inIdxS = c.Input(c.New1D(ggml.I64, n))
+	}
 }
 
 // attend writes layer il's keys and values (hd a head, rotated already) at the call's positions
@@ -527,8 +562,12 @@ func (b *dBuilder) attendSinks(il int, q, k, v ggml.Tensor, hd, nkv int64, scale
 	if src := b.m.sh.kvFrom(il); src >= 0 {
 		kc, vc = b.kw[src], b.vw[src]
 	} else {
-		kc = c.SetRows(b.m.kc[il], c.Reshape2D(k, hd*nkv, n), b.inIdx)
-		vc = c.SetRows(b.m.vc[il], c.Reshape2D(v, hd*nkv, n), b.inIdx)
+		idx := b.inIdx
+		if b.m.ringLayer(il) {
+			idx = b.inIdxS
+		}
+		kc = c.SetRows(b.m.kc[il], c.Reshape2D(k, hd*nkv, n), idx)
+		vc = c.SetRows(b.m.vc[il], c.Reshape2D(v, hd*nkv, n), idx)
 		b.side(kc)
 		b.side(vc)
 		if b.kw == nil {
@@ -538,7 +577,9 @@ func (b *dBuilder) attendSinks(il int, q, k, v ggml.Tensor, hd, nkv int64, scale
 	}
 	f16 := l.RowSize(ggml.F16, hd)
 	from, rows, mask := int64(0), int64(b.kv), b.inMask
-	if b.m.sh.SWA[il] {
+	if b.m.ringLayer(il) {
+		from, rows, mask = 0, int64(b.m.ring), b.inMaskS
+	} else if b.m.sh.SWA[il] {
 		from, rows, mask = int64(b.kv-b.swaLen), int64(b.swaLen), b.inMaskS
 	}
 	qn := q.Ne[2]
@@ -574,6 +615,15 @@ func (b *dBuilder) positions() []int32 {
 		p[i] = int32(b.start + i)
 	}
 	return p
+}
+
+// ringIndices are the rows' places in the rings: position mod ring.
+func (b *dBuilder) ringIndices() []int64 {
+	x := make([]int64, b.n)
+	for i := range x {
+		x[i] = int64((b.start + i) % b.m.ring)
+	}
+	return x
 }
 
 func (b *dBuilder) indices() []int64 {
@@ -615,7 +665,57 @@ func (m *decoder) CanDraft() bool { return false }
 // Draft guesses no drafts.
 func (m *decoder) Draft(context.Context, int32) ([]int32, error) { return nil, nil }
 
-func (m *decoder) attnLayers() []int { return sortedKeys(m.kc) }
+// attnLayers are the layers whose caches hold a row a position (ExportRows); ringLayers those
+// whose caches are rings, part of the state (State).
+func (m *decoder) attnLayers() []int {
+	return slices.DeleteFunc(sortedKeys(m.kc), m.ringLayer)
+}
+
+func (m *decoder) ringLayers() []int {
+	return slices.DeleteFunc(sortedKeys(m.kc), func(il int) bool { return !m.ringLayer(il) })
+}
+
+// ringLayer reports whether the cache layer il reads (its own, or shape.KVFrom's) is a ring.
+func (m *decoder) ringLayer(il int) bool {
+	if src := m.sh.kvFrom(il); src >= 0 {
+		il = src
+	}
+	return m.ring > 0 && m.sh.SWA[il]
+}
+
+// ringRows is the rows of a sliding window layer's ring: a call's rows (UBatch at most) and the
+// window before its first, in kvPad's steps (1280 for gpt-oss's 128). A check's rows that Commit
+// drops stay in it: their rows are taken for positions a ring before theirs, past every window.
+func ringRows(window int) int {
+	return (UBatch + window - 1 + kvPad - 1) / kvPad * kvPad
+}
+
+// ringMask is the mask of n rows from start over a ring of rows rows: its row j holds the last
+// position up to the call's last row that is j mod rows, seen by the rows whose window has it.
+func ringMask(n, rows, start, window int) []uint16 {
+	m := make([]uint16, rows*n)
+	end := start + n - 1
+	for i := range n {
+		p := start + i
+		row := m[i*rows : (i+1)*rows]
+		for j := range rows {
+			if q := end - (end-j)%rows; q < 0 || q > p || q <= p-window {
+				row[j] = maskInf
+			}
+		}
+	}
+	return m
+}
+
+// ringSpans are the places of positions [from, from+n) in a ring of rows rows (n at most rows):
+// one span, or two where it wraps; a negative position at its place modulo rows.
+func ringSpans(from, n, rows int) [][2]int {
+	at := ((from % rows) + rows) % rows
+	if at+n <= rows {
+		return [][2]int{{at, n}}
+	}
+	return [][2]int{{at, rows - at}, {0, n - (rows - at)}}
+}
 func (m *decoder) convLayers() []int { return sortedKeys(m.conv) }
 
 func sortedKeys(t map[int]ggml.Tensor) []int {
@@ -689,10 +789,15 @@ func (m *decoder) stateBytes() int {
 	for _, il := range m.convLayers() {
 		n += int(m.conv[il].Ne[0]) * 4
 	}
+	for _, il := range m.ringLayers() {
+		n += 2 * (m.sh.Window - 1) * m.kvRow(il)
+	}
 	return n
 }
 
-// State copies the windows (about 0.6 MB for LFM3-1.7B; none without short convolutions).
+// State copies the windows (about 0.6 MB for LFM3-1.7B; none without short convolutions) and the
+// rings' rows the next position's window reads, its Window-1 before it (3 MB for gpt-oss's 12
+// rings): the rows of the layers that hold every position are ExportRows's.
 func (m *decoder) State() ([]byte, error) {
 	out := make([]byte, 0, m.stateBytes())
 	for _, il := range m.convLayers() {
@@ -700,6 +805,17 @@ func (m *decoder) State() ([]byte, error) {
 		b := make([]byte, t.Ne[0]*4)
 		ggml.Get(m.l, t, b)
 		out = append(out, b...)
+	}
+	w := m.sh.Window - 1
+	for _, il := range m.ringLayers() {
+		kr := m.kvRow(il)
+		for _, t := range []ggml.Tensor{m.kc[il], m.vc[il]} {
+			for _, sp := range ringSpans(m.pos-w, w, m.ring) {
+				b := make([]byte, sp[1]*kr)
+				ggml.GetAt(m.l, t, uintptr(sp[0]*kr), b)
+				out = append(out, b...)
+			}
+		}
 	}
 	return out, nil
 }
@@ -715,6 +831,17 @@ func (m *decoder) SetState(pos int, st []byte) error {
 		n := int(t.Ne[0]) * 4
 		ggml.Set(m.l, t, st[off:off+n])
 		off += n
+	}
+	w := m.sh.Window - 1
+	for _, il := range m.ringLayers() {
+		kr := m.kvRow(il)
+		for _, t := range []ggml.Tensor{m.kc[il], m.vc[il]} {
+			for _, sp := range ringSpans(pos-w, w, m.ring) {
+				n := sp[1] * kr
+				ggml.SetAt(m.l, t, uintptr(sp[0]*kr), st[off:off+n])
+				off += n
+			}
+		}
 	}
 	m.pos = pos
 	return nil

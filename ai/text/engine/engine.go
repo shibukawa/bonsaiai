@@ -493,6 +493,15 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 		Name: f.Values["name"], Backend: f.Values["backend"], CacheDir: e.Cache, Log: e.Log,
 		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off", Boost: set["boost"] == "on",
 		ExpertsPack: f.Path("experts_pack"), Drafter: f.Path("drafter"), ContextDir: f.Path("context_dir")}
+	if v := e.Def.Settings["ggml-context"]; v != "" && c.GGML != "" {
+		// the cache of ggml's graphs on the machine's memory (models.yaml's variants: gpt-oss-20b
+		// from 32 GB); the HTP session's room bounds it (docs/design/qualcomm-hexagon.md)
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("text: ggml-context %q is not a number of positions", v)
+		}
+		c.GGMLContext = n
+	}
 	if dir := devenv.Value("ggml"); dir != "" && dir != "off" && e.NPU.Vendor == "qualcomm" {
 		// in development, whatever was prepared: a folder of a GGUF for ggml's graphs on the HTP
 		// (chat.Config.GGML, docs/design/qualcomm-hexagon.md), BONSAIAI_DEV=ggml=DIR (ggml=off:

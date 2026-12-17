@@ -51,8 +51,10 @@ type ggmlLM interface {
 // GGMLFile is the model's file in a Config.GGML folder.
 const GGMLFile = "model.gguf"
 
-// ggmlContext is the positions the cache holds unless the recipe says (qualcomm.ggml.context;
-// BONSAIAI_DEV=ggml.context=N over both): 32 KB a position
+// ggmlContext is the positions the cache holds unless the recipe says (qualcomm.ggml.context),
+// or the model's setting ggml-context on the machine's memory (Config.GGMLContext; BONSAIAI_DEV=
+// ggml.context=N over all three). The HTP session's IOVA space bounds it, not the machine's
+// memory (docs/design/qualcomm-hexagon.md, "The HTP session's room"): 32 KB a position
 // for FrogNano-4B's 8 attention layers, 1 GiB at 32768; 22.5 KB for LFM3-1.7B's 11, 0.7 GiB.
 const ggmlContext = 32768
 
@@ -114,6 +116,9 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 		if g := GGMLRecipeOf(m); g != nil && g.Context > 0 {
 			n = g.Context // the recipe's (qualcomm.ggml.context)
 		}
+	}
+	if c.GGMLContext > 0 {
+		n = c.GGMLContext // the model's setting ggml-context on this machine's memory
 	}
 	if v, err := strconv.Atoi(devenv.Value("ggml.context")); err == nil && v > 0 {
 		n = v
@@ -179,7 +184,9 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 		if fi, err := os.Stat(path); err == nil {
 			sizes = append(sizes, fi.Size())
 		}
-		dir := filepath.Join(c.PromptDir, storeKey(name, []string{path, "ggml:" + strconv.Itoa(n)}, sizes))
+		// the rows' size too: a layout of the cache (gpt-oss's sliding window layers in rings,
+		// not in the rows) is not that of the entries kept before it
+		dir := filepath.Join(c.PromptDir, storeKey(name, []string{path, "ggml:" + strconv.Itoa(n), "rows:" + strconv.Itoa(m.RowBytes())}, sizes))
 		if e.store, err = openStore(dir); err != nil {
 			logf("prompt store: %v (prompts will not be kept)", err)
 			e.store = nil
