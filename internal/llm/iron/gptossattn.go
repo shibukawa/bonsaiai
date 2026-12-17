@@ -272,11 +272,16 @@ func bf16Round(f float32) float32 {
 	return math.Float32frombits((b + 0x7fff + (b>>16)&1) &^ 0xffff)
 }
 
-// gptossKVFormat is BONSAIAI_DEV=iron.gptoss.kv's format, where it is given (k8v4: the keys'
-// int8, the values' int4, as KVInt4 with gptossK8V4).
+// gptossKVFormat is BONSAIAI_DEV=iron.gptoss.kv's format (k8v4: the keys' int8, the values'
+// int4, as KVInt4 with gptossK8V4).
+// Without it the int8 copy (the AVX-512 kernels'); "device" reads the device's cache in place
+// (bf16, the attention a key and a head at a time: ok false).
 func gptossKVFormat() (KVFormat, bool) {
 	v := devenv.Value("iron.gptoss.kv")
-	if v == "" {
+	switch v {
+	case "":
+		return KVInt8, true
+	case "device":
 		return KVBF16, false
 	}
 	if v == "k8v4" {

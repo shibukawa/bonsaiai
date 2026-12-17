@@ -97,7 +97,7 @@ var Keys = map[string]string{
 	"iron.union":          "PATH: writes each IRON check's MoE layer's experts of its rows together, a line a layer (layer, experts, choices)",
 	"iron.barrier":        "1 or 0: a step barrier in IRON's runs over the manifest's choice (for measuring)",
 	"iron.kv":             "bf16, int8 or int4: how the host keeps Qwen4's sparse attention keys and values, over the machine memory's choice",
-	"iron.gptoss.kv":      "bf16, int8 or int4: gpt-oss's decode attention on the host (an export with --host-attn) reads a host copy of the keys and values in this format, not the device's cache",
+	"iron.gptoss.kv":      "int8 (the default), bf16, int4, k8v4 or device: the host copy of the keys and values gpt-oss's decode attention on the host reads (an export with --host-attn); device reads the device's cache in place",
 	"iron.gptoss.threads": "the goroutines gpt-oss's int8 decode attention on the host runs on (default: GOMAXPROCS)",
 	"iron.timing":         "times IRON's commands",
 	"iron.moe.check":      "checks IRON's experts' results against the CPU's",
