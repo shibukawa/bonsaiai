@@ -505,6 +505,7 @@ func (m *Model) Close() error {
 	m.closeFLM()
 	m.closeHostTables()
 	m.closeContextRows()
+	m.closeGptoss()
 	if m.pool != nil {
 		m.waitGuesses()
 		if experts.DebugTime() {

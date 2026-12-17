@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strconv"
 	"time"
+	"unsafe"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/f32"
@@ -24,6 +25,7 @@ type gptossStore struct {
 	k           [][]uint16  // [page]: [group][gptossPage x dim]
 	v           [][]int8    // [page]: [group][gptossPage x dim]
 	vs          [][]float32 // [page]: [group][gptossPage]
+	mem         [][]byte    // the pages' memory (hostAlloc's)
 }
 
 const gptossPage = 1024
@@ -33,9 +35,20 @@ func newGptossStore(groups, dim int) *gptossStore { return &gptossStore{groups: 
 func (s *gptossStore) page(pg int) {
 	for len(s.k) <= pg {
 		n := s.groups * gptossPage * s.dim
-		s.k, s.v = append(s.k, make([]uint16, n)), append(s.v, make([]int8, n))
-		s.vs = append(s.vs, make([]float32, s.groups*gptossPage))
+		b := hostAlloc(2*n + n + 4*s.groups*gptossPage) // keys, values, the values' scales
+		s.mem = append(s.mem, b)
+		s.k = append(s.k, unsafe.Slice((*uint16)(unsafe.Pointer(&b[0])), n))
+		s.v = append(s.v, unsafe.Slice((*int8)(unsafe.Pointer(&b[2*n])), n))
+		s.vs = append(s.vs, unsafe.Slice((*float32)(unsafe.Pointer(&b[3*n])), s.groups*gptossPage))
 	}
+}
+
+// free gives the pages back.
+func (s *gptossStore) free() {
+	for _, b := range s.mem {
+		hostFree(b)
+	}
+	*s = gptossStore{groups: s.groups, dim: s.dim}
 }
 
 // Bytes is the memory the store holds.

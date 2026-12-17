@@ -707,29 +707,28 @@ models:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       # 6: tools/amd's files it reads changed (iron_moep's prompt experts, through iron_qwen35;
       # gpt-oss's own experts are iron_gptoss_moe's, so its exports should not change; 2026-12-09)
-      # 7: a context of 32768 (--max-seq-len 32768), 8192 before: the same speed at a position (a
-      # decode step 60 ms at 1K, 77 ms at 32K on a Ryzen AI 9 365) and the same logits below 8192,
-      # 1.7 GiB more pinned (KV of 48 KiB a token). Known: the decode step's attention streams at
-      # most 64 objects of 128 rows (iron_gptoss_layer's _att), so its keys past 8192 are not the
-      # right ones (KL against the float32 reference 0.05 below 8192, 0.6 past it). 64K hung at
-      # position 32768 (2026-12-17)
-      # 8: the full layers' decode attention on the host (--host-attn: a host step between the
-      # layer's q, k, v and its o_proj, internal/llm/iron/gptossattn.go) over an int8 copy of the
-      # keys and values (AVX-512): KL against the float32 reference 0.11-0.13 at 8192 (0.6 in 7),
-      # a decode step 56 ms at 1K and 86-93 ms at 32K (77 in 7, its keys past 8192 wrong; the NPU's
-      # own fix, the cache in 64-object descriptors, gave 170 ms), 2.6 J a token at 32K. The cores'
-      # attention also streams 64-object segments now, for the sliding layers and exports without
-      # --host-attn (2026-12-17)
-      version: 8
+      # 7: a context of 131072 (--max-seq-len 131072; 8192 before) with every layer's keys and
+      # values on the host (--host-attn): the full layers' attention, a prompt chunk's and a decode
+      # step's, over a copy of their keys in bf16 and values in int8 (internal/llm/iron/gptossattn.go,
+      # gptossstore.go: AVX-512, the scores by VDPBF16PS); the sliding layers' rows kept by the host
+      # too (gptosswin.go), the device only the decode step's ring of the window. No cache by
+      # position on the device (the NPU's descriptors read at most 64 objects of 128 rows: keys
+      # past 8192 were wrong in a cache streamed whole), so the pinned memory no longer grows with
+      # the context; the host's rows come as they are used (bf16 keys and values of the sliding
+      # layers 24 KiB a token, the full layers' 19 KiB). On a Ryzen AI 9 365 (24 GB form): KL
+      # against the float32 reference 0.108 at 8192; a decode step 55 ms at 256, 68 at 32K, 102 at
+      # 128K; a prompt chunk of 256 at 127 / 71 / 34 tokens/s there; 130544 tokens of context the
+      # next 256's perplexity 5.54 (8192 of them: 85) (2026-12-18)
+      version: 7
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       # 16 GB: 16 of each layer's 32 experts in places, the decode step routed on the host; every expert from 24 GB
       script: iron_export_lm.py
-      args: [iron_gptoss_lm:GptOss, "{in}", "{out}", --max-seq-len, "32768", --prefill-chunk, "256", --expert-places, "16", --host-route, --host-attn]
+      args: [iron_gptoss_lm:GptOss, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --expert-places, "16", --host-route, --host-attn]
       variants:
-        24: [iron_gptoss_lm:GptOss, "{in}", "{out}", --max-seq-len, "32768", --prefill-chunk, "256", --host-attn]
+        24: [iron_gptoss_lm:GptOss, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --host-attn]
       extra: *lm-extra
     intel:
       convert: {format: int8}

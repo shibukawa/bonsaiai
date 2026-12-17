@@ -27,7 +27,7 @@ type gptossWinStore struct {
 func (s *gptossWinStore) at(p int) []byte {
 	pg := p / gptossPage
 	for len(s.pages) <= pg {
-		s.pages = append(s.pages, make([]byte, gptossPage*2*s.row))
+		s.pages = append(s.pages, hostAlloc(gptossPage*2*s.row))
 	}
 	r := p % gptossPage
 	return s.pages[pg][r*2*s.row : (r+1)*2*s.row]
@@ -50,6 +50,22 @@ func (s *gptossWinStore) get(p int, keys, vals []byte) {
 	b := s.at(p)
 	copy(keys[:s.row], b[:s.row])
 	copy(vals[:s.row], b[s.row:])
+}
+
+// closeGptoss gives back the host's copies of gpt-oss's keys and values (hostAlloc's pages).
+func (m *Model) closeGptoss() {
+	for _, st := range m.win {
+		for _, b := range st.pages {
+			hostFree(b)
+		}
+	}
+	m.win = nil
+	if m.attn != nil {
+		for _, st := range m.attn.i8 {
+			st.free()
+		}
+		m.attn.i8 = nil
+	}
 }
 
 // winStore is sliding layer's host keys and values (row bytes a position each), made where missing.
