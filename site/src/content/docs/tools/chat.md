@@ -6,13 +6,14 @@ sidebar:
 ---
 
 :::note[Before the first run]
-This command runs its models in **bonsaiaid**, a per-user service shared by every Bonsai AI Engine command, which the command starts when it needs it. Install the commands once (on Windows the installer of the [releases](https://github.com/shibukawa/bonsaiai/releases) does too):
+This command runs its models in **bonsaiaid**, a per-user service shared by every Bonsai AI Engine command, which the command starts when it needs it. Install the commands once: Homebrew on a Mac and on Linux, the installer (`.msi`) of the [releases](https://github.com/shibukawa/bonsaiai/releases/latest) on Windows, or Go.
 
 ```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest
+brew install shibukawa/tap/bonsaiai                       # Mac, Linux
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # or with Go
 ```
 
-The NPU's driver: [Install](/bonsaiai/install/).
+The other ways and the NPU's driver: [Install](/bonsaiai/install/).
 :::
 
 Language models in the terminal: talk, translate, ask about a picture or a clip, or search texts by their embeddings. `-m` picks the model by use and the machine's memory (`chat`, `translate`, `vision`, `audio`, `embedding`). The coding agent is a command of its own: [bonsaiai-agent](/bonsaiai/tools/agent/).

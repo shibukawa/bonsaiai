@@ -306,8 +306,11 @@ type Session struct {
 	taskMsg   string       // the task's request as Run made it, before compact added notes to it
 	compacted int          // compactions in this task
 	note      func(string) // Events.Note of the task's Run
-	n         int          // requests, for Dump
-	calls     int          // tool calls run, for Call.ID
+	// shortcutsAt are the shortcuts the working directory had when the task began (a check that
+	// passes with others fails: shortcut.go); nil without a check
+	shortcutsAt map[string]bool
+	n           int // requests, for Dump
+	calls       int // tool calls run, for Call.ID
 }
 
 // New makes a session of the model with the config.
@@ -421,6 +424,10 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 	s.check, s.failed = s.cfg.Check, ""
 	if s.dropped {
 		s.check = ""
+	}
+	s.shortcutsAt = nil
+	if s.check != "" {
+		s.shortcutsAt = shortcuts(s.cfg.Dir)
 	}
 	sentBack := false // an answer while the check failed has been sent back
 	checked := false  // the check has run in this task

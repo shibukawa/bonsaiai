@@ -6,13 +6,14 @@ sidebar:
 ---
 
 :::note[Before the first run]
-This command runs its models in **bonsaiaid**, a per-user service shared by every Bonsai AI Engine command, which the command starts when it needs it. Install the commands once (on Windows the installer of the [releases](https://github.com/shibukawa/bonsaiai/releases) does too):
+This command runs its models in **bonsaiaid**, a per-user service shared by every Bonsai AI Engine command, which the command starts when it needs it. Install the commands once: Homebrew on a Mac and on Linux, the installer (`.msi`) of the [releases](https://github.com/shibukawa/bonsaiai/releases/latest) on Windows, or Go.
 
 ```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest
+brew install shibukawa/tap/bonsaiai                       # Mac, Linux
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # or with Go
 ```
 
-The NPU's driver: [Install](/bonsaiai/install/).
+The other ways and the NPU's driver: [Install](/bonsaiai/install/).
 :::
 
 Image generation and editing, and the vision models that read pictures. Each subcommand picks its model by the machine's memory; `bonsaiai-image models` shows them.

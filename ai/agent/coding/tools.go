@@ -403,6 +403,9 @@ func (s *Session) write(ctx context.Context, args map[string]any) Outcome {
 	if existed && !s.seen[abs] {
 		return failed(fmt.Sprintf("%s exists and you have not read it. Use edit to change it, or read it first.", path))
 	}
+	if msg := shortcut(path, string(old), content); msg != "" {
+		return failed(msg)
+	}
 	if err := s.files().WriteFile(ctx, abs, []byte(content), 0o644); err != nil {
 		return failed(err.Error())
 	}
@@ -481,6 +484,9 @@ func (s *Session) edit(ctx context.Context, args map[string]any) Outcome {
 	i := strings.Index(text, old)
 	line := 1 + strings.Count(text[:i], "\n")
 	after := text[:i] + new + text[i+len(old):]
+	if msg := shortcut(path, text, after); msg != "" {
+		return failed(msg)
+	}
 	if err := s.files().WriteFile(ctx, abs, []byte(after), info.Mode().Perm()); err != nil {
 		return failed(err.Error())
 	}

@@ -66,6 +66,13 @@ func (s *Session) runCheck(ctx context.Context, ev Events) string {
 		return s.drop(c, ev, out,
 			fmt.Sprintf("The check (%s) did not finish in %d seconds and does not run again. Check your work with a quicker command.", s.check, int(s.cfg.Timeout.Seconds())))
 	}
+	if !out.Failed && s.shortcutsAt != nil {
+		// passed: not by leaving a file out of the build or replacing a module (shortcut.go)
+		if made := newShortcuts(s.cfg.Dir, s.shortcutsAt); len(made) > 0 {
+			out = failed(out.Text + "\n\nThe check passes only through shortcuts made in this task: " + strings.Join(made, "; ") +
+				". A file out of the build (//go:build ignore) is not compiled, a module replaced by a local directory is not the real one. Undo them and fix the errors they hid.")
+		}
+	}
 	if ev.Result != nil {
 		ev.Result(c, out)
 	}

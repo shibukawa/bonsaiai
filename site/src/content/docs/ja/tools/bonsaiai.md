@@ -6,13 +6,14 @@ sidebar:
 ---
 
 :::note[最初に動かす前に]
-Bonsai AI Engine のすべてのコマンドは、モデルをユーザーごとのサービス **bonsaiaid** の中で動かします。要るときにコマンドが起動します。先にコマンドを入れてください (Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases) のインストーラーでも入ります):
+Bonsai AI Engine のすべてのコマンドは、モデルをユーザーごとのサービス **bonsaiaid** の中で動かします。要るときにコマンドが起動します。先にコマンドを入れてください。Mac と Linux は Homebrew、Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases/latest) のインストーラー (`.msi`)、または Go で:
 
 ```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest
+brew install shibukawa/tap/bonsaiai                       # Mac、Linux
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # または Go で
 ```
 
-NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
+ほかの入れ方と NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
 :::
 
 身の回りを整えるコマンドです。NPU が何をしているか、キャッシュに何があるか、この機械でモデルをどう動かすか、失敗したときの手助け。
