@@ -352,7 +352,7 @@ models:
     from: hf:openai/gpt-oss-20b@6cee5e81ee83917806bbde320786a8fb61efebee
     hub:
       bonsaiai/gpt-oss-20b:
-        amd-xdna2: ce2069350bc6bb7b1845c50cbb7ca8b53115172c
+        amd-xdna2: 2201b1c06929bf1e00c9c61bb50d1b28c4c8c7f4
         apple: afb66c8d5b7a7cc87451e19a663c90c761743c1e
         ggml-hexagon: 24d723cb010dd5fbf7207c6f2b48308f68e60a41
     exports:
