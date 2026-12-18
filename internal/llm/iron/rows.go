@@ -71,6 +71,20 @@ func (m *Model) caches() ([]kvCache, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	m.joins = nil
 	for prefix, j := range joined {
+		if layer, row, ok := m.gptossWindowLayer(prefix); ok {
+			// a sliding layer whose keys and values the host keeps (gptosswin.go): kv is the
+			// ring of its window, filled from them and split into them
+			j.win, j.layer, j.keys.row = true, layer, row
+			j.kv.row = 2 * row
+			rows := j.kv.p.Bytes / j.kv.row
+			if j.kv.p.Bytes%j.kv.row != 0 || m.Manifest.CacheRows[j.kv.name] != rows {
+				return nil, fmt.Errorf("iron: %s.kv is no ring of rows of %d bytes", prefix, j.kv.row)
+			}
+			j.ring = rows
+			m.rings = true
+			m.joins = append(m.joins, *j)
+			continue
+		}
 		for _, c := range out {
 			switch c.name {
 			case prefix + ".keys":
@@ -111,6 +125,10 @@ func (m *Model) caches() ([]kvCache, error) {
 type kvJoin struct {
 	kv, keys, values kvCache
 	ring             int
+	// win: the host keeps the layer's keys and values (gptossWinStore of layer; keys and values
+	// name no buffer, keys.row their row's bytes)
+	win   bool
+	layer int
 }
 
 // slot is the row of position p in kv.
@@ -166,6 +184,18 @@ func (m *Model) join(from, to int, ringsOnly bool) error {
 		if to <= lo {
 			continue
 		}
+		if j.win {
+			jb, r := m.buffer(m.decode, j.kv.p.Argument), j.keys.row
+			st, kv := m.winStore(j.layer, r), jb.Bytes()[j.kv.p.Offset:]
+			for p := lo; p < to; p++ {
+				s := j.slot(p)
+				st.get(p, kv[2*s*r:(2*s+1)*r], kv[(2*s+1)*r:(2*s+2)*r])
+			}
+			if err := jb.SyncToDevice(j.kv.p.Offset, j.kv.p.Bytes); err != nil {
+				return err
+			}
+			continue
+		}
 		kb, vb, jb := m.buffer(m.decode, j.keys.p.Argument), m.buffer(m.decode, j.values.p.Argument), m.buffer(m.decode, j.kv.p.Argument)
 		r := j.keys.row
 		if err := kb.SyncFromDevice(j.keys.p.Offset+lo*r, (to-lo)*r); err != nil {
@@ -219,6 +249,18 @@ func (m *Model) splitKV() error {
 			lo = max(from, to-j.ring) // (stepAt splits before more steps than its rows)
 			off, n = j.kv.p.Offset, j.kv.p.Bytes
 		}
+		if j.win {
+			jb, r := m.buffer(m.decode, j.kv.p.Argument), j.keys.row
+			if err := jb.SyncFromDevice(off, n); err != nil {
+				return err
+			}
+			st, kv := m.winStore(j.layer, r), jb.Bytes()[j.kv.p.Offset:]
+			for p := lo; p < to; p++ {
+				s := j.slot(p)
+				st.put(p, kv[2*s*r:(2*s+1)*r], kv[(2*s+1)*r:(2*s+2)*r])
+			}
+			continue
+		}
 		kb, vb, jb := m.buffer(m.decode, j.keys.p.Argument), m.buffer(m.decode, j.values.p.Argument), m.buffer(m.decode, j.kv.p.Argument)
 		r := j.keys.row
 		if err := jb.SyncFromDevice(off, n); err != nil {
@@ -265,7 +307,9 @@ func (m *Model) RowBytes() int {
 	for _, c := range cs {
 		n += c.row
 	}
-	return n + m.qsaRowBytes() // the sparse attention's rows the host keeps (qsakv.go)
+	// the rows the host keeps: the sparse attention's (qsakv.go), gpt-oss's full layers'
+	// (gptossattn.go) and sliding layers' (gptosswin.go)
+	return n + m.qsaRowBytes() + m.gptossRowBytes() + m.gptossWinRowBytes()
 }
 
 // RowFormat returns the common element dtype ("bf16" or "f16") and a guaranteed power-of-two head
@@ -338,11 +382,14 @@ func (m *Model) ExportRows(from, to int) ([]byte, error) {
 		o += c.row
 	}
 	m.qsaExport(out, rb, o, from, to)
+	m.gptossExport(out, rb, o+m.qsaRowBytes(), from, to)
+	m.gptossWinExport(out, rb, o+m.qsaRowBytes()+m.gptossRowBytes(), from, to)
 	return out, nil
 }
 
 // ImportRows writes rows (ExportRows's layout) at positions from on.
 func (m *Model) ImportRows(from int, rows []byte) error {
+	m.gptossAttnForget(from)
 	if m.released {
 		return errReleased
 	}
@@ -377,6 +424,8 @@ func (m *Model) ImportRows(from int, rows []byte) error {
 		o += c.row
 	}
 	m.qsaImport(rows, rb, o, from, n) // the sparse attention's rows, its groups from them on
+	m.gptossImport(rows, rb, o+m.qsaRowBytes(), from, n)
+	m.gptossWinImport(rows, rb, o+m.qsaRowBytes()+m.gptossRowBytes(), from, n)
 	return m.joinKV(from, from+n)
 }
 

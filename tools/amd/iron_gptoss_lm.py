@@ -20,6 +20,8 @@ def bonsaiai_arguments(ap, name: str) -> None:
                          "experts.bin and copied into a place when chosen (bonsaiai's pool.go): GPTOSS_EXPERT_PLACES")
     ap.add_argument("--host-route", action="store_true",
                     help="the decode step's routing on the host (always for 128 experts): GPTOSS_HOST_ROUTE")
+    ap.add_argument("--host-attn", action="store_true",
+                    help="the decode step's full layers' attention on the host, in float32: GPTOSS_HOST_ATTN")
 
 
 def bonsaiai_model(a, name: str):
@@ -31,6 +33,8 @@ def bonsaiai_model(a, name: str):
         os.environ["GPTOSS_EXPERT_PLACES"] = str(a.expert_places)
     if a.host_route:
         os.environ["GPTOSS_HOST_ROUTE"] = "1"
+    if a.host_attn:
+        os.environ["GPTOSS_HOST_ATTN"] = "1"
     import iron_gptoss
 
     # the experts are mx4 (the checkpoint's MXFP4)
