@@ -12,6 +12,10 @@ import (
 var (
 	// ErrContext is the error of a prompt that does not fit in the context.
 	ErrContext = errors.New("chat: the prompt does not fit in the context")
+	// ErrState is the error of a step whose logits are not numbers (NaN or infinite): the
+	// sequence's state is lost, the session starts over, and the request asked again reads its
+	// prompt anew (FastFlowLM's Qwen3.5 overlays, now and then after a check of drafts, 2026-12-16).
+	ErrState = errors.New("chat: the model's state was lost (logits that are not numbers)")
 	// ErrImage is the error of an image or a clip the model cannot read.
 	ErrImage = errors.New("chat: media")
 	// ErrTooLong is returned for a text over MaxTokens when it is not to be truncated.

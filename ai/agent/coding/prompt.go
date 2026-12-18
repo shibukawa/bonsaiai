@@ -67,6 +67,11 @@ func Prompt(cfg Config, tools []*Tool) string {
 	} else {
 		sb.WriteString("- When the results answer the question, stop calling tools and answer, in the language of the question.")
 	}
+	for _, r := range cfg.Rules {
+		if r = strings.TrimSpace(r); r != "" {
+			sb.WriteString("\n- " + r)
+		}
+	}
 	if s := strings.TrimSpace(cfg.Instructions); s != "" {
 		if r := []rune(s); len(r) > MaxInstructions {
 			s = string(r[:MaxInstructions]) + "\n[...]"

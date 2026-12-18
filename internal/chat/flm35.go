@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/chatwire"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
@@ -41,7 +43,8 @@ type flmSession struct {
 	drafterFailed error
 	// media: the model reads images' and clips' rows for their negative ids (ggml's graphs with
 	// encoders, loadGGMLEncoders)
-	media bool
+	media     bool
+	badChecks int // checks dropped for logits that are not numbers
 }
 
 // flmLM is a dense Qwen3.5 on AMD FastFlowLM's overlays (flmdec's F35).
@@ -189,37 +192,23 @@ func (s *flmSession) SpeculateTokens(toks []int32, accept func(row func(i int) [
 	}
 	ctx := context.Background()
 	if len(toks) > 1 && len(toks) <= s.m.CheckRows() && s.m.CanCheck() && s.m.Pos()+s.m.CheckRows() <= s.context {
-		t0 := time.Now()
-		if err := s.m.Check(ctx, toks); err != nil {
-			return nil, 0, err
+		logits, kept, ok, err := s.checkTokens(ctx, toks, accept)
+		if err != nil || ok {
+			return logits, kept, err
 		}
-		rows := make([][]float32, len(toks))
-		row := func(i int) []float32 {
-			if rows[i] == nil {
-				rows[i] = s.m.CheckRow(i)
-			}
-			return rows[i]
-		}
-		kept := accept(row)
-		if kept < 1 || kept > len(toks) {
-			return nil, 0, fmt.Errorf("chat: %d rows kept of %d checked", kept, len(toks))
-		}
-		if err := s.m.Commit(kept); err != nil {
-			return nil, 0, err
-		}
-		s.check = time.Since(t0)
-		if s.drafted {
-			s.drafted = false
-			s.judge(kept)
-		}
-		return row(kept - 1), kept, nil
+		// the check's rows were not numbers: the tokens run as decode steps below
 	}
+	s.drafted = false
 	var rows [][]float32
 	var err error
 	row := func(i int) []float32 {
 		for len(rows) <= i && err == nil {
 			var l []float32
 			if l, err = s.m.Step(ctx, toks[len(rows)]); err == nil {
+				if notNumbers(l) {
+					err = fmt.Errorf("%w at position %d", chatwire.ErrState, s.m.Pos())
+					break
+				}
 				rows = append(rows, l)
 			}
 		}
@@ -236,6 +225,47 @@ func (s *flmSession) SpeculateTokens(toks []int32, accept func(row func(i int) [
 		return nil, 0, fmt.Errorf("chat: %d rows kept of %d run", kept, len(rows))
 	}
 	return rows[kept-1], kept, nil
+}
+
+// checkTokens checks toks in one pass of the verify overlay (F35.Check) and commits the rows
+// accept keeps. ok is false, and nothing committed, when a row of the check is not numbers: NaN
+// rows came now and then after checks of drafts (2026-12-16) and, kept, made every later token
+// "!"; the caller runs the tokens as decode steps instead.
+func (s *flmSession) checkTokens(ctx context.Context, toks []int32, accept func(row func(i int) []float32) int) (logits []float32, kept int, ok bool, err error) {
+	t0 := time.Now()
+	if err := s.m.Check(ctx, toks); err != nil {
+		return nil, 0, false, err
+	}
+	rows := make([][]float32, len(toks))
+	row := func(i int) []float32 {
+		if rows[i] == nil {
+			rows[i] = s.m.CheckRow(i)
+		}
+		return rows[i]
+	}
+	for i := range toks {
+		if notNumbers(row(i)) {
+			s.badChecks++
+			fmt.Fprintf(os.Stderr, "chat: a check of drafts at %d gave logits that are not numbers (row %d); the tokens run as decode steps\n", s.m.Pos(), i)
+			if d, ok := s.m.(interface{ Discard() error }); ok { // F35's (ggml's models have no checks' rows to drop)
+				return nil, 0, false, d.Discard()
+			}
+			return nil, 0, false, nil
+		}
+	}
+	kept = accept(row)
+	if kept < 1 || kept > len(toks) {
+		return nil, 0, false, fmt.Errorf("chat: %d rows kept of %d checked", kept, len(toks))
+	}
+	if err := s.m.Commit(kept); err != nil {
+		return nil, 0, false, err
+	}
+	s.check = time.Since(t0)
+	if s.drafted {
+		s.drafted = false
+		s.judge(kept)
+	}
+	return row(kept - 1), kept, true, nil
 }
 
 // The drafter's gate: a check of its drafts costs about two decode steps (a block on the draft
@@ -356,7 +386,21 @@ func (s *flmSession) StepTokens(toks []int32) ([]float32, error) {
 			s.pass = d
 		}
 	}
+	if err == nil && notNumbers(logits) {
+		// the state is lost: the engine resets the session on the error
+		err = fmt.Errorf("%w at position %d", chatwire.ErrState, s.m.Pos())
+	}
 	return logits, err
+}
+
+// notNumbers reports whether logits hold a NaN or an infinity.
+func notNumbers(logits []float32) bool {
+	for _, x := range logits {
+		if x != x || x > math.MaxFloat32 || x < -math.MaxFloat32 {
+			return true
+		}
+	}
+	return false
 }
 
 // flmModel is what the engine closes of the overlays' model.

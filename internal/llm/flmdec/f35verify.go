@@ -409,26 +409,16 @@ func (m *F35) Commit(n int) error {
 	}
 	t0 := time.Now()
 	s, a := m.S, v.a
-	dk := s.KVHeads * s.DH * 2 // bytes of a key row
+	if n < f35VL {
+		if err := m.clearRows(m.pos+n, m.pos+f35VL); err != nil {
+			return err
+		}
+	}
 	var lins []int
 	for i, ly := range m.lay {
-		if ly.attn {
-			if n < f35VL {
-				kb := ly.state.Bytes()
-				vOff := s.MaxL * dk
-				from, to := (m.pos+n)*dk, (m.pos+f35VL)*dk
-				clear(kb[from:to])
-				clear(kb[vOff+from : vOff+to])
-				if err := ly.state.SyncToDevice(from, to-from); err != nil {
-					return err
-				}
-				if err := ly.state.SyncToDevice(vOff+from, to-from); err != nil {
-					return err
-				}
-			}
-			continue
+		if !ly.attn {
+			lins = append(lins, i)
 		}
-		lins = append(lins, i)
 	}
 	if err := m.commitTaps(m.pos, n); err != nil {
 		return err
@@ -494,6 +484,41 @@ func (m *F35) Commit(n int) error {
 	v.Prof.Read += t2.Sub(t1)
 	v.Prof.Replay += t3.Sub(t2)
 	v.Prof.Commit += time.Since(t0)
+	return nil
+}
+
+// Discard drops the last check: the sequence stays where it was, and the attention layers' rows
+// the check wrote are zeroed (as Commit zeroes those past the rows it keeps: the verify
+// attention reads whole chunks of rows).
+func (m *F35) Discard() error {
+	v := m.ver
+	if v == nil || v.n == 0 || v.pos != m.pos {
+		return errors.New("flmdec: no check to discard")
+	}
+	v.n = 0
+	return m.clearRows(m.pos, m.pos+f35VL)
+}
+
+// clearRows zeroes the attention layers' keys and values of positions from to to, on the device.
+func (m *F35) clearRows(from, to int) error {
+	s := m.S
+	dk := s.KVHeads * s.DH * 2 // bytes of a key row
+	vOff := s.MaxL * dk
+	from, to = from*dk, min(to, s.MaxL)*dk
+	for _, ly := range m.lay {
+		if !ly.attn {
+			continue
+		}
+		kb := ly.state.Bytes()
+		clear(kb[from:to])
+		clear(kb[vOff+from : vOff+to])
+		if err := ly.state.SyncToDevice(from, to-from); err != nil {
+			return err
+		}
+		if err := ly.state.SyncToDevice(vOff+from, to-from); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -73,3 +73,16 @@ func TestPrompt(t *testing.T) {
 		t.Errorf("custom opening:\n%s", p)
 	}
 }
+
+// Config.Rules (a model's own) follow the agent's rules.
+func TestPromptRules(t *testing.T) {
+	s, err := New(&script{}, Config{Dir: t.TempDir(), Rules: []string{"Put code only in write calls.", " "}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.System()
+	i, j := strings.Index(p, "Say that it works only if you saw it work."), strings.Index(p, "\n- Put code only in write calls.")
+	if i < 0 || j < i || strings.Count(p, "\n- \n") > 0 {
+		t.Errorf("the rules are not after the agent's:\n%s", p)
+	}
+}

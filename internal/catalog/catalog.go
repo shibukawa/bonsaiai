@@ -79,6 +79,25 @@ type Sampling struct {
 	Repetition  *float64 `yaml:"repetition" json:"repetition,omitempty"`
 }
 
+// Agent is how a coding agent (bonsaiai-agent) runs the model when its flags do not say
+// (models.yaml's agent): each field given replaces the agent's default, and a file over another
+// changes the fields it gives. A small model fails a task in its own way (Gemma 4 E2B writes its
+// code in the answer and is cut short, gpt-oss thinks past the default budget), so the rules and
+// the lengths that help one are its own.
+type Agent struct {
+	// System replaces the opening of the agent's system prompt (bonsaiai-agent --system).
+	System *string `yaml:"system" json:"system,omitempty"`
+	// Rules are lines added to the rules of the agent's system prompt, after its own.
+	Rules *[]string `yaml:"rules" json:"rules,omitempty"`
+	// Think is whether the model thinks before it answers in the agent (--think, --no-think).
+	Think *bool `yaml:"think" json:"think,omitempty"`
+	// ThinkBudget is the most tokens of its thinking (--think-budget), MaxTokens of an answer
+	// (-n), Steps the most rounds of a task (--steps).
+	ThinkBudget *int `yaml:"think_budget" json:"think_budget,omitempty"`
+	MaxTokens   *int `yaml:"max_tokens" json:"max_tokens,omitempty"`
+	Steps       *int `yaml:"steps" json:"steps,omitempty"`
+}
+
 // Over is base with the fields s gives in place of its own: temperature, top k, top p and the
 // repetition penalty. A nil s is base.
 func (s *Sampling) Over(temperature float64, topK int, topP, repetition float64) (float64, int, float64, float64) {
@@ -144,6 +163,9 @@ type Model struct {
 	// Sampling is the model's own sampling for the requests that do not say (nil: the
 	// default's; gpt-oss's thinking goes round in circles at the default's temperature of 0.1).
 	Sampling *Sampling
+	// Agent is how bonsaiai-agent runs the model when its flags do not say (nil: the agent's
+	// defaults).
+	Agent *Agent
 	// Device is where the model runs by the vendor of the machine's NPU (Vendors: "amd",
 	// "apple", "intel"), Devices: "npu" or "cpu"; a vendor it leaves out runs it on the NPU
 	// (DeviceFor).

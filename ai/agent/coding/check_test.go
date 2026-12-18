@@ -293,3 +293,38 @@ func TestDetectCheck(t *testing.T) {
 		}
 	}
 }
+
+// A task that ends without a change, while the check fails, runs the check once and is sent back
+// (a model that says the work is done without touching the code); a passing check ends it.
+func TestCheckAtEnd(t *testing.T) {
+	dir := checkDir(t)
+	const check = "grep -q good f.txt"
+	m := &script{answers: []text.Answer{
+		said("done"),
+		calls(call("read", map[string]any{"path": "f.txt"})),
+		editF("bad", "good"),
+		said("fixed"),
+	}}
+	s, err := New(m, Config{Dir: dir, Check: check})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Run(context.Background(), "make f.txt good", Events{})
+	if err != nil || got != "fixed" {
+		t.Fatalf("Run = %q, %v", got, err)
+	}
+	if len(m.seen) != 4 || !strings.Contains(m.seen[1][len(m.seen[1])-1].Text, "still fails") {
+		t.Errorf("the answer was not sent back with the check: %d requests", len(m.seen))
+	}
+
+	// the check passes: the answer ends the task at once
+	dir = checkDir(t)
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("good\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m = &script{answers: []text.Answer{said("nothing to do")}}
+	s, _ = New(m, Config{Dir: dir, Check: check})
+	if got, err := s.Run(context.Background(), "make f.txt good", Events{}); err != nil || got != "nothing to do" || len(m.seen) != 1 {
+		t.Errorf("Run = %q, %v after %d requests", got, err, len(m.seen))
+	}
+}

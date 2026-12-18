@@ -239,6 +239,9 @@ type modelEntry struct {
 	NoThink *bool              `yaml:"no_think"`
 	// Sampling is the model's own sampling for the requests that do not say (catalog.Sampling).
 	Sampling *catalog.Sampling `yaml:"sampling"`
+	// Agent is how bonsaiai-agent runs the model when its flags do not say (catalog.Agent); a
+	// file over another changes the fields it gives.
+	Agent *catalog.Agent `yaml:"agent"`
 	// Device is where the model runs by the vendor of the machine's NPU (amd: cpu); a file
 	// over another changes the vendors it names and keeps the others.
 	Device *map[string]string `yaml:"device"`
@@ -683,6 +686,11 @@ func merge(dst, src *modelEntry) {
 		maps.Copy(m, *src.Chips)
 		defer func() { dst.Chips = &m }()
 	}
+	if src.Agent != nil && dst.Agent != nil {
+		a := *dst.Agent
+		mergeFields(reflect.ValueOf(&a).Elem(), reflect.ValueOf(src.Agent).Elem())
+		defer func() { dst.Agent = &a }()
+	}
 	mergeFields(reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem())
 }
 
@@ -895,7 +903,7 @@ func (t *table) resolve(name string, seen []string) (*modelEntry, error) {
 		out.Variants = &vs
 	}
 	merge(&out, &modelEntry{Family: e.Family, Tag: e.Tag, Kind: e.Kind, From: e.From, Arch: e.Arch, Machine: e.Machine,
-		Memory: e.Memory, Bytes: e.Bytes, Features: e.Features, NoThink: e.NoThink, Sampling: e.Sampling, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, Files: e.Files, With: e.With,
+		Memory: e.Memory, Bytes: e.Bytes, Features: e.Features, NoThink: e.NoThink, Sampling: e.Sampling, Agent: e.Agent, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, Files: e.Files, With: e.With,
 		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, Chips: e.Chips, NotOn: e.NotOn,
 		Settings: e.Settings, Programs: e.Programs})
 	return &out, nil
@@ -1018,6 +1026,7 @@ func toModel(name string, e *modelEntry) (Model, error) {
 		m.NoThink = *e.NoThink
 	}
 	m.Sampling = e.Sampling
+	m.Agent = e.Agent
 	if e.Features != nil {
 		for _, f := range *e.Features {
 			if !slices.ContainsFunc(Features, func(k struct{ Name, About string }) bool { return k.Name == f }) {

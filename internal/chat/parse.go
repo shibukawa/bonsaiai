@@ -26,6 +26,19 @@ var (
 
 const callTag = "<tool_call>"
 
+// closeAtCall closes a thinking that never closed before its first whole tool call, in a final
+// text: a call is not thought, and what came before it stays the reasoning. Qwen3.5's, and
+// LFM3-1.7B's as a coding agent (2026-12-18: "Let me start by exploring...<tool_call>..." with
+// no </think> was all thinking, no call came back, and the task ended at its first request).
+func closeAtCall(text string, thinking, final bool) string {
+	if final && thinking && !strings.Contains(text, "</think>") {
+		if i := strings.Index(text, callTag); i >= 0 && callRe.MatchString(text[i:]) {
+			return text[:i] + "</think>\n\n" + text[i:]
+		}
+	}
+	return text
+}
+
 // Parse takes apart the text generated after a prompt from Render (with the special tokens).
 // thinking says that the prompt ended inside <think>. Unless final, the text may be cut
 // anywhere: a tool call that has not ended yet is not in ToolCalls, and Content leaves out a

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/alecthomas/kong"
 	"os"
 	"path/filepath"
 
@@ -38,7 +39,8 @@ type AcpCmd struct {
 }
 
 // Run loads the model and answers the editor until it closes the pipes.
-func (c *AcpCmd) Run(ctx context.Context) error {
+func (c *AcpCmd) Run(ctx context.Context, kctx *kong.Context) error {
+	c.typed = typedFlags(kctx)
 	if err := c.check(); err != nil {
 		return err
 	}

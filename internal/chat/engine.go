@@ -154,6 +154,8 @@ type Engine struct {
 	// ModelSampling is the model's own sampling for the requests that do not say
 	// (Model.Sampling), over the caller's default (SamplingOver).
 	ModelSampling *catalog.Sampling
+	// ModelAgent is how bonsaiai-agent runs the model when its flags do not say (Model.Agent).
+	ModelAgent *catalog.Agent
 
 	// turnStart is the token that starts a turn of the chat format, where prefill also marks the
 	// sequence when markTurns (a model whose recurrent states go back only to a mark: the next

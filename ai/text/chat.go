@@ -272,6 +272,7 @@ type chatterImpl interface {
 	Features() []string
 	Thinks() bool
 	Sampling() Sampling
+	Agent() AgentSettings
 	Translates() bool
 	Context() int
 	Images() bool
@@ -300,6 +301,26 @@ func (c *Chatter) Thinks() bool { return airpc.ProxyValue(c.p, "Thinks", chatter
 // what the model's definition gives in its place (models.yaml's sampling: gpt-oss's).
 func (c *Chatter) Sampling() Sampling {
 	return airpc.ProxyValue(c.p, "Sampling", chatterImpl.Sampling)
+}
+
+// AgentSettings are how a coding agent (bonsaiai-agent, ai/agent/coding) runs the model when its
+// own flags do not say, from the model's definition (models.yaml's agent): the zero value of a
+// field leaves the agent's default.
+type AgentSettings struct {
+	// System replaces the opening of the agent's system prompt; Rules are lines added to its rules.
+	System string
+	Rules  []string
+	// Think is whether the model thinks first (nil: the model's own default, Thinks).
+	Think *bool
+	// ThinkBudget is the most tokens of the thinking, MaxTokens of an answer, Steps the most
+	// rounds of a task.
+	ThinkBudget, MaxTokens, Steps int
+}
+
+// Agent is how a coding agent runs the model when its own flags do not say: what the model's
+// definition gives (models.yaml's agent), the zero value where it gives nothing.
+func (c *Chatter) Agent() AgentSettings {
+	return airpc.ProxyValue(c.p, "Agent", chatterImpl.Agent)
 }
 
 // Translates reports whether the model is a translation model (ChatOptions.Translation).
@@ -381,6 +402,10 @@ var ErrMedia = chatwire.ErrImage
 // ErrContext is returned for a prompt that does not fit in the model's context.
 var ErrContext = chatwire.ErrContext
 
+// ErrState is returned when the model's state went bad in a request (logits that are not
+// numbers): the model starts over, and the same request asked again reads its prompt anew.
+var ErrState = chatwire.ErrState
+
 func init() {
 	airole.Register(chatRole)
 	bridge.Roles[chatRole.Name] = chatRole
@@ -388,5 +413,6 @@ func init() {
 	// what the callers of a model in bonsaiaid check for (errors.Is, errors.As)
 	airpc.RegisterError("text.ErrMedia", ErrMedia)
 	airpc.RegisterError("text.ErrContext", ErrContext)
+	airpc.RegisterError("text.ErrState", ErrState)
 	airpc.RegisterErrorType[*FormatError]("text.FormatError")
 }

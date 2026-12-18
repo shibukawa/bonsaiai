@@ -43,6 +43,10 @@ type Model interface {
 
 // Config says how the agent works.
 type Config struct {
+	// alias is where the model put the working directory (/root/mahjong, its training's project
+	// root): learned from a path of a file here under it (foreignRoot), then taken for this
+	// directory in new files' paths and in commands
+	alias string
 	// Dir is the working directory: paths are relative to it, commands run in it, and files
 	// outside it are not written. Default: the process's.
 	Dir string
@@ -68,6 +72,9 @@ type Config struct {
 	System string
 	// Instructions are the project's (AGENTS.md), appended to the system prompt.
 	Instructions string
+	// Rules are lines added to the rules of the system prompt, after the tools' and the agent's
+	// own: a model's (its definition's agent rules), for the ways it fails a task.
+	Rules []string
 	// Think lets the model think before each answer; KeepThinking keeps the thinking of earlier
 	// rounds of a task in the conversation (it costs context).
 	Think, KeepThinking bool
@@ -226,6 +233,35 @@ var (
 	ErrCheck = errors.New("coding: the check still fails")
 )
 
+// maxLost is how many requests of a task are asked again after the model lost its state
+// (text.ErrState).
+const maxLost = 2
+
+// afterCut asks for the next step when the model answered without a call right after its
+// thinking was cut (ThinkBudget).
+const afterCut = "Your thinking was cut short. If the task is not done, call a tool now for the next step (put code only in write and edit calls). If it is done, answer with a short summary."
+
+// wellFormed is the calls as the conversation keeps them: a call whose arguments are not a JSON
+// object keeps {} (the result of its call says why), since the next prompt renders the calls'
+// arguments again and a model's broken JSON (gpt-oss-20b: a newline inside a string) would end
+// the task.
+func wellFormed(tcs []text.ToolCall) []text.ToolCall {
+	var out []text.ToolCall
+	for i, tc := range tcs {
+		var args map[string]any
+		if a := strings.TrimSpace(tc.Arguments); a != "" && a != "null" && json.Unmarshal([]byte(a), &args) != nil {
+			if out == nil {
+				out = slices.Clone(tcs)
+			}
+			out[i].Arguments = "{}"
+		}
+	}
+	if out == nil {
+		return tcs
+	}
+	return out
+}
+
 // nudge is the result of a call the model just made, the second time.
 const nudge = "Same call as the one before; the result would be the same. If the task is done, answer without calling a tool."
 
@@ -373,11 +409,22 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 		s.check = ""
 	}
 	sentBack := false // an answer while the check failed has been sent back
+	checked := false  // the check has run in this task
+	nudged := false   // an answer right after a cut thinking has been sent back
+	lost := 0         // requests asked again after the model lost its state
 	for range s.cfg.Steps {
 		if err := s.fit(ctx); err != nil {
 			return "", err
 		}
 		c, err := s.complete(ctx, s.decls, ev)
+		if err != nil && errors.Is(err, text.ErrState) && lost < maxLost && ctx.Err() == nil {
+			// the model started over (its logits were not numbers): the same request again
+			lost++
+			if ev.Note != nil {
+				ev.Note("the model lost its state; the request is asked again")
+			}
+			continue
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				s.msgs = s.msgs[:start]
@@ -400,7 +447,20 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 				continue
 			}
 		}
-		msg := text.Message{Role: "assistant", Text: c.Text, ToolCalls: c.ToolCalls}
+		if len(c.ToolCalls) == 0 {
+			// calls written in the answer's text in another model's format (toolfix.go): run,
+			// not taken for the answer that ends the task
+			if calls, rest := textCalls(c.Text); len(calls) > 0 {
+				for i := range calls {
+					calls[i].ID = fmt.Sprintf("text_call_%d_%d", len(s.msgs), i)
+				}
+				c.ToolCalls, c.Text = calls, rest
+				if ev.Note != nil {
+					ev.Note(fmt.Sprintf("%d tool calls written as text in the answer; run as calls", len(calls)))
+				}
+			}
+		}
+		msg := text.Message{Role: "assistant", Text: c.Text, ToolCalls: wellFormed(c.ToolCalls)}
 		if s.cfg.KeepThinking {
 			msg.Reasoning = c.Reasoning
 		}
@@ -413,6 +473,31 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 		if len(c.ToolCalls) == 0 {
 			if c.Finish == "length" {
 				return c.Text, ErrCut
+			}
+			if c.Stats.ThinkCut && !nudged {
+				// its thinking was cut where it meant to call a tool (gpt-oss-20b, Gemma 4
+				// E2B): the answer that follows says what it would do, and the task ended there
+				nudged = true
+				if ev.Note != nil {
+					ev.Note("an answer right after the thinking was cut; sent back")
+				}
+				s.msgs = append(s.msgs, text.Message{Role: "user", Text: afterCut})
+				prev = ""
+				continue
+			}
+			if s.check != "" && !checked && s.failed == "" && ctx.Err() == nil {
+				// no change ran the check: a task that ends without one (an answer that the
+				// work is done, the code not touched) is checked once before it ends
+				checked = true
+				if out := s.runCheck(ctx, ev); s.failed != "" && !sentBack {
+					sentBack = true
+					if ev.Note != nil {
+						ev.Note("the check fails at the end of the task; the answer is sent back")
+					}
+					s.msgs = append(s.msgs, text.Message{Role: "user", Text: out + "\n\n" + fmt.Sprintf(stillFails, s.check)})
+					prev = ""
+					continue
+				}
 			}
 			if s.failed != "" && !sentBack {
 				// a small model says that its change works without reading the check's result.
@@ -457,6 +542,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 		}
 		if s.change && s.check != "" && ctx.Err() == nil {
 			s.msgs[len(s.msgs)-1].Text += "\n\n" + s.runCheck(ctx, ev)
+			checked = true
 		}
 		if same >= 2 {
 			return s.close(ctx, ev, closing, ErrLoop)
@@ -585,6 +671,10 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string 
 		}
 		return fmt.Sprintf("There is no tool %q. The tools are %s.", tc.Name, strings.Join(names, ", "))
 	}
+	normalizeArgs(t.Name, args)
+	if msg := missingArgs(t, args); msg != "" { // how to call it again, not "command is required."
+		return msg
+	}
 	s.calls++
 	c := Call{ID: fmt.Sprintf("call_%d", s.calls), Name: t.Name, What: t.Describe(args), Args: args, Writes: t.Writes}
 	if p := str(args, "path"); p != "" {
@@ -614,7 +704,10 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string 
 // the answer: each becomes its first line and a count of the rest, the oldest first, the
 // latest Keep untouched. A conversation that does not fit even so is an error (text.ErrContext).
 func (s *Session) fit(ctx context.Context) error {
-	limit := s.m.Context() - s.cfg.Reserve
+	// the answer's room is at most half the context: a long answer limit (a model's agent
+	// max_tokens) must not leave a small context's conversation no room (gpt-oss-20b: 6144 of
+	// 8192 left 2048)
+	limit := s.m.Context() - min(s.cfg.Reserve, s.m.Context()/2)
 	n, err := s.Count(ctx)
 	if err != nil || n <= limit {
 		return err
