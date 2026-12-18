@@ -1,0 +1,225 @@
+#include "textflag.h"
+
+// func gptossScoresBF16(q *uint16, k *uint16, out *float32, stride int)
+// out[h*stride+t] = sum_d q[h][d] * k[t][d] for 8 heads (q: 8 rows of 64 bf16) and a block of
+// 16 positions (k: 32 pairs of dims of 16 positions' 2 bf16, [D/2][16][2]); out: 8 rows of 16
+// floats, stride floats apart. VDPBF16PS (AVX512_BF16; Go's assembler has no name for it: its bytes) adds a pair's
+// two products a lane.
+TEXT ·gptossScoresBF16(SB), NOSPLIT, $0-32
+	MOVQ q+0(FP), SI
+	MOVQ k+8(FP), DI
+	MOVQ out+16(FP), DX
+	MOVQ stride+24(FP), R9
+	SHLQ $2, R9
+	LEAQ 512(SI), R8
+	VPXORD Z0, Z0, Z0
+	VPXORD Z1, Z1, Z1
+	VPXORD Z2, Z2, Z2
+	VPXORD Z3, Z3, Z3
+	VPXORD Z4, Z4, Z4
+	VPXORD Z5, Z5, Z5
+	VPXORD Z6, Z6, Z6
+	VPXORD Z7, Z7, Z7
+	MOVQ $32, CX
+scores:
+	VMOVDQU32 (DI), Z8
+	BYTE $0x62; BYTE $0xF2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x46; BYTE $0x00 // VDPBF16PS.BCST 0(SI), Z8, Z0
+	BYTE $0x62; BYTE $0xF2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x4E; BYTE $0x20 // VDPBF16PS.BCST 128(SI), Z8, Z1
+	BYTE $0x62; BYTE $0xF2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x56; BYTE $0x40 // VDPBF16PS.BCST 256(SI), Z8, Z2
+	BYTE $0x62; BYTE $0xF2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x5E; BYTE $0x60 // VDPBF16PS.BCST 384(SI), Z8, Z3
+	BYTE $0x62; BYTE $0xD2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x60; BYTE $0x00 // VDPBF16PS.BCST 0(R8), Z8, Z4
+	BYTE $0x62; BYTE $0xD2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x68; BYTE $0x20 // VDPBF16PS.BCST 128(R8), Z8, Z5
+	BYTE $0x62; BYTE $0xD2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x70; BYTE $0x40 // VDPBF16PS.BCST 256(R8), Z8, Z6
+	BYTE $0x62; BYTE $0xD2; BYTE $0x3E; BYTE $0x58; BYTE $0x52; BYTE $0x78; BYTE $0x60 // VDPBF16PS.BCST 384(R8), Z8, Z7
+	ADDQ $64, DI
+	ADDQ $4, SI
+	ADDQ $4, R8
+	DECQ CX
+	JNZ scores
+	VMOVUPS Z0, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z1, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z2, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z3, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z4, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z5, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z6, (DX)
+	ADDQ R9, DX
+	VMOVUPS Z7, (DX)
+	VZEROUPPER
+	RET
+
+// func gptossValuesI8(acc *float32, w *float32, v *int8, n int, stride int)
+// acc[h][d] += sum_p w[h*stride+p] * v[p][d] for 4 heads (acc: 4 rows of 64 floats; w: the heads'
+// weights, stride floats apart) over n positions of v (rows of 64 int8).
+TEXT ·gptossValuesI8(SB), NOSPLIT, $0-40
+	MOVQ acc+0(FP), DX
+	MOVQ w+8(FP), SI
+	MOVQ v+16(FP), DI
+	MOVQ n+24(FP), CX
+	MOVQ stride+32(FP), R8
+	SHLQ $2, R8
+	VMOVUPS 0(DX), Z0
+	VMOVUPS 64(DX), Z1
+	VMOVUPS 128(DX), Z2
+	VMOVUPS 192(DX), Z3
+	VMOVUPS 256(DX), Z4
+	VMOVUPS 320(DX), Z5
+	VMOVUPS 384(DX), Z6
+	VMOVUPS 448(DX), Z7
+	VMOVUPS 512(DX), Z8
+	VMOVUPS 576(DX), Z9
+	VMOVUPS 640(DX), Z10
+	VMOVUPS 704(DX), Z11
+	VMOVUPS 768(DX), Z12
+	VMOVUPS 832(DX), Z13
+	VMOVUPS 896(DX), Z14
+	VMOVUPS 960(DX), Z15
+	LEAQ (SI)(R8*1), R9
+	LEAQ (R9)(R8*1), R10
+	LEAQ (R10)(R8*1), R11
+	TESTQ CX, CX
+	JZ done
+values:
+	VPMOVSXBD 0(DI), Z16
+	VPMOVSXBD 16(DI), Z17
+	VPMOVSXBD 32(DI), Z18
+	VPMOVSXBD 48(DI), Z19
+	VCVTDQ2PS Z16, Z16
+	VCVTDQ2PS Z17, Z17
+	VCVTDQ2PS Z18, Z18
+	VCVTDQ2PS Z19, Z19
+	VBROADCASTSS (SI), Z20
+	VBROADCASTSS (R9), Z21
+	VBROADCASTSS (R10), Z22
+	VBROADCASTSS (R11), Z23
+	VFMADD231PS Z16, Z20, Z0
+	VFMADD231PS Z17, Z20, Z1
+	VFMADD231PS Z18, Z20, Z2
+	VFMADD231PS Z19, Z20, Z3
+	VFMADD231PS Z16, Z21, Z4
+	VFMADD231PS Z17, Z21, Z5
+	VFMADD231PS Z18, Z21, Z6
+	VFMADD231PS Z19, Z21, Z7
+	VFMADD231PS Z16, Z22, Z8
+	VFMADD231PS Z17, Z22, Z9
+	VFMADD231PS Z18, Z22, Z10
+	VFMADD231PS Z19, Z22, Z11
+	VFMADD231PS Z16, Z23, Z12
+	VFMADD231PS Z17, Z23, Z13
+	VFMADD231PS Z18, Z23, Z14
+	VFMADD231PS Z19, Z23, Z15
+	ADDQ $64, DI
+	ADDQ $4, SI
+	ADDQ $4, R9
+	ADDQ $4, R10
+	ADDQ $4, R11
+	DECQ CX
+	JNZ values
+done:
+	VMOVUPS Z0, 0(DX)
+	VMOVUPS Z1, 64(DX)
+	VMOVUPS Z2, 128(DX)
+	VMOVUPS Z3, 192(DX)
+	VMOVUPS Z4, 256(DX)
+	VMOVUPS Z5, 320(DX)
+	VMOVUPS Z6, 384(DX)
+	VMOVUPS Z7, 448(DX)
+	VMOVUPS Z8, 512(DX)
+	VMOVUPS Z9, 576(DX)
+	VMOVUPS Z10, 640(DX)
+	VMOVUPS Z11, 704(DX)
+	VMOVUPS Z12, 768(DX)
+	VMOVUPS Z13, 832(DX)
+	VMOVUPS Z14, 896(DX)
+	VMOVUPS Z15, 960(DX)
+	VZEROUPPER
+	RET
+
+// func gptossMax(w *float32, n int) float32
+// The largest of w's n floats (n a multiple of 16, more than 0).
+TEXT ·gptossMax(SB), NOSPLIT, $0-20
+	MOVQ w+0(FP), SI
+	MOVQ n+8(FP), CX
+	SHRQ $4, CX
+	VMOVUPS (SI), Z0
+	ADDQ $64, SI
+	DECQ CX
+	JZ maxdone
+maxloop:
+	VMAXPS (SI), Z0, Z0
+	ADDQ $64, SI
+	DECQ CX
+	JNZ maxloop
+maxdone:
+	VEXTRACTF32X8 $1, Z0, Y1
+	VMAXPS Y1, Y0, Y0
+	VEXTRACTF128 $1, Y0, X1
+	VMAXPS X1, X0, X0
+	VPERMILPS $0x4E, X0, X1
+	VMAXPS X1, X0, X0
+	VPERMILPS $0xB1, X0, X1
+	VMAXPS X1, X0, X0
+	MOVSS X0, ret+16(FP)
+	VZEROUPPER
+	RET
+
+// func gptossShift(w *float32, n int, m float32)
+// w[i] = max(w[i]-m, -80) for n floats (n a multiple of 16).
+TEXT ·gptossShift(SB), NOSPLIT, $0-20
+	MOVQ w+0(FP), SI
+	MOVQ n+8(FP), CX
+	SHRQ $4, CX
+	VBROADCASTSS m+16(FP), Z1
+	MOVL $0xc2a00000, AX // -80
+	VPBROADCASTD AX, Z2
+	TESTQ CX, CX
+	JZ shiftdone
+shiftloop:
+	VMOVUPS (SI), Z0
+	VSUBPS Z1, Z0, Z0
+	VMAXPS Z2, Z0, Z0
+	VMOVUPS Z0, (SI)
+	ADDQ $64, SI
+	DECQ CX
+	JNZ shiftloop
+shiftdone:
+	VZEROUPPER
+	RET
+
+// func gptossSumScale(w, vs *float32, n int) float32
+// The sum of w's n floats (n a multiple of 16), w[i] *= vs[i] after.
+TEXT ·gptossSumScale(SB), NOSPLIT, $0-28
+	MOVQ w+0(FP), SI
+	MOVQ vs+8(FP), DI
+	MOVQ n+16(FP), CX
+	SHRQ $4, CX
+	VPXORD Z0, Z0, Z0
+	TESTQ CX, CX
+	JZ sumdone
+sumloop:
+	VMOVUPS (SI), Z1
+	VADDPS Z1, Z0, Z0
+	VMULPS (DI), Z1, Z1
+	VMOVUPS Z1, (SI)
+	ADDQ $64, SI
+	ADDQ $64, DI
+	DECQ CX
+	JNZ sumloop
+sumdone:
+	VEXTRACTF32X8 $1, Z0, Y1
+	VADDPS Y1, Y0, Y0
+	VEXTRACTF128 $1, Y0, X1
+	VADDPS X1, X0, X0
+	VPERMILPS $0x4E, X0, X1
+	VADDPS X1, X0, X0
+	VPERMILPS $0xB1, X0, X1
+	VADDPS X1, X0, X0
+	MOVSS X0, ret+24(FP)
+	VZEROUPPER
+	RET

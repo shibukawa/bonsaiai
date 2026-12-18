@@ -94,6 +94,8 @@ type Model struct {
 	guess *nextGuess
 	// qsa is the sparse attention's groups' keys by layer and its buffers (qsa.go)
 	qsa        map[int]*qsaState
+	attn       *gptossAttnScratch      // gptoss_attn host steps' buffers (gptossattn.go)
+	win        map[int]*gptossWinStore // sliding layers' keys and values the host keeps, by layer (gptosswin.go)
 	qsaScratch qsaScratch
 	// the gdn host steps' convolution taps by layer (gdn.go), read once
 	gdnMu     sync.Mutex
@@ -503,6 +505,7 @@ func (m *Model) Close() error {
 	m.closeFLM()
 	m.closeHostTables()
 	m.closeContextRows()
+	m.closeGptoss()
 	if m.pool != nil {
 		m.waitGuesses()
 		if experts.DebugTime() {
@@ -780,6 +783,10 @@ func (m *Model) decodeHost(v *version, k int, values map[string]int64) error {
 			if err := m.gdnStep(v, h, int(values["position"])); err != nil {
 				return err
 			}
+		case "gptoss_attn":
+			if err := m.gptossAttnStep(v, h, int(values["position"])); err != nil {
+				return err
+			}
 		case "moe_route": // the experts' tables FastFlowLM's (q4kf): a prompt's MoE of 1 row
 			if err := m.decodeRoute(v, h, values); err != nil {
 				return err
@@ -1004,6 +1011,7 @@ func (v *version) closeRuns() []error {
 // Prompt runs tokens from position start in prompt chunks and returns the logits after the
 // last one. The cache holds the tokens before start.
 func (m *Model) Prompt(ctx context.Context, tokens []int32, start int) ([]float32, error) {
+	m.gptossAttnForget(start) // the prompt writes the caches' rows from start on
 	C := m.Manifest.Config.PrefillChunk
 	if len(tokens) == 0 || start+len(tokens) > m.Manifest.Config.MaxSeqLen {
 		return nil, fmt.Errorf("iron: %d tokens from %d do not fit the cache of %d", len(tokens), start, m.Manifest.Config.MaxSeqLen)
@@ -1237,6 +1245,14 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 				delete(routes, h.Layer)
 			case "qsa":
 				if err := m.qsaStep(v, h, start, rows); err != nil {
+					return nil, err
+				}
+			case "gptoss_prompt_attn":
+				if err := m.gptossPromptAttn(v, h, start, rows); err != nil {
+					return nil, err
+				}
+			case "gptoss_window":
+				if err := m.gptossWindow(v, h, start, rows); err != nil {
 					return nil, err
 				}
 			case "moe_gather_combine":

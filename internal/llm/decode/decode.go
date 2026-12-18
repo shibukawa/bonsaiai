@@ -115,16 +115,17 @@ type Attention struct {
 
 // Session is the state of one sequence.
 type Session struct {
-	progs   []step            // by tokens per step, shortest first
-	sinks   map[int][]float32 // the attention layers' sinks, by layer (noteSinks)
-	m       llm.Cached
-	kv      []kvCache
-	t       int // cache length
-	hidden  int
-	vocab   int
-	pos     int
-	lookups []llm.TokenInput // the model's inputs looked up per token besides x
-	last    []float32        // h after the last step, if the program outputs it
+	progs      []step            // by tokens per step, shortest first
+	sinks      map[int][]float32 // the attention layers' sinks, by layer (noteSinks)
+	gatherBack [][]float32       // gatherRows' workers' scratch
+	m          llm.Cached
+	kv         []kvCache
+	t          int // cache length
+	hidden     int
+	vocab      int
+	pos        int
+	lookups    []llm.TokenInput // the model's inputs looked up per token besides x
+	last       []float32        // h after the last step, if the program outputs it
 	// lastRows is h of each kept token of the last step, when the program outputs it per row
 	lastRows [][]float32
 	// lastTaps is the drafter's features (tap_K) of each kept token of the last step, when the

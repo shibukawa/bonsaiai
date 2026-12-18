@@ -105,8 +105,8 @@ type Config struct {
 	// (llm.ContextInputs: Qwen4's n-gram table), "" to find them by config.json (contextDir): a
 	// package's config.json (the Hexagon NPU's, qnnPrebuilt) is not beside the release
 	ContextDir string
-	// KV is the format a model split at its attention with an indexer (llm.Indexed) holds its
-	// long caches in on the host (decode.Session.SetKVFormat; models.yaml's kv), KVChunks for the
+	// KV is the format a model split at its attention (llm.Paged: Qwen4's, with an indexer, and
+	// gpt-oss's) holds its long caches in on the host (decode.Session.SetKVFormat; models.yaml's kv), KVChunks for the
 	// attention programs' chunks. BONSAIAI_DEV's kv=FORMAT overrides it.
 	KV decode.KVFormat
 	// Idle, when above zero, releases an IRON model's device memory after this long without a
@@ -751,8 +751,9 @@ func (t *tier) session(cm llm.Cached) (*decode.Session, error) {
 		}
 		s.SetIndexers(ix)
 	}
-	if _, ok := cm.(llm.Indexed); ok && t.kv != decode.KVChunks {
-		// a whole program's session takes it for the one split at its attention it moves to
+	if _, ok := cm.(llm.Paged); ok && t.kv != decode.KVChunks {
+		// a whole program's session takes it for the one split at its attention it moves to (an
+		// indexer's narrowing, Qwen4's, or every position, gpt-oss's)
 		if err := s.SetKVFormat(t.kv); err != nil {
 			s.Close()
 			return nil, err

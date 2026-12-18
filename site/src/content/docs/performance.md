@@ -117,7 +117,7 @@ Its form changes with the machine's memory, so the rows are split.
 |---|---|---|---|---|---|
 | Decode (tokens/s) | 8.3–11.4 | | | 20.0–20.3 | 28.7 (no QNN form) |
 | Prefill (tokens/s) | about 36 (1626 tokens, 44–47 s) | | | about 150 (1528 tokens, 10.2 s) | about 720 (2313 tokens, 3.2 s) |
-| Memory | 6.6 GB | | | 6.9 GiB of its 12.2 GiB on a 16 GB machine; 13.4 GB with all of it on the NPU on a 64 GB machine | 15.0 GB (all of it on the NPU) |
+| Memory | 6.6 GB | | | 6.4 GiB pinned of its 12.0 GiB on a 16 GB machine (a context of 65536), 12.0 GiB with all of it on the NPU from 24 GB (131072); the process 0.8 GB more, and the host's keys and values 41 KiB a token as the conversation grows (2026-12-18) | 15.0 GB (all of it on the NPU) |
 | Power | | | | 0.9–1.2 J a token (a 150 token answer) | |
 
 - The M1 and the Ryzen AI 9 365 (2026-12-16): 150 tokens of answer to the M3's Japanese, English and code requests at the definition's temperature of 0.6 (two rounds on the M1).

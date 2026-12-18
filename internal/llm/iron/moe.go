@@ -106,9 +106,15 @@ type HostStep struct {
 	QSA *QSA `json:"qsa,omitempty"`
 	// gdn (a decode step's Gated DeltaNet on the host, gdn.go): its reads the projection's row, z
 	// and the convolution's taps, its writes the gated norm's output and the layer's state slots
-	GDN    *GDN     `json:"gdn,omitempty"`
-	Reads  []Region `json:"reads"`
-	Writes []Region `json:"writes"`
+	GDN *GDN `json:"gdn,omitempty"`
+	// gptoss_attn (gpt-oss's decode attention of a full layer on the host, gptossattn.go): its
+	// reads q, the layer's cache and the residual's source, its writes the heads' outputs and
+	// the residual
+	GptOssAttn *GptOssAttn `json:"gptoss_attn,omitempty"`
+	// gptoss_window: a sliding layer's keys and values the host keeps (gptosswin.go)
+	GptOssWindow *GptOssWindow `json:"gptoss_window,omitempty"`
+	Reads        []Region      `json:"reads"`
+	Writes       []Region      `json:"writes"`
 }
 
 // Region is a buffer's place in an argument, and the tensor it holds.
