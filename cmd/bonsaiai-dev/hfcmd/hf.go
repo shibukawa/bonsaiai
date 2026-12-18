@@ -850,6 +850,7 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		}
 	}
 	current := 0
+	ggmlOK := map[string]bool{} // the ggml-hexagon packages found as this bonsaiai makes them, by export
 	for _, me := range man.Bonsaiai.Entries {
 		if !ofTarget(me.Target) || me.Target == cache.AMDTarget {
 			continue
@@ -889,6 +890,10 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 			want, ok = chat.CoreMLWant(ctx, m, e.Recipe["export"])
 		case chat.TablesKind:
 			want, ok = chat.TablesWant(ctx, m, e)
+		case chat.GGMLPackKind:
+			// the package for ggml's graphs on the HTP (chat) or one quantized again from it
+			// (chat-NAME): each at its own version
+			want, ok = chat.GGMLWant(m, e)
 		case chat.PrebuiltKind:
 			report(me.Path, "ok (prebuilt of its export's programs)", false)
 			continue
@@ -909,11 +914,23 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 			report(me.Path, "another version (kept for the bonsaiai that reads it); this one reads "+hubRel(want.Path), false)
 		case chat.Takes(want, e):
 			report(me.Path, "ok", false)
-			if e.Kind == chat.CoreAIKind || e.Kind == chat.CoreMLKind {
+			if e.Kind == chat.CoreAIKind || e.Kind == chat.CoreMLKind || e.Kind == chat.GGMLPackKind {
 				current++
+			}
+			if e.Kind == chat.GGMLPackKind {
+				ggmlOK[e.Recipe["export"]] = true
 			}
 		default:
 			report(me.Path, "not what this bonsaiai makes: bump the version and push again", true)
+		}
+	}
+	// a package quantized again (qualcomm.ggml.requant) that machines of less memory run in place
+	// of the package: missing at the pin, they find none
+	if ggmlGroup(target) && current > 0 {
+		for _, name := range chat.GGMLRequants(m) {
+			if !ggmlOK["chat-"+name] {
+				report("ggml-hexagon/chat-"+name, "missing (bonsaiai-dev models hf push): machines below its requant.below find no package", true)
+			}
 		}
 	}
 	switch {

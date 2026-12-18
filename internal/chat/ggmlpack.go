@@ -83,12 +83,36 @@ func GGMLRequantHere(m Model) string {
 	return name
 }
 
-// GGMLRequants are the names of m's packages quantized again (qualcomm.ggml.requant), sorted.
+// GGMLRequants are the names of m's packages quantized again (qualcomm.ggml.requant), sorted:
+// the recipe's, whatever this machine's memory (packages are made and checked for every machine).
 func GGMLRequants(m Model) []string {
-	if g := GGMLRecipeOf(m); g != nil {
+	rf, err := recipe.Get()
+	if err != nil {
+		return nil
+	}
+	if g := rf.QualcommGGMLOf(recipeName(m)); g != nil {
 		return slices.Sorted(maps.Keys(g.Requant))
 	}
 	return nil
+}
+
+// GGMLExports are the versions of m's ggml-hexagon packages by export: the package itself (chat)
+// at the recipe's version, those quantized again (chat-NAME) at theirs. The recipe's, whatever
+// this machine's memory; nil when it has no qualcomm.ggml.
+func GGMLExports(m Model) map[string]int {
+	rf, err := recipe.Get()
+	if err != nil {
+		return nil
+	}
+	g := rf.QualcommGGMLOf(recipeName(m))
+	if g == nil {
+		return nil
+	}
+	out := map[string]int{ggmlExport(""): g.Version}
+	for n, q := range g.Requant {
+		out[ggmlExport(n)] = q.Version
+	}
+	return out
 }
 
 // ggmlExport is the export of m's package name quantized again ("" for the package itself).
@@ -136,6 +160,29 @@ func ggmlPlaceFor(m Model, v int, name string) (place, string, *recipe.QualcommG
 	}
 	m.Targets[target] = version
 	return placeOf(GGMLPackKind, m, target, export, r), filepath.Join(cache.Entries(target), m.Name, export), g, nil
+}
+
+// GGMLWant is the entry of m's ggml-hexagon package that got (a package found in a source) would
+// be if made now: the package itself (export chat) or one quantized again from it (chat-NAME,
+// qualcomm.ggml.requant.NAME), at the recipe's version. false when got is no such package, or the
+// recipe has no qualcomm.ggml or no requant of its name.
+func GGMLWant(m Model, got shared.Entry) (shared.Entry, bool) {
+	if got.Kind != GGMLPackKind {
+		return shared.Entry{}, false
+	}
+	export := got.Recipe["export"]
+	name, ok := strings.CutPrefix(export, "chat-")
+	if !ok {
+		if export != "chat" {
+			return shared.Entry{}, false
+		}
+		name = ""
+	}
+	p, _, _, err := ggmlPlaceFor(m, 0, name)
+	if err != nil {
+		return shared.Entry{}, false
+	}
+	return p.entry, true
 }
 
 // GGMLPackageOf is the folder of m's ggml-hexagon package this machine runs (GGMLRequantHere):
