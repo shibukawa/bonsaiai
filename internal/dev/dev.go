@@ -58,7 +58,9 @@ var Keys = map[string]string{
 	"engine.pprof":         "FILE: bonsaiaid's engine writes a CPU profile of its first engine.pprof.seconds (60) to FILE (go tool pprof): the host's time of a run, which timing shows between the graphs' runs",
 	"engine.pprof.seconds": "SECONDS: how long engine.pprof profiles (60)",
 	// decoding
-	"kv":                  "f16, int8 or int4: the format a model with an indexer (llm.Indexed: Qwen4's) holds its caches in on the host, over models.yaml's kv (decode.Session.SetKVFormat)",
+	"kv":                  "f16, int8 or int4: the format a model split at its attention (llm.Paged: Qwen4's, gpt-oss's) holds its long caches in on the host, over models.yaml's kv (decode.Session.SetKVFormat)",
+	"kv.centre":           "1: the keys of the caches a model holds on the host in int8 or int4 (kv) less each channel's mean over the first 128 positions, added back when read",
+	"kv.keys":             "f16, int8 or int4: the keys of the caches a model holds on the host (kv) in a format of their own, the values in kv's",
 	"idx.gather":          "0: a token's attention that an indexer narrows (llm.Indexed: Qwen4's) reads the whole cache masked, not its chosen positions gathered into one call",
 	"mtp.drafts":          "N: the multi-token prediction's drafts a step",
 	"mtp.scan.top":        "N: the clusters of the vocabulary the scan of a multi-token prediction layer's hidden state reads (DraftScan; its index's own, a sixth of them)",

@@ -457,7 +457,7 @@ type Run struct {
 	// recipe's apple.experts (a plan of internal/lowbit's 2 and 3 bit formats: Qwen4-35B-A3B's on
 	// 16 and 24 GB), or mxfp4 (also for ""), the pack of the checkpoint's MXFP4.
 	Experts string
-	// KV is the format a model split at its attention with an indexer (llm.Indexed: Qwen4-35B-A3B)
+	// KV is the format a model split at its attention (llm.Paged: Qwen4-35B-A3B, gpt-oss-20b)
 	// holds its long caches in on the host (decode.ParseKVFormat: f16, int8 or int4; "" for the
 	// attention programs' chunks): int8 and int4 for a long context in less memory.
 	KV string
