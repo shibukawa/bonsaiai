@@ -70,6 +70,7 @@ type agentFlags struct {
 	Allow       string `placeholder:"PATTERNS" help:"Commands that run without asking, comma separated, with * for any text, e.g. \"go *,ls*,cat *\" (each part of a command joined with && or ; must match)."`
 	Keep        bool   `name:"keep-thinking" help:"Keep the thinking of earlier rounds of a task in the conversation (costs context)."`
 	Steps       int    `default:"30" help:"Most rounds of one task."`
+	CompactAt   int    `default:"32768" placeholder:"TOKENS" help:"Tokens the conversation may take, below the model's context: past them old tool results are folded, then the earlier rounds are replaced by notes the model writes (a long context is slow to read and to answer after); 0 for the model's whole context."`
 	N           int    `short:"n" default:"2048" placeholder:"TOKENS" help:"Most tokens of one answer; also the tokens kept free when old tool results are folded to fit the context."`
 	Dump        string `type:"path" placeholder:"DIR" help:"Write each request, its prompt and the generated text to this directory."`
 	Notes       bool   `default:"true" negatable:"" help:"Keep notes between conversations: the tools remember and forget are offered, the newest notes are in the system prompt and the others are found for each task by its words. They are kept in the user's settings (~/.config/bonsaiai/memory), a set for each working directory (/session switches)."`
@@ -149,6 +150,9 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc, kctx *kong.
 	}
 	if n, err := s.Count(context.Background()); err == nil {
 		fmt.Fprintf(chatcli.Logw(), "%s, context %d tokens, %d for the system prompt and the tools\n", e.Name(), e.Context(), n)
+		if l := compactAt(c.CompactAt); l > 0 && l < e.Context() {
+			fmt.Fprintf(chatcli.Logw(), "the conversation is compacted past %d tokens (--compact-at)\n", l)
+		}
 	}
 	switch {
 	case c.Unconfined:
@@ -304,7 +308,7 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 	return coding.Config{
 		Dir: work, Tools: chatcli.Split(f.Tools), System: opening, Instructions: instructions,
 		Rules: ma.Rules, Think: think, KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.SamplingFor(e),
-		MaxTokens: maxTokens, Reserve: maxTokens, Steps: steps, Dump: f.Dump, Log: os.Stderr,
+		MaxTokens: maxTokens, Reserve: maxTokens, Steps: steps, Dump: f.Dump, Log: os.Stderr, ContextLimit: compactAt(f.CompactAt),
 		Search: searcher, SearchFirst: f.SearchFirst, AllowList: chatcli.Split(f.Allow), Check: check, CheckFound: from != "",
 		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: chatcli.Split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,
 	}, nil
@@ -409,3 +413,11 @@ var bold, reset = func() (string, string) {
 	}
 	return "", ""
 }()
+
+// compactAt is coding.Config.ContextLimit for --compact-at: 0 for the model's whole context.
+func compactAt(n int) int {
+	if n <= 0 {
+		return -1
+	}
+	return n
+}
