@@ -6,13 +6,14 @@ sidebar:
 ---
 
 :::note[最初に動かす前に]
-このコマンドは、モデルを **bonsaiaid** の中で動かします。Bonsai AI Engine のすべてのコマンドで共有する、ユーザーごとのサービスで、要るときにコマンドが起動します。コマンドを一度だけ入れてください (Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases) のインストーラーでも入ります):
+このコマンドは、モデルを **bonsaiaid** の中で動かします。Bonsai AI Engine のすべてのコマンドで共有する、ユーザーごとのサービスで、要るときにコマンドが起動します。コマンドを一度だけ入れてください。Mac と Linux は Homebrew、Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases/latest) のインストーラー (`.msi`)、または Go で:
 
 ```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest
+brew install shibukawa/tap/bonsaiai                       # Mac、Linux
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # または Go で
 ```
 
-NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
+ほかの入れ方と NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
 :::
 
 ターミナルで言語モデルを使います。話す、翻訳する、絵や音声について聞く、文を埋め込みで検索する。`-m` は用途と機械のメモリでモデルを選びます (`chat`、`translate`、`vision`、`audio`、`embedding`)。コーディングエージェントは別のコマンドです: [bonsaiai-agent](/bonsaiai/ja/tools/agent/)。

@@ -6,13 +6,14 @@ sidebar:
 ---
 
 :::note[最初に動かす前に]
-このコマンドは、モデルを **bonsaiaid** の中で動かします。Bonsai AI Engine のすべてのコマンドで共有する、ユーザーごとのサービスで、要るときにコマンドが起動します。コマンドを一度だけ入れてください (Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases) のインストーラーでも入ります):
+このコマンドは、モデルを **bonsaiaid** の中で動かします。Bonsai AI Engine のすべてのコマンドで共有する、ユーザーごとのサービスで、要るときにコマンドが起動します。コマンドを一度だけ入れてください。Mac と Linux は Homebrew、Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases/latest) のインストーラー (`.msi`)、または Go で:
 
 ```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest
+brew install shibukawa/tap/bonsaiai                       # Mac、Linux
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # または Go で
 ```
 
-NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
+ほかの入れ方と NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
 :::
 
 音声と音を、聞く方向にも作る方向にも。音声ファイルは WAV、MP3、FLAC、Ogg (Opus と AAC は OS のコーデックで) を、拡張子で選んで読み書きします。
