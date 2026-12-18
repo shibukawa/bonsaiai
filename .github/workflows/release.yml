@@ -193,7 +193,9 @@ jobs:
         run: packaging\windows\test-install.ps1 ${{ steps.msi.outputs.msi }}
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.msi.outputs.name }}
+          # not the MSI's name alone: on arm64 the archive's is the same (bonsaiai_vX.Y.Z_windows_arm64),
+          # and the release job downloads only one of the two
+          name: ${{ steps.msi.outputs.name }}_msi
           path: ${{ steps.msi.outputs.msi }}
           if-no-files-found: error
           retention-days: 14
