@@ -6,13 +6,14 @@ sidebar:
 ---
 
 :::note[最初に動かす前に]
-このコマンドは、モデルを **bonsaiaid** の中で動かします。Bonsai AI Engine のすべてのコマンドで共有する、ユーザーごとのサービスで、要るときにコマンドが起動します。コマンドを一度だけ入れてください (Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases) のインストーラーでも入ります):
+このコマンドは、モデルを **bonsaiaid** の中で動かします。Bonsai AI Engine のすべてのコマンドで共有する、ユーザーごとのサービスで、要るときにコマンドが起動します。コマンドを一度だけ入れてください。Mac と Linux は Homebrew、Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases/latest) のインストーラー (`.msi`)、または Go で:
 
 ```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest
+brew install shibukawa/tap/bonsaiai                       # Mac、Linux
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # または Go で
 ```
 
-NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
+ほかの入れ方と NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
 :::
 
 道具は 4 つ (read、edit、write、bash) で、システムプロンプトも短いので、1.7B のモデルでも動かせるコーディングエージェントです。OpenCode の最初のリクエストが約 7.4K トークンなのに対して約 630 トークンなので、文脈のほとんどを作業に使えます。bonsaiai-chat と同じエンジンの上で、間に HTTP を挟まずに動きます。

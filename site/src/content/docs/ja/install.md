@@ -3,41 +3,63 @@ title: インストール
 description: Mac、AMD Ryzen AI、Intel Core Ultra、Snapdragon X の NPU を Bonsai AI Engine で使えるようにして、確かめる。
 ---
 
-Bonsai AI Engine のコマンドは Go で入れます (リポジトリを clone しなくてよい)。機械ごとに違うのは NPU のドライバーだけ。自分の機械の節を読んで、最後にレポートで確かめます。
+Bonsai AI Engine のコマンドは、ビルド済みのものが [リリース](https://github.com/shibukawa/bonsaiai/releases/latest) にあります。Mac と Linux は Homebrew、Windows はインストーラー、Debian・Ubuntu・Fedora はパッケージで入ります。Go でビルドすることもできます。機械ごとに違うのは NPU のドライバーだけ。コマンドを入れたら自分の機械の節を読み、最後にレポートで確かめます。
 
-## どの機械でも
+モデルのためのディスク: チャットなら数 GB、画像生成なら 15〜20 GB (元のチェックポイントと変換したもの)。
 
-- [Go](https://go.dev/dl/) 1.27 以降。C コンパイラーは要りません (`CGO_ENABLED=0` でビルドできます)。
-- モデルのためのディスク: チャットなら数 GB、画像生成なら 15〜20 GB (元のチェックポイントと変換したもの)。
+## コマンド
 
-```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest   # コマンドを ~/go/bin に (PATH に入れておく)
-```
+どれか一つの方法で入れます。どの方法でも同じコマンド (`bonsaiai`、`bonsaiai-chat`、`bonsaiai-dev`、`bonsaiaid` など) がまとめて入ります。コマンドは同じ場所に置いたままにしてください (隣の `bonsaiaid` を使います)。
 
-Mac (Apple Silicon) と Linux (x86-64) は、Homebrew でリリースのコマンドを入れられます。Go は要りません。
+| 機械 | 入れ方 | 更新 |
+|---|---|---|
+| Mac (Apple Silicon)、Linux (x86-64) | Homebrew | `brew upgrade bonsaiai` |
+| Windows (x86-64、Arm) | インストーラー (`.msi`) | 新しい `.msi` |
+| Linux (x86-64): Debian、Ubuntu、Fedora | `.deb` か `.rpm` | 新しいパッケージ |
+| どれでも | 展開するアーカイブ、または `go install` | もう一度同じように |
+
+### Homebrew (Mac、Linux)
 
 ```sh
 brew install shibukawa/tap/bonsaiai   # 更新は brew upgrade bonsaiai
 ```
 
-[リリース](https://github.com/shibukawa/bonsaiai/releases) には、好きな場所に展開して `PATH` に入れるアーカイブもあります。署名はしていません。Mac では、ブラウザでダウンロードすると隔離の印が付き、macOS がコマンドの実行を拒否します (「Apple は検証できませんでした」)。展開したフォルダーから一度、印を外してください (Homebrew、`go install`、curl で入れたときは付きません)。
+これだけです。Homebrew は curl でダウンロードするので、macOS で許可する操作は要りません。
 
-```sh
-xattr -dr com.apple.quarantine bonsaiai_VERSION_darwin_arm64
-```
+### Windows: インストーラー
 
-Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases) にインストーラー `bonsaiai_VERSION_windows_ARCH.msi` もあります。コマンドを自分だけに `%LOCALAPPDATA%\Programs\bonsaiai` へ入れ (管理者権限は不要)、`PATH` に足します。消すときは設定の「アプリ」から。隣の zip は同じコマンドで、好きな場所に展開して使います。どちらも署名していないので、SmartScreen が止めたら「詳細情報」から「実行」を選びます。
+[リリース](https://github.com/shibukawa/bonsaiai/releases/latest) から `bonsaiai_VERSION_windows_x64.msi` (Intel Core Ultra、AMD Ryzen AI) か `bonsaiai_VERSION_windows_arm64.msi` (Snapdragon X) を落として実行します。コマンドを自分だけに `%LOCALAPPDATA%\Programs\bonsaiai` へ入れ (管理者権限は不要)、`PATH` に足します。消すときは設定の「アプリ」から。新しい `.msi` はそのまま上から入れられます (動いている `bonsaiaid` は先に止めます)。署名していないので、SmartScreen が止めたら「詳細情報」から「実行」を選びます。
 
-Linux (x86-64) は、リリースに `.deb` と `.rpm` もあります。コマンドを `/usr/bin` に入れます。NPU のドライバーとランタイムは下の節のとおり別に入れます。
+### Linux: .deb と .rpm
+
+コマンドを `/usr/bin` に入れます。NPU のドライバーとランタイムは下の節のとおり別に入れます。
 
 ```sh
 sudo apt install ./bonsaiai_VERSION_linux_amd64.deb      # Debian、Ubuntu
 sudo dnf install ./bonsaiai_VERSION_linux_x86_64.rpm     # Fedora など
 ```
 
-パッケージを更新・削除すると、動いている `bonsaiaid` は使われていない時に終わり、次のコマンドが新しいものを起動します。`bonsaiai service install` をしていたら、パッケージを消す前に `bonsaiai service uninstall` をします (ユーザーのユニットはパッケージが消せません)。
+`bonsaiai service install` をしていたら、パッケージを消す前に `bonsaiai service uninstall` をします (ユーザーのユニットはパッケージが消せません)。
 
-コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、動いていなければコマンドが裏で起動し、使われなくなると終わります。設定することはありません。`bonsaiai service install` にすると、システムと一緒に起動します (Mac は LaunchAgent、Linux は systemd のユーザーユニットで、コマンドがつなぐと起動。Windows はログイン時の Run キー)。バイナリーを入れ替えると (`go install`、`brew upgrade`、インストーラー)、次の起動から新しいものが動きます。
+### アーカイブ、または Go
+
+[リリース](https://github.com/shibukawa/bonsaiai/releases/latest) には、好きな場所に展開して `PATH` に入れるアーカイブ (`darwin_arm64.tar.gz`、`linux_amd64.tar.gz`、`windows_amd64.zip`、`windows_arm64.zip`) もあります。隣の `SHA256SUMS` にハッシュがあります。署名はしていません。Mac では、ブラウザでダウンロードすると隔離の印が付き、macOS がコマンドの実行を拒否します (「Apple は検証できませんでした」)。展開したフォルダーから一度印を外すか、印の付かない curl でダウンロードしてください。
+
+```sh
+xattr -dr com.apple.quarantine bonsaiai_VERSION_darwin_arm64
+```
+
+[Go](https://go.dev/dl/) 1.27 以降があれば、clone も C コンパイラーも要りません (`CGO_ENABLED=0` でビルドできます)。
+
+```sh
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # コマンドを ~/go/bin に (PATH に入れておく)
+```
+
+### bonsaiaid
+
+コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、動いていなければコマンドが裏で起動し、使われなくなると終わります。設定することはありません。`bonsaiai service install` にすると、システムと一緒に起動します (Mac は LaunchAgent、Linux は systemd のユーザーユニットで、コマンドがつなぐと起動。Windows はログイン時の Run キー)。
+
+更新すると (`brew upgrade`、インストーラー、パッケージ、`go install`)、動いている `bonsaiaid` はモデルが使われていない時に終わり、次のコマンドが新しいものを起動します。すぐ終わらせるなら `bonsaiai service stop`。
 
 ## Mac (Apple Silicon)
 
@@ -87,7 +109,8 @@ Windows では、AMD の NPU ドライバーが入れる XRT を、Bonsai AI Eng
 :::
 
 - AMD の Ryzen AI の NPU ドライバー。`C:\Windows\System32\AMD\xrt-smi.exe examine` に NPU が出ること。
-- `GOOS=windows GOARCH=amd64` でビルドし、`bonsaiai-dev info` で NPU のバックエンドが `xrt` と出るか見ます。
+- コマンドはリリースのもの (x64 の `.msi` か zip)、または `GOOS=windows GOARCH=amd64` でビルドしたもの。xrtshim (`xrtshim.dll`) は入っていません。ビルドに XRT が要るので、その機械でビルドしてコマンドの隣に置きます。
+- `bonsaiai-dev info` で NPU のバックエンドが `xrt` と出るか見ます。
 手順: [INSTALL_AMD.ja.md の Windows の節](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.ja.md)
 
 ## Intel Core Ultra (Linux、Windows)

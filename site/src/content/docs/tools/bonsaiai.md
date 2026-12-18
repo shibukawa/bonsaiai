@@ -6,13 +6,14 @@ sidebar:
 ---
 
 :::note[Before the first run]
-Every Bonsai AI Engine command runs its models in **bonsaiaid**, a per-user service, which a command starts when it needs it. Install the commands first (on Windows the installer of the [releases](https://github.com/shibukawa/bonsaiai/releases) does too):
+Every Bonsai AI Engine command runs its models in **bonsaiaid**, a per-user service, which a command starts when it needs it. Install the commands first: Homebrew on a Mac and on Linux, the installer (`.msi`) of the [releases](https://github.com/shibukawa/bonsaiai/releases/latest) on Windows, or Go.
 
 ```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest
+brew install shibukawa/tap/bonsaiai                       # Mac, Linux
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # or with Go
 ```
 
-The NPU's driver: [Install](/bonsaiai/install/).
+The other ways and the NPU's driver: [Install](/bonsaiai/install/).
 :::
 
 The housekeeping command: what the NPU is doing, what the cache holds, how models are run on this machine, and help when something fails.

@@ -6,13 +6,14 @@ sidebar:
 ---
 
 :::note[最初に動かす前に]
-このコマンドは、モデルを **bonsaiaid** の中で動かします。Bonsai AI Engine のすべてのコマンドで共有する、ユーザーごとのサービスで、要るときにコマンドが起動します。コマンドを一度だけ入れてください (Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases) のインストーラーでも入ります):
+このコマンドは、モデルを **bonsaiaid** の中で動かします。Bonsai AI Engine のすべてのコマンドで共有する、ユーザーごとのサービスで、要るときにコマンドが起動します。コマンドを一度だけ入れてください。Mac と Linux は Homebrew、Windows は [リリース](https://github.com/shibukawa/bonsaiai/releases/latest) のインストーラー (`.msi`)、または Go で:
 
 ```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest
+brew install shibukawa/tap/bonsaiai                       # Mac、Linux
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # または Go で
 ```
 
-NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
+ほかの入れ方と NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
 :::
 
 NPU のモデルを OpenAI の API で出すので、OpenAI 向けに書かれたプログラムがそのまま動きます。チャット、埋め込み、書き起こし、音声合成、画像のモデルを全部並べ、リクエストで名指しされたものを読み込みます。

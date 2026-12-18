@@ -3,41 +3,63 @@ title: Install
 description: Set up the NPU of a Mac, an AMD Ryzen AI, an Intel Core Ultra or a Snapdragon X machine for Bonsai AI Engine, and check it.
 ---
 
-Bonsai AI Engine's commands install with Go, no clone needed. What differs between machines is the NPU's driver: pick yours below, then check it with the report.
+Bonsai AI Engine's commands come built in the [releases](https://github.com/shibukawa/bonsaiai/releases/latest): Homebrew on a Mac and on Linux, an installer on Windows, a package on Debian, Ubuntu and Fedora. Go builds them too. What differs between machines is the NPU's driver: install the commands, pick your machine below, then check it with the report.
 
-## Every machine
+Disk for the models: a few GB for chat, 15–20 GB for image generation (the checkpoint and the converted copy).
 
-- [Go](https://go.dev/dl/) 1.27 or later. No C compiler: everything builds with `CGO_ENABLED=0`.
-- Disk for the models: a few GB for chat, 15–20 GB for image generation (the checkpoint and the converted copy).
+## The commands
 
-```sh
-go install github.com/shibukawa/bonsaiai/cmd/...@latest   # the commands, into ~/go/bin (put it on your PATH)
-```
+Pick one way. Each installs the same commands together (`bonsaiai`, `bonsaiai-chat`, `bonsaiai-dev`, `bonsaiaid` and the others): keep them together, they use the `bonsaiaid` beside them.
 
-On a Mac (Apple Silicon) and on Linux (x86-64), Homebrew installs the release's commands, with no Go needed:
+| Machine | Install | Update |
+|---|---|---|
+| Mac (Apple Silicon), Linux (x86-64) | Homebrew | `brew upgrade bonsaiai` |
+| Windows (x86-64, Arm) | the installer (`.msi`) | the newer `.msi` |
+| Linux (x86-64): Debian, Ubuntu, Fedora | the `.deb` or the `.rpm` | the newer package |
+| Any | an archive to unpack, or `go install` | the same again |
+
+### Homebrew (Mac, Linux)
 
 ```sh
 brew install shibukawa/tap/bonsaiai   # brew upgrade bonsaiai updates them
 ```
 
-The [releases](https://github.com/shibukawa/bonsaiai/releases) also have the commands as archives to unpack anywhere and put on `PATH`. They are not signed. On a Mac, a browser marks what it downloads as quarantined, and macOS then refuses to run the commands ("Apple could not verify ..."): remove the mark from the unpacked folder once (Homebrew, `go install` and curl set none):
+Nothing more: Homebrew downloads with curl, so macOS runs the commands with nothing to allow.
 
-```sh
-xattr -dr com.apple.quarantine bonsaiai_VERSION_darwin_arm64
-```
+### Windows: the installer
 
-On Windows the [releases](https://github.com/shibukawa/bonsaiai/releases) also have an installer, `bonsaiai_VERSION_windows_ARCH.msi`: it installs the commands for you alone into `%LOCALAPPDATA%\Programs\bonsaiai` (no administrator), puts them on `PATH`, and Settings' Apps removes them. The zip beside it is the same commands to unpack anywhere. Neither is signed: SmartScreen may ask ("More info", then "Run anyway").
+Download `bonsaiai_VERSION_windows_x64.msi` (Intel Core Ultra, AMD Ryzen AI) or `bonsaiai_VERSION_windows_arm64.msi` (Snapdragon X) from the [releases](https://github.com/shibukawa/bonsaiai/releases/latest) and run it. It installs the commands for you alone into `%LOCALAPPDATA%\Programs\bonsaiai` (no administrator) and puts them on `PATH`; Settings' Apps removes them. A newer `.msi` installs over it, stopping a `bonsaiaid` that runs first. It is not signed: SmartScreen may ask ("More info", then "Run anyway").
 
-On Linux (x86-64) the releases also have a `.deb` and an `.rpm`, which install the commands in `/usr/bin`. The NPU's driver and runtime are installed apart, as your machine's section says.
+### Linux: the .deb and the .rpm
+
+They install the commands in `/usr/bin`. The NPU's driver and runtime are installed apart, as your machine's section says.
 
 ```sh
 sudo apt install ./bonsaiai_VERSION_linux_amd64.deb      # Debian, Ubuntu
 sudo dnf install ./bonsaiai_VERSION_linux_x86_64.rpm     # Fedora and others
 ```
 
-When the package is upgraded or removed, a `bonsaiaid` that runs exits once it is not in use, and the next command starts the new one. After `bonsaiai service install`, run `bonsaiai service uninstall` before removing the package: the user's units are not the package's to remove.
+After `bonsaiai service install`, run `bonsaiai service uninstall` before removing the package: the user's units are not the package's to remove.
 
-The commands run their models in `bonsaiaid`, a per-user service. A command that finds none running starts it in the background, and it exits when it has been idle; nothing needs to be set up. `bonsaiai service install` starts it with the system instead (a LaunchAgent on the Mac and systemd user units on Linux, which start it when a command connects; the Run key at login on Windows). After the binaries are replaced (`go install`, `brew upgrade`, the installer), the next start runs the new ones.
+### An archive, or Go
+
+The [releases](https://github.com/shibukawa/bonsaiai/releases/latest) also have the commands as archives (`darwin_arm64.tar.gz`, `linux_amd64.tar.gz`, `windows_amd64.zip`, `windows_arm64.zip`) to unpack anywhere and put on `PATH`. `SHA256SUMS` beside them has their sums. They are not signed. On a Mac, a browser marks what it downloads as quarantined, and macOS then refuses to run the commands ("Apple could not verify ..."): remove the mark from the unpacked folder once, or download with curl, which sets none:
+
+```sh
+xattr -dr com.apple.quarantine bonsaiai_VERSION_darwin_arm64
+```
+
+With [Go](https://go.dev/dl/) 1.27 or later, no clone and no C compiler (everything builds with `CGO_ENABLED=0`):
+
+```sh
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # the commands, into ~/go/bin (put it on your PATH)
+```
+
+### bonsaiaid
+
+The commands run their models in `bonsaiaid`, a per-user service. A command that finds none running starts it in the background, and it exits when it has been idle; nothing needs to be set up. `bonsaiai service install` starts it with the system instead (a LaunchAgent on the Mac and systemd user units on Linux, which start it when a command connects; the Run key at login on Windows).
+
+After an update (`brew upgrade`, the installer, a package, `go install`), a `bonsaiaid` that runs exits once its models are idle and the next command starts the new one; `bonsaiai service stop` ends it at once.
 
 ## Mac (Apple Silicon)
 
@@ -87,7 +109,8 @@ On Windows, Bonsai AI Engine calls the XRT that AMD's NPU driver installs, throu
 :::
 
 - AMD's Ryzen AI NPU driver. `C:\Windows\System32\AMD\xrt-smi.exe examine` should list the NPU.
-- Build with `GOOS=windows GOARCH=amd64` and check that `bonsaiai-dev info` shows the NPU with the backend `xrt`.
+- The commands of the releases (the `.msi` or the zip for x64), or built with `GOOS=windows GOARCH=amd64`. xrtshim (`xrtshim.dll`) is not in them: it needs XRT to build, so build it on the machine and put it beside the commands.
+- Check that `bonsaiai-dev info` shows the NPU with the backend `xrt`.
 Steps: [the Windows section of INSTALL_AMD.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.md)
 
 ## Intel Core Ultra (Linux, Windows)
