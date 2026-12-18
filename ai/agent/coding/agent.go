@@ -90,6 +90,12 @@ type Config struct {
 	// Reserve is the tokens kept free for the answer when the conversation is folded to fit the
 	// context. Default 2048.
 	Reserve int
+	// ContextLimit is the most tokens the conversation takes, below the model's context: past it
+	// old tool results are folded, then the rounds before the latest are compacted into notes
+	// the model writes (compact.go). A long context is slow to read and to generate after (AMD's
+	// gpt-oss-20b: a decode step 55 ms at 256 tokens, 68 at 32K, 102 at 128K; a prompt 127, 71
+	// and 34 tokens/s). Default DefaultContextLimit; below 0 the model's whole context.
+	ContextLimit int
 	// Keep is how many of the latest tool results are never folded. Default 4.
 	Keep int
 	// FoldMatches is the most lines of a folded result kept besides its first: those that
@@ -162,6 +168,9 @@ func (c *Config) defaults() error {
 	}
 	def(&c.Steps, 30)
 	def(&c.Reserve, 2048)
+	if c.ContextLimit == 0 {
+		c.ContextLimit = DefaultContextLimit
+	}
 	def(&c.Keep, 4)
 	def(&c.ReadLines, 200)
 	def(&c.ReadBytes, 8192)
@@ -278,21 +287,25 @@ const searchesUp = "No more searches in this task. Answer from the results above
 // Session is a conversation with the agent: a task and the tasks after it share it until
 // Reset.
 type Session struct {
-	cfg     Config
-	m       Model
-	tools   []*Tool
-	decls   []text.Tool
-	msgs    []text.Message
-	folded  map[int]bool    // tool messages shortened to fit the context
-	core    []memory.Note   // the notes in the system prompt
-	task    string          // the task at hand, whose words pick the lines a fold keeps
-	seen    map[string]bool // files read (or written) in this conversation, by absolute path
-	check   string          // the task's check command ("" for none)
-	failed  string          // the check's last result when it failed ("" when it passed or has not run)
-	asked   bool            // Allow has been asked for the found check (Config.CheckFound)
-	dropped bool            // the found check does not run in this session any more
-	change  bool            // a call of the round changed a file
-	start   time.Time
+	cfg       Config
+	m         Model
+	tools     []*Tool
+	decls     []text.Tool
+	msgs      []text.Message
+	folded    map[int]bool    // tool messages shortened to fit the context
+	core      []memory.Note   // the notes in the system prompt
+	task      string          // the task at hand, whose words pick the lines a fold keeps
+	seen      map[string]bool // files read (or written) in this conversation, by absolute path
+	check     string          // the task's check command ("" for none)
+	failed    string          // the check's last result when it failed ("" when it passed or has not run)
+	asked     bool            // Allow has been asked for the found check (Config.CheckFound)
+	dropped   bool            // the found check does not run in this session any more
+	change    bool            // a call of the round changed a file
+	start     time.Time
+	taskAt    int          // the index of the task's request in msgs (compact moves it)
+	taskMsg   string       // the task's request as Run made it, before compact added notes to it
+	compacted int          // compactions in this task
+	note      func(string) // Events.Note of the task's Run
 	// shortcutsAt are the shortcuts the working directory had when the task began (a check that
 	// passes with others fails: shortcut.go); nil without a check
 	shortcutsAt map[string]bool
@@ -400,9 +413,10 @@ func (s *Session) Count(ctx context.Context) (int, error) {
 // stop, and a third time, like the last round, is followed by one request without tools for the
 // answer (ErrLoop or ErrSteps when even that gives none).
 func (s *Session) Run(ctx context.Context, task string, ev Events) (string, error) {
-	start := len(s.msgs)
+	s.taskAt, s.compacted, s.note = len(s.msgs), 0, ev.Note
 	s.task = task
-	s.msgs = append(s.msgs, text.Message{Role: "user", Text: s.request(ctx, task)})
+	s.taskMsg = s.request(ctx, task)
+	s.msgs = append(s.msgs, text.Message{Role: "user", Text: s.taskMsg})
 	var prev, prevCall string                     // the content and the call of the round before
 	same := 0                                     // rounds the call has been made in a row
 	first := s.cfg.SearchFirst && s.has("search") // the round to come must be a search
@@ -434,7 +448,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				s.msgs = s.msgs[:start]
+				s.msgs = s.msgs[:s.taskAt]
 			}
 			return "", err
 		}
@@ -531,7 +545,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 		s.change = false
 		for _, tc := range c.ToolCalls {
 			if ctx.Err() != nil {
-				s.msgs = s.msgs[:start]
+				s.msgs = s.msgs[:s.taskAt]
 				return "", ctx.Err()
 			}
 			out := nudge
@@ -714,7 +728,8 @@ func (s *Session) fit(ctx context.Context) error {
 	// the answer's room is at most half the context: a long answer limit (a model's agent
 	// max_tokens) must not leave a small context's conversation no room (gpt-oss-20b: 6144 of
 	// 8192 left 2048)
-	limit := s.m.Context() - min(s.cfg.Reserve, s.m.Context()/2)
+	w := s.window()
+	limit := w - min(s.cfg.Reserve, w/2)
 	n, err := s.Count(ctx)
 	if err != nil || n <= limit {
 		return err
@@ -733,6 +748,14 @@ func (s *Session) fit(ctx context.Context) error {
 	for _, i := range idx {
 		s.msgs[i].Text = s.fold(s.msgs[i].Text)
 		s.folded[i] = true
+		if n, err = s.Count(ctx); err != nil || n <= limit {
+			return err
+		}
+	}
+	// the rounds before the latest into notes (compact.go)
+	if ok, err := s.compact(ctx, n); err != nil {
+		return err
+	} else if ok {
 		if n, err = s.Count(ctx); err != nil || n <= limit {
 			return err
 		}
