@@ -195,6 +195,16 @@ bacon の `bacon serve` にならった):
 - Snapdragon X2 Plus: bonsaiaid がない状態からのチャットで起動して答える (LFM3-1.7B、60 トークン/秒)。`bonsaiai service stop`
   はエンジンを CTRL_BREAK で終わらせる (kill ではなく `exited`)。エンジンが ggml のライブラリを開いたまま MSI を入れ直すと
   1 秒で終わり、再起動は求められない (終了コード 0)
+- Mac (2026-12-18、macOS 27.3、ビルド 63af210b、LFM3-1.7B、LaunchAgent を外した状態): bonsaiaid がない状態からのチャットで
+  起動して (`a client, on demand, exits when idle`) 答える (80 トークン/秒)。最後の要求から 5 分でエンジンが、その 5 秒後に
+  監督役が終わる。4 つのチャットを同時に起動するとすべて答え、残る bonsaiaid は 1 つ (ほかの 3 つは
+  `another bonsaiaid answers` をログに書く)、モデルは 1 回だけ読む。クライアントが起動したものの `restart` は同じやり方で次を
+  起動する。`bonsaiai service start` は切り離して起動し (親は launchd、端末なし、アイドルでは終わらない)、`service stop` は
+  監督役と、モデルを持ったエンジンが終わってから戻る (kill ではなく `exited`)。`--foreground` は端末で動き、そのプロセス
+  グループへの SIGINT (Ctrl-C と同じ) でエンジン (`exited`) と監督役 (終了コード 0) が終わり、ソケットは残らない。実行ファイルを
+  入れ替える (inode が変わる) と、`service start` で起動したものが 10 秒以内に終わる (`replaced or removed`)。
+  `service install` は plist を書き、launchd が起動したものがチャットに答える (`started by launchd`)。`uninstall` のあとに plist、
+  launchd の登録、ソケット、プロセスは残らない。確かめていないこと: ダウンロードの前の y/N (端末がないため)
 
 ## なぜ
 

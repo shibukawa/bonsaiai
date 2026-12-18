@@ -252,6 +252,19 @@ Started on demand, and Windows (2026-12-16; `internal/daemon/launch*.go`, `insta
 - Snapdragon X2 Plus: a chat from no bonsaiaid starts it and answers (LFM3-1.7B, 60 tokens/s);
   `bonsaiai service stop` ends the engine with CTRL_BREAK (`exited`, not killed); installing the
   MSI again while the engine holds ggml's libraries takes 1 s with no restart asked (exit 0).
+- Mac (2026-12-18, macOS 27.3, build 63af210b, LFM3-1.7B, the LaunchAgent uninstalled): a chat
+  from no bonsaiaid starts it (`a client, on demand, exits when idle`) and answers (80 tokens/s);
+  the engine exits 5 min after the last request and the supervisor 5 s after it. Four chats at
+  once all answer, one bonsaiaid stays (the other three log `another bonsaiaid answers`) and the
+  model is loaded once. `restart` of one a client started starts the next the same way.
+  `bonsaiai service start` runs it detached (parent launchd, no terminal, no idle exit);
+  `service stop` returns when the supervisor and the engine holding a model have exited
+  (`exited`, not killed). `--foreground` runs it in the terminal; SIGINT to its process group (as
+  Ctrl-C) ends the engine (`exited`) and the supervisor (exit 0), no socket left. The executable
+  replaced (a new inode) ends one `service start` started within 10 s (`replaced or removed`).
+  `service install` writes the plist and launchd serves the chat (`started by launchd`);
+  `uninstall` leaves no plist, launchd entry, socket or process. Not checked: the y/N before a
+  download (no terminal).
 
 ## Why
 
