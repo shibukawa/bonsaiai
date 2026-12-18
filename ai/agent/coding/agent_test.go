@@ -196,7 +196,7 @@ func TestEdit(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "main.go")); string(b) != strings.Replace(mainGo, "a - b", "a + b", 1) {
 		t.Errorf("file:\n%s", b)
 	}
-	if got := edit("", "x"); !strings.Contains(got, "old is empty") {
+	if got := edit("", "x"); !strings.Contains(got, `has no "old"`) || !strings.Contains(got, "call edit again") {
 		t.Errorf("empty: %q", got)
 	}
 	if got := s.call(context.Background(), call("edit", map[string]any{"path": "../x.go", "old": "a", "new": "b"}), Events{}); !strings.Contains(got, "outside") {
@@ -338,7 +338,7 @@ func TestBash(t *testing.T) {
 	if d := time.Since(t0); d > 5*time.Second {
 		t.Errorf("the timeout took %v", d)
 	}
-	if got := bash(map[string]any{}); got != "command is required." {
+	if got := bash(map[string]any{}); !strings.Contains(got, `The bash call has no "command"`) || !strings.Contains(got, `The tool works: call bash again with its arguments, as {"command": "ls"}`) {
 		t.Errorf("no command: %q", got)
 	}
 	// the directory's path is "." in outputs, and cd elsewhere is refused with the rest to run
@@ -708,7 +708,7 @@ func TestAllowed(t *testing.T) {
 }
 
 // The thinking budget goes to the model (the engine closes the thinking there), -1 for none,
-// and a cut is reported.
+// and a cut is reported; an answer right after a cut is sent back once.
 func TestThinkBudget(t *testing.T) {
 	m := &thinker{}
 	s, err := New(m, Config{Dir: t.TempDir(), Think: true, ThinkBudget: 10})
@@ -720,7 +720,7 @@ func TestThinkBudget(t *testing.T) {
 	if err != nil || got != "answer" {
 		t.Fatalf("Run = %q, %v", got, err)
 	}
-	if !slices.Equal(m.budgets, []int{10}) || !slices.Equal(notes, []string{"thinking cut at 10 tokens"}) {
+	if !slices.Equal(m.budgets, []int{10, 10}) || !slices.Equal(notes, []string{"thinking cut at 10 tokens", "an answer right after the thinking was cut; sent back", "thinking cut at 10 tokens"}) {
 		t.Errorf("budgets %v, notes %q", m.budgets, notes)
 	}
 	m = &thinker{}
@@ -865,7 +865,7 @@ func TestSearchTool(t *testing.T) {
 	if got := msgs[5].Text; !strings.HasPrefix(got, `No results for "x".`) {
 		t.Errorf("no results: %q", got)
 	}
-	if got := msgs[7].Text; got != "query is required." {
+	if got := msgs[7].Text; !strings.Contains(got, `has no "query"`) {
 		t.Errorf("no query: %q", got)
 	}
 	fs.err = errors.New("boom")
@@ -1087,5 +1087,76 @@ func TestRestore(t *testing.T) {
 	}
 	if len(m.seen[0]) != 4 || m.seen[0][2].Text != "hello" {
 		t.Errorf("the model saw %+v", m.seen[0])
+	}
+}
+
+// A call whose arguments are not a JSON object is answered with why, and the conversation keeps
+// {} for it, so that the next prompt renders (gpt-oss-20b wrote a newline inside a string).
+func TestBrokenArguments(t *testing.T) {
+	m := &script{answers: []text.Answer{
+		{ToolCalls: []text.ToolCall{{ID: "1", Name: "read", Arguments: "{\"path\":\"a\nb\"}"}}},
+		said("ok"),
+	}}
+	s, err := New(m, Config{Dir: t.TempDir(), Tools: []string{"read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Run(context.Background(), "task", Events{}); err != nil || got != "ok" {
+		t.Fatalf("Run = %q, %v", got, err)
+	}
+	msgs := m.seen[1]
+	var kept string
+	for _, msg := range msgs {
+		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
+			kept = msg.ToolCalls[0].Arguments
+		}
+	}
+	if kept != "{}" || !strings.Contains(lastTool(msgs), "not a JSON object") {
+		t.Errorf("kept %q, result %q", kept, lastTool(msgs))
+	}
+}
+
+// lossy fails its first requests with text.ErrState, then answers from its script.
+type lossy struct {
+	script
+	fails int
+}
+
+func (m *lossy) Reply(ctx context.Context, msgs []text.Message, o text.ChatOptions, fn func(text.Delta) bool) (text.Answer, error) {
+	if m.fails > 0 {
+		m.fails--
+		return text.Answer{}, fmt.Errorf("remote: %w at position 9", text.ErrState)
+	}
+	return m.script.Reply(ctx, msgs, o, fn)
+}
+
+// A request the model fails with ErrState (it lost its state and started over) is asked again,
+// twice at most in a task.
+func TestLostState(t *testing.T) {
+	m := &lossy{script: script{answers: []text.Answer{said("ok")}}, fails: 2}
+	s, err := New(m, Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Run(context.Background(), "task", Events{}); err != nil || got != "ok" {
+		t.Fatalf("Run = %q, %v", got, err)
+	}
+	m = &lossy{script: script{answers: []text.Answer{said("ok")}}, fails: 3}
+	s, _ = New(m, Config{Dir: t.TempDir()})
+	if _, err := s.Run(context.Background(), "task", Events{}); !errors.Is(err, text.ErrState) {
+		t.Errorf("a third loss: %v, want ErrState", err)
+	}
+}
+
+// The room kept for the answer is at most half the context: a conversation of 3000 tokens fits a
+// context of 8192 with a Reserve of 6144.
+func TestReserveHalf(t *testing.T) {
+	m := &script{answers: []text.Answer{said("ok")}, context: 8192}
+	s, err := New(m, Config{Dir: t.TempDir(), Reserve: 6144})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Run(context.Background(), strings.Repeat("word ", 2400), Events{}); err != nil || got != "ok" {
+		t.Errorf("Run = %q, %v", got, err)
 	}
 }

@@ -307,6 +307,9 @@ func (c *Config) resolve(path string, create bool) string {
 	if st, err := os.Stat(filepath.Dir(rel)); create && err == nil && st.IsDir() {
 		return rel
 	}
+	if p := c.foreignRoot(path, create); p != "" {
+		return p
+	}
 	return abs
 }
 
@@ -335,7 +338,9 @@ func (s *Session) read(ctx context.Context, args map[string]any) Outcome {
 	case err != nil:
 		return failed(err.Error())
 	case info.IsDir():
-		return failed(fmt.Sprintf("%s is a directory; list it with bash (ls).", path))
+		// its entries, not a refusal: gpt-oss-20b and LFM3-1.7B read directories to look
+		// around and spent rounds asking for ls after "is a directory" (2026-12-18)
+		return listDir(path, abs)
 	}
 	data, err := s.files().ReadFile(ctx, abs)
 	if err != nil {
@@ -498,6 +503,7 @@ func (c *Config) command(ctx context.Context, command string, timeout time.Durat
 	if strings.TrimSpace(command) == "" {
 		return failed("command is required."), false
 	}
+	command = c.unalias(command)
 	if m := cdRe.FindStringSubmatch(command); m != nil {
 		// a small model writes cd /tmp && go run main.go for a directory it has not seen
 		dir := m[2]

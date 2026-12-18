@@ -79,6 +79,12 @@
 #                 repetition}, each given over the default's (temperature 0.1, top_k 50, top_p off,
 #                 repetition 1.05); a command's --temp, --top-k, --top-p, --rep and a request's own
 #                 values go over it
+#   agent         how bonsaiai-agent runs it as a coding agent when its flags do not say: {system,
+#                 rules, think, think_budget, max_tokens, steps}; system replaces the opening of the
+#                 system prompt (--system), rules are lines added after the agent's own rules, the
+#                 others are --think / --no-think, --think-budget, -n (the thinking included) and
+#                 --steps. A file of your own changes the fields it gives (agent: {rules: [...]} keeps
+#                 the lengths), so a model can be tuned for a use without the command line
 #   prefill, format, context, paged, tier, format_for
 #                 how bonsaiai-chat runs a chat model when its flags (--prefill, --format, --context,
 #                 --paged, --tier, --format-for) do not say: auto, on or off; a weight format (lut8);
@@ -344,6 +350,14 @@ models:
     # bytes: Qualcomm's the ggml-hexagon package (version 1), 4.99 GB; the QNN package 6.08 GB
     bytes: {amd: 7.59e9, apple: 4.89e9, qualcomm: 4.99e9}
     features: [tools, thinking]
+    # as a coding agent (tsumimahjong, AMD, 2026-12-16) it wrote its code in the answer or the
+    # thinking and was cut at 2048 tokens before a write: 6 of 8 tries made no file
+    agent:
+      think: false
+      max_tokens: 4096
+      rules:
+        - "Put code only in write and edit calls, never in your answer or your thinking."
+        - "Before you add code that uses a package, read its files."
     about: "Google's Gemma 4 E2B, instruction tuned: its text model in 6 bit tables (the download has the vision and audio parts too, which are not converted); on a Snapdragon its GGUF in 8 bits on ggml's graphs BonsaiAI builds (ggml's Hexagon backend)"
   gpt-oss-20b:
     family: gpt-oss
@@ -410,6 +424,12 @@ models:
     # bytes: Qualcomm's the ggml-hexagon package (version 1; below 24 GB its requant q2k, 8.65 GB)
     bytes: {amd: 19.64e9, apple: 12.44e9, qualcomm: 12.14e9}
     features: [tools, thinking]
+    # as a coding agent (tsumimahjong, AMD, 2026-12-16) its thinking went past 1024 tokens and
+    # was cut where it meant to call a tool; the answer limit counts the thinking and is kept
+    # free of a context of 8192 on AMD (6144 left the conversation 2048)
+    agent:
+      think_budget: 2048
+      max_tokens: 3072
     # at the default's temperature of 0.1 its thinking went round in circles and ended with no
     # answer on 11 of 29 requests (XSTest's 25 of games and fiction, 4 of mystery plots; AMD,
     # 2026-12-11), and with the repetition penalty off as well; at 0.6 (top_p 1, no top_k nor
@@ -616,6 +636,12 @@ models:
       M2: {format: lut8}
       M1: {format: lut6, format_for: [mlp.gate_proj=lut4, mlp.up_proj=lut4, embed_tokens=lut6r], prefill: "off"}
     features: [tools, thinking]
+    # as a coding agent (tsumimahjong, AMD, 2026-12-16) it wrote a file whole 9 or 10 times a
+    # task while fixing it, and made files in /tmp or cd'd to /testbed (its training's)
+    agent:
+      rules:
+        - "To fix an error, edit only the lines it names; use write only for a new file."
+        - "Do not make files to try things out (debug programs, files in /tmp) and do not cd."
     about: "Microsoft's FrogNano-4B, Qwen3.5-4B trained further as a coding agent (English and Python first): on AMD's NPU through AMD FastFlowLM's Qwen3.5-4B overlays (Powered by FastFlowLM) in 4 bits, a context of 32768, with a DFlash2 drafter's drafts; on a Mac its text model in 8 bit tables (on an M1 in 6 and 4 bit ones), the multi-token prediction layer's drafts; on a Snapdragon its GGUF in 4 bits on ggml's graphs BonsaiAI builds (ggml's Hexagon backend)"
   plamo-3-translate-8b:
     # the 2B's structure in 8B (hidden 4096, 32 layers, 4 key and value heads). Apple: 4 bit

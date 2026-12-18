@@ -176,7 +176,11 @@ func (lfm3Format) Render(msgs []Message, tools []Tool, o Options) (string, bool,
 }
 
 func (lfm3Format) Parse(text string, thinking bool, tools []Tool, final bool) Answer {
-	return Parse(text, thinking, tools, final)
+	a := Parse(closeAtCall(text, thinking, final), thinking, tools, final)
+	if !a.Thinking {
+		a.Reasoning = strings.TrimSpace(a.Reasoning)
+	}
+	return a
 }
 
 func (lfm3Format) Stops() []string { return []string{"<|im_end|>", "<|endoftext|>"} }

@@ -162,12 +162,7 @@ func qwen35Call(sb *strings.Builder, tc ToolCall, asJSON bool) error {
 // FrogNano-4B (Qwen3.5-4B post-trained) wrote its edit or its test run so in 3 of 29 rounds of
 // agentbench's Go problems on an M1 (lut6), and the call was lost with the task.
 func (qwen35Format) Parse(text string, thinking bool, tools []Tool, final bool) Answer {
-	if final && thinking && !strings.Contains(text, "</think>") {
-		if i := strings.Index(text, callTag); i >= 0 && callRe.MatchString(text[i:]) {
-			text = text[:i] + "</think>\n\n" + text[i:]
-		}
-	}
-	a := Parse(text, thinking, tools, final)
+	a := Parse(closeAtCall(text, thinking, final), thinking, tools, final)
 	a.Reasoning = strings.TrimLeft(a.Reasoning, "\n")
 	if !a.Thinking {
 		a.Reasoning = strings.TrimRight(a.Reasoning, "\n")

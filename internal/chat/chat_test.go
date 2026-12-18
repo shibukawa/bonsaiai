@@ -79,6 +79,20 @@ func TestParse(t *testing.T) {
 	}
 }
 
+// LFM3's call in a thinking that never closed (2026-12-18) comes back as a call, what came before
+// it the reasoning; while the text is not final it is still thinking.
+func TestLFM3CallInThinking(t *testing.T) {
+	call := "<tool_call>\n<function=list_dir>\n<parameter=path>\n/root/mahjong\n</parameter>\n</function>\n</tool_call>"
+	text := "Let me start by exploring the project structure." + call
+	a := LFM3.Parse(text, true, nil, true)
+	if len(a.ToolCalls) != 1 || a.ToolCalls[0].Function.Name != "list_dir" || a.Reasoning != "Let me start by exploring the project structure." || a.Thinking {
+		t.Errorf("final: %+v", a)
+	}
+	if a := LFM3.Parse(text, true, nil, false); len(a.ToolCalls) != 0 || !a.Thinking {
+		t.Errorf("not final: %+v", a)
+	}
+}
+
 // A generated call rendered back into the prompt reads as the model wrote it.
 func TestCallRoundTrip(t *testing.T) {
 	var tools []Tool

@@ -80,6 +80,36 @@ func (c *chatter) Name() string       { return c.e.Name }
 func (c *chatter) Features() []string { return slices.Clone(c.def.Features) }
 func (c *chatter) Thinks() bool       { return !c.e.NoThink }
 
+// Agent is how a coding agent runs the model when its flags do not say: its definition's
+// (Model.Agent).
+func (c *chatter) Agent() text.AgentSettings {
+	a := c.e.ModelAgent
+	if a == nil {
+		return text.AgentSettings{}
+	}
+	var s text.AgentSettings
+	if a.System != nil {
+		s.System = *a.System
+	}
+	if a.Rules != nil {
+		s.Rules = slices.Clone(*a.Rules)
+	}
+	if a.Think != nil {
+		t := *a.Think
+		s.Think = &t
+	}
+	if a.ThinkBudget != nil {
+		s.ThinkBudget = *a.ThinkBudget
+	}
+	if a.MaxTokens != nil {
+		s.MaxTokens = *a.MaxTokens
+	}
+	if a.Steps != nil {
+		s.Steps = *a.Steps
+	}
+	return s
+}
+
 // Sampling is the model's sampling for the requests that do not say: its definition's
 // (Model.Sampling) over text.DefaultSampling.
 func (c *chatter) Sampling() text.Sampling {
@@ -529,7 +559,7 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 	if err != nil {
 		return nil, err
 	}
-	eng.NoThink, eng.ModelSampling = e.Def.NoThink, e.Def.Sampling
+	eng.NoThink, eng.ModelSampling, eng.ModelAgent = e.Def.NoThink, e.Def.Sampling, e.Def.Agent
 	return eng, nil
 }
 

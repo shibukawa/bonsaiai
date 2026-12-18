@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/alecthomas/kong"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -78,10 +79,29 @@ type agentFlags struct {
 	chatcli.LoadFlags
 	chatcli.ConvertFlags
 	chatcli.SamplingFlags
+
+	// typed are the flags given on the command line, by name: those the model's agent settings
+	// do not replace (typedFlags)
+	typed map[string]bool
+}
+
+// typedFlags are the flags of the command line kctx parsed, by name (nil kctx: none).
+func typedFlags(kctx *kong.Context) map[string]bool {
+	set := map[string]bool{}
+	if kctx == nil {
+		return set
+	}
+	for _, p := range kctx.Path {
+		if p.Flag != nil {
+			set[p.Flag.Name] = true
+		}
+	}
+	return set
 }
 
 // Run loads the model and runs the task, or takes tasks in the terminal.
-func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
+func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc, kctx *kong.Context) error {
+	c.typed = typedFlags(kctx)
 	work, err := filepath.Abs(c.WorkDir)
 	if err != nil {
 		return err
@@ -238,7 +258,9 @@ func (f *agentFlags) checkOf(work string) (command, from string) {
 // config is the agent's config for the working directory work: its AGENTS.md, the flags; no
 // Allow and no Memory.
 func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error) {
-	opening := ""
+	// the model's own (models.yaml's agent) where the command line does not say
+	ma := e.Agent()
+	opening := ma.System
 	if f.System != "" {
 		b, err := os.ReadFile(f.System)
 		if err != nil {
@@ -254,9 +276,26 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 	if err != nil {
 		return coding.Config{}, err
 	}
-	budget := f.ThinkBudget
+	budget, maxTokens, steps := f.ThinkBudget, f.N, f.Steps
+	if ma.ThinkBudget != 0 && !f.typed["think-budget"] {
+		budget = ma.ThinkBudget
+	}
+	if ma.MaxTokens > 0 && !f.typed["n"] {
+		maxTokens = ma.MaxTokens
+	}
+	if ma.Steps > 0 && !f.typed["steps"] {
+		steps = ma.Steps
+	}
 	if budget <= 0 {
 		budget = -1 // no limit
+	}
+	think := f.Thinks(e)
+	if f.Think == nil && ma.Think != nil {
+		think = *ma.Think
+	}
+	if ma.System != "" || len(ma.Rules) > 0 || ma.Think != nil || ma.ThinkBudget != 0 || ma.MaxTokens > 0 || ma.Steps > 0 {
+		fmt.Fprintf(chatcli.Logw(), "%s's agent settings: thinking %v (budget %d), answers of %d tokens, %d rounds, %d rules of its own\n",
+			e.Model(), think, budget, maxTokens, steps, len(ma.Rules))
 	}
 	check, from := f.checkOf(work)
 	if from != "" {
@@ -264,8 +303,8 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 	}
 	return coding.Config{
 		Dir: work, Tools: chatcli.Split(f.Tools), System: opening, Instructions: instructions,
-		Think: f.Thinks(e), KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.SamplingFor(e),
-		MaxTokens: f.N, Reserve: f.N, Steps: f.Steps, Dump: f.Dump, Log: os.Stderr,
+		Rules: ma.Rules, Think: think, KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.SamplingFor(e),
+		MaxTokens: maxTokens, Reserve: maxTokens, Steps: steps, Dump: f.Dump, Log: os.Stderr,
 		Search: searcher, SearchFirst: f.SearchFirst, AllowList: chatcli.Split(f.Allow), Check: check, CheckFound: from != "",
 		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: chatcli.Split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,
 	}, nil
