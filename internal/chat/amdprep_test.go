@@ -2,8 +2,10 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	amdtools "github.com/shibukawa/bonsaiai/tools/amd"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,6 +122,36 @@ func TestGptOssGGMLRequant(t *testing.T) {
 		}
 		if want := ggmlExport(c.want); filepath.Base(dir) != want {
 			t.Errorf("%d GB: the package's folder %s, want %s", c.gb, dir, want)
+		}
+	}
+}
+
+// TestGGMLWant: hf check's entries of the ggml-hexagon packages (the package and those quantized
+// again), on any machine's memory.
+func TestGGMLWant(t *testing.T) {
+	m, _ := Lookup("gpt-oss-20b")
+	for _, gb := range []int{16, 64} {
+		t.Setenv(MemoryEnv, strconv.Itoa(gb))
+		if got := GGMLExports(m); !maps.Equal(got, map[string]int{"chat": m.Targets[cache.GGMLHexagonTarget], "chat-q2k": 1}) {
+			t.Errorf("%d GB: exports %v", gb, got)
+		}
+		for export, path := range map[string]string{
+			"chat":     fmt.Sprintf("converted/gpt-oss-20b/ggml-hexagon/chat/v%d", m.Targets[cache.GGMLHexagonTarget]),
+			"chat-q2k": "converted/gpt-oss-20b/ggml-hexagon/chat-q2k/v1",
+		} {
+			want, ok := GGMLWant(m, shared.Entry{Kind: GGMLPackKind, Recipe: map[string]string{"export": export}})
+			if !ok || want.Path != path || want.Recipe["export"] != export {
+				t.Errorf("%d GB, %s: %v %s %v", gb, export, ok, want.Path, want.Recipe)
+			}
+		}
+	}
+	for _, e := range []shared.Entry{
+		{Kind: GGMLPackKind, Recipe: map[string]string{"export": "chat-none"}},
+		{Kind: GGMLPackKind, Recipe: map[string]string{"export": "other"}},
+		{Kind: TablesKind, Recipe: map[string]string{"export": "chat"}},
+	} {
+		if _, ok := GGMLWant(m, e); ok {
+			t.Errorf("%v: taken", e)
 		}
 	}
 }

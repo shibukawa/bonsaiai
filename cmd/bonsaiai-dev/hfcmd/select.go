@@ -378,9 +378,9 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 		// the package (export chat) at the model's version, and those quantized again from it
 		// (chat-NAME, qualcomm.ggml.requant) at theirs
 		want := map[string]string{"chat": at}
-		if g := chat.GGMLRecipeOf(m); g != nil {
-			for n, q := range g.Requant {
-				want["chat-"+n] = fmt.Sprintf("v%d", q.Version)
+		for export, v := range chat.GGMLExports(m) {
+			if export != "chat" {
+				want[export] = fmt.Sprintf("v%d", v)
 			}
 		}
 		for _, dir := range slices.Sorted(mapKeys(held[ggml.group])) {
