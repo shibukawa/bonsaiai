@@ -22,10 +22,7 @@ func gptOss(t *testing.T, device string, ctx int) (testLM, *tokenizer.Tokenizer)
 }
 
 // gptOssPrompt is the harmony prompt of a user's message, low reasoning, the final channel next.
-func gptOssPrompt(msg string) string {
-	return "<|start|>system<|message|>You are ChatGPT, a large language model trained by OpenAI.\nKnowledge cutoff: 2024-06\n\nReasoning: low\n\n# Valid channels: analysis, commentary, final. Channel must be included for every message.<|end|>" +
-		"<|start|>user<|message|>" + msg + "<|end|><|start|>assistant"
-}
+func gptOssPrompt(msg string) string { return GptOssUserPrompt(msg) }
 
 func TestGptOssGenerate(t *testing.T) {
 	m, tok := gptOss(t, "", 4096)

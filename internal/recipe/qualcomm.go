@@ -107,15 +107,52 @@ type Qualcomm struct {
 //     so not in GGMLFingerprint
 //   - Memory: the machine's memory in GB it runs on ggml's graphs from (chat.MachineMemory),
 //     QNN's packages on one of less (none: every machine); not of the package either
+//   - Requant: packages made from this one with tensors quantized again, by name, for machines
+//     of less memory (GGMLRequant); each its own version and fingerprint, not this one's
 type QualcommGGML struct {
-	Version   int               `yaml:"version"`
-	Release   string            `yaml:"release"`
-	Commit    string            `yaml:"commit"`
-	Quant     string            `yaml:"quant"`
-	Embedding string            `yaml:"embedding,omitempty"`
-	Tensors   map[string]string `yaml:"tensors,omitempty"`
-	Context   int               `yaml:"context,omitempty" json:"-"`
-	Memory    int               `yaml:"memory,omitempty" json:"-"`
+	Version   int                    `yaml:"version"`
+	Release   string                 `yaml:"release"`
+	Commit    string                 `yaml:"commit"`
+	Quant     string                 `yaml:"quant"`
+	Embedding string                 `yaml:"embedding,omitempty"`
+	Tensors   map[string]string      `yaml:"tensors,omitempty"`
+	Context   int                    `yaml:"context,omitempty" json:"-"`
+	Memory    int                    `yaml:"memory,omitempty" json:"-"`
+	Requant   map[string]GGMLRequant `yaml:"requant,omitempty" json:"-"`
+}
+
+// GGMLRequant is a package made from a model's ggml-hexagon package (its version of the recipe)
+// with the tensors Tensors names quantized again into Type, weighed by an importance matrix
+// measured over tools/ggml's calibration texts (ggmlmodels.Requant): gpt-oss-20b's experts in
+// Q2_K for 16 GB. A machine of less memory than Below runs it in place of the package (the one
+// of the least Below above the machine's); its export is chat-NAME (converted/MODEL/ggml-hexagon/
+// chat-NAME/vN).
+//   - Version: raise it whenever it, the package it is made from or the calibration texts change
+//     (testdata/ggml-versions.txt)
+type GGMLRequant struct {
+	Version int    `yaml:"version"`
+	Below   int    `yaml:"below"`
+	Tensors string `yaml:"tensors"`
+	Type    string `yaml:"type"`
+}
+
+// GGMLRequantTypes are the types a package's tensors are quantized again into: those the HTP
+// keeps as they are, smaller than MXFP4 (Q3_K it lays out as large: docs/design/qualcomm-hexagon.md).
+var GGMLRequantTypes = []string{"q2_k"}
+
+func (r GGMLRequant) check(at string) error {
+	switch {
+	case r.Version < 1:
+		return fmt.Errorf("%s.version: %d (1 or more)", at, r.Version)
+	case r.Below <= 0:
+		return fmt.Errorf("%s.below: %d (the GB of memory a machine has less of to run it)", at, r.Below)
+	case !slices.Contains(GGMLRequantTypes, r.Type):
+		return fmt.Errorf("%s.type: %q (%v)", at, r.Type, GGMLRequantTypes)
+	}
+	if _, err := regexp.Compile(r.Tensors); err != nil || r.Tensors == "" {
+		return fmt.Errorf("%s.tensors: %q is not a regular expression of tensors' names", at, r.Tensors)
+	}
+	return nil
 }
 
 var (
@@ -142,6 +179,14 @@ func (g QualcommGGML) check(at string) error {
 	for n, t := range g.Tensors {
 		if n == "" || !ggmlType.MatchString(t) {
 			return fmt.Errorf("%s.tensors: %q: %q", at, n, t)
+		}
+	}
+	for n, r := range g.Requant {
+		if !ggmlType.MatchString(n) {
+			return fmt.Errorf("%s.requant: %q is not a name", at, n)
+		}
+		if err := r.check(at + ".requant." + n); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -177,6 +222,29 @@ func (f *File) GGMLFingerprint(model string) string {
 	c := *g
 	c.Version = 0
 	b, _ := json.Marshal(c)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// GGMLRequantFingerprint is the SHA-256 (hex) of how model's package name of qualcomm.ggml.requant
+// is made, its version left out: its tensors and type, the package it is made from
+// (GGMLFingerprint and its version) and calib, the calibration texts' hash (ggmltools.CalibrationHash).
+func (f *File) GGMLRequantFingerprint(model, name, calib string) string {
+	g := f.QualcommGGMLOf(model)
+	if g == nil {
+		return ""
+	}
+	r, ok := g.Requant[name]
+	if !ok {
+		return ""
+	}
+	r.Version, r.Below = 0, 0 // Below: where it runs, not what it is
+	b, _ := json.Marshal(struct {
+		Requant     GGMLRequant
+		From        string
+		FromVersion int
+		Calib       string
+	}{r, f.GGMLFingerprint(model), g.Version, calib})
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

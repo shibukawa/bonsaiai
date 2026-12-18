@@ -375,8 +375,16 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 	held := listed(ctx, ls, only, m)
 	if ggml != nil {
 		at := fmt.Sprintf("v%d", m.Targets[cache.GGMLHexagonTarget])
+		// the package (export chat) at the model's version, and those quantized again from it
+		// (chat-NAME, qualcomm.ggml.requant) at theirs
+		want := map[string]string{"chat": at}
+		if g := chat.GGMLRecipeOf(m); g != nil {
+			for n, q := range g.Requant {
+				want["chat-"+n] = fmt.Sprintf("v%d", q.Version)
+			}
+		}
 		for _, dir := range slices.Sorted(mapKeys(held[ggml.group])) {
-			if path.Base(dir) != at {
+			if v, ok := want[path.Base(path.Dir(dir))]; !ok || path.Base(dir) != v {
 				continue
 			}
 			raw, e, err := readEntry(ctx, ls[held[ggml.group][dir]], dir)

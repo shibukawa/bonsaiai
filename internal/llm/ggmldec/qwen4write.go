@@ -153,6 +153,11 @@ func readGGUFHeader(ctx context.Context, i int, url string) (*ggufHeader, error)
 		return nil, err
 	}
 	defer body.Close()
+	return parseGGUFHeader(body, i, url)
+}
+
+// parseGGUFHeader reads a GGUF's header from body (the file's i-th source, named url).
+func parseGGUFHeader(body io.Reader, i int, url string) (*ggufHeader, error) {
 	r := &recReader{r: bufio.NewReaderSize(body, 1<<20)}
 	if string(r.read(4)) != "GGUF" {
 		return nil, fmt.Errorf("ggmldec: %s is not a GGUF", url)
