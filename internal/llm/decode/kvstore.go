@@ -3,9 +3,12 @@ package decode
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/shibukawa/bonsaiai"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
@@ -78,10 +81,22 @@ type rowStore struct {
 	row      int // the bytes of a head's row
 	slabs    [][]byte
 	scratch  []float32
+	// centred holds the rows less each channel's mean over the first centreRows positions, which
+	// it holds in fp16 (head) and adds back when a row is read: a few channels of gpt-oss's keys
+	// carry an offset 8 to 16 times their spread over the positions, which otherwise takes each
+	// group's scale. mu is the means, nil until the sequence passes centreRows
+	centred bool
+	head    []byte    // the first centreRows positions' rows, fp16, position after position
+	mu      []float32 // heads × d
+	back    []float32
 }
 
 // storeSlab is the positions of a slab of a rowStore.
 const storeSlab = 1024
+
+// centreRows is the positions of a centred rowStore held in fp16, whose mean it takes out of the
+// rows after them.
+const centreRows = 128
 
 func newRowStore(f KVFormat, heads, d int) (*rowStore, error) {
 	if f != KVF16 && d%kvGroup != 0 {
@@ -107,31 +122,97 @@ func (r *rowStore) at(pos, h int, alloc bool) []byte {
 	return r.slabs[j][o : o+r.row]
 }
 
-// put writes src, a row of d fp16 values, as position pos's row of head h.
+// put writes src, a row of d fp16 values, as position pos's row of head h. In a centred store
+// a row before centreRows drops the means (the sequence written again from there), and the first
+// row past them takes them.
 func (r *rowStore) put(pos, h int, src []byte) {
+	if r.centred && pos < centreRows {
+		if r.head == nil {
+			r.head = make([]byte, centreRows*r.heads*2*r.d)
+		}
+		o := (pos*r.heads + h) * 2 * r.d
+		copy(r.head[o:o+2*r.d], src)
+		r.mu = nil
+		return
+	}
 	dst := r.at(pos, h, true)
 	if r.f == KVF16 {
 		copy(dst, src)
 		return
 	}
 	vecops.F16ToF32(r.scratch, src)
+	if r.centred {
+		if r.mu == nil {
+			r.takeMeans()
+		}
+		for i, m := range r.mu[h*r.d : (h+1)*r.d] {
+			r.scratch[i] -= m
+		}
+	}
 	encodeKVRow(dst, r.scratch, r.f)
+}
+
+// takeMeans is each head's channels' means over the first centreRows positions (zeros for rows
+// never written).
+func (r *rowStore) takeMeans() {
+	r.mu = make([]float32, r.heads*r.d)
+	if r.head == nil {
+		return
+	}
+	row := make([]float32, r.d)
+	for pos := range centreRows {
+		for h := range r.heads {
+			o := (pos*r.heads + h) * 2 * r.d
+			vecops.F16ToF32(row, r.head[o:o+2*r.d])
+			for i, x := range row {
+				r.mu[h*r.d+i] += x
+			}
+		}
+	}
+	for i := range r.mu {
+		r.mu[i] /= centreRows
+	}
 }
 
 // get writes position pos's row of head h into dst as d fp16 values (zeros for a row never
 // written).
 func (r *rowStore) get(dst []byte, pos, h int) {
+	if r.back == nil {
+		r.back = make([]float32, r.d)
+	}
+	r.getInto(dst, pos, h, r.back)
+}
+
+// getInto is get with back, d values of scratch of the caller's: several goroutines read rows
+// at once (gatherRows).
+func (r *rowStore) getInto(dst []byte, pos, h int, back []float32) {
+	if r.centred && pos < centreRows {
+		if r.head == nil {
+			clear(dst[:2*r.d])
+			return
+		}
+		o := (pos*r.heads + h) * 2 * r.d
+		copy(dst[:2*r.d], r.head[o:o+2*r.d])
+		return
+	}
 	src := r.at(pos, h, false)
 	if src == nil {
 		clear(dst[:2*r.d])
 		return
 	}
 	decodeKVRow(dst, src, r.f, r.d)
+	if r.centred && r.mu != nil {
+		vecops.F16ToF32(back, dst[:2*r.d])
+		for i, m := range r.mu[h*r.d : (h+1)*r.d] {
+			back[i] += m
+		}
+		vecops.F32ToF16(dst[:2*r.d], back)
+	}
 }
 
 // bytes is the memory of the slabs.
 func (r *rowStore) bytes() int64 {
-	var n int64
+	n := int64(len(r.head))
 	for _, s := range r.slabs {
 		n += int64(len(s))
 	}
@@ -259,17 +340,36 @@ func (s *Session) makeStores() error {
 		if c.chunk == 0 {
 			continue
 		}
-		f := s.kvf
-		if strings.HasPrefix(c.out, "kv_idx_") && f != KVF16 {
-			f = KVInt8
+		f, err := s.storeFormat(c.out)
+		if err != nil {
+			return err
 		}
 		r, err := newRowStore(f, c.heads, c.d)
 		if err != nil {
 			return err
 		}
+		// the keys less their channels' means (BONSAIAI_DEV's kv.centre)
+		r.centred = f != KVF16 && strings.HasPrefix(c.out, "kv_k_") && devenv.On("kv.centre")
 		s.store[c.out] = r
 	}
 	return nil
+}
+
+// storeFormat is the format the host holds the cache out in: the session's, the indexers' raw keys
+// (kv_idx_N) in int8 unless it is f16, and the keys (kv_k_N) in BONSAIAI_DEV's kv.keys when given.
+func (s *Session) storeFormat(out string) (KVFormat, error) {
+	f := s.kvf
+	if strings.HasPrefix(out, "kv_idx_") && f != KVF16 {
+		f = KVInt8
+	}
+	if v := devenv.Value("kv.keys"); v != "" && strings.HasPrefix(out, "kv_k_") {
+		kf, err := ParseKVFormat(v)
+		if err != nil || kf == KVChunks {
+			return f, fmt.Errorf("decode: kv.keys %q is not f16, int8 or int4", v)
+		}
+		f = kf
+	}
+	return f, nil
 }
 
 // KVFormat is the format the session holds its long caches in (SetKVFormat).
@@ -322,11 +422,10 @@ func (s *Session) storeBytes() int64 {
 // of the step sees (up to its own, those its indexer keeps when keeps has its row), gathered in
 // order into the buffers of the shortest attention program that holds them, or of the longest in
 // as many calls as they take, merged. A layer whose query is the last token's alone
-// (Session.oneRow) attends on the program of the fewest tokens per step, as attendOne.
+// (Session.oneRow) attends on the program of the fewest tokens per step, as attendOne. A layer
+// with sinks (gpt-oss) has them added in the merge, or by the program that takes them (Sink) when
+// the positions take one call.
 func (s *Session) attendStore(st *step, layer int, kc, vc *kvCache, rows, valid int, keeps [][]bool) error {
-	if len(s.sinks[layer]) > 0 {
-		return fmt.Errorf("decode: layer %d has sinks, which the host's rows do not take", layer)
-	}
 	p := st.p
 	n := min(valid, rows) // the step's queries
 	ast := st             // the step whose attention programs run
@@ -383,6 +482,14 @@ func (s *Session) attendStore(st *step, layer int, kc, vc *kvCache, rows, valid 
 		}
 	}
 	calls := (len(sel) + att.Chunk - 1) / att.Chunk
+	sinks := len(s.sinks[layer]) > 0
+	if sinks && att.Sink != nil {
+		if calls > 1 {
+			return fmt.Errorf("decode: layer %d has sinks, which its program takes, over %d calls", layer, calls)
+		}
+		s.putSinks(att, layer)
+	}
+	merged := calls > 1 || sinks && att.Sink == nil // the calls' outputs go through the merge
 	// the queries, the token's row alone where the layer computes that one
 	qb := p.Out[fmt.Sprintf("attn_q_%d", layer)]
 	heads, d := kc.heads, kc.d
@@ -416,20 +523,13 @@ func (s *Session) attendStore(st *step, layer int, kc, vc *kvCache, rows, valid 
 		ast.gather[gc] = g
 	}
 	hide := vecops.F16Bits(-1e4)
-	row := 2 * d
-	if calls > 1 {
+	if merged {
 		ast.merge.Reset()
 	}
 	for ci := range calls {
 		part := sel[ci*gc : min((ci+1)*gc, len(sel))]
 		kb, vb, mb := g[0].Bytes(), g[1].Bytes(), g[2].Bytes()
-		for i, at := range part {
-			for h := range heads {
-				o := (h*gc + i) * row
-				s.getRow(kb[o:o+row], kc, int(at), h)
-				s.getRow(vb[o:o+row], vc, int(at), h)
-			}
-		}
+		s.gatherRows(kb, vb, kc, vc, part, gc)
 		for t := range aq {
 			qpos, keep := query(t)
 			m := mb[2*t*gc : 2*(t+1)*gc]
@@ -446,14 +546,15 @@ func (s *Session) attendStore(st *step, layer int, kc, vc *kvCache, rows, valid 
 		if err := att.Run(g[0], g[1], g[2]); err != nil {
 			return fmt.Errorf("decode: attention of layer %d over its gathered positions: %w", layer, err)
 		}
-		if calls > 1 {
+		if merged {
 			bonsaiai.DecodeF16(ast.o[0], att.O)
 			bonsaiai.DecodeF16(ast.o[1], att.M)
 			bonsaiai.DecodeF16(ast.o[2], att.L)
 			ast.merge.Add(ast.o[0], ast.o[1], ast.o[2])
 		}
 	}
-	if calls > 1 {
+	if merged {
+		s.addSink(layer, ast.merge, aq)
 		ast.merge.Result(ast.res)
 	} else if !one {
 		if b, ok := p.In[fmt.Sprintf("attn_o_%d", layer)]; ok && len(b) == len(att.O) {
@@ -476,6 +577,58 @@ func (s *Session) attendStore(st *step, layer int, kc, vc *kvCache, rows, valid 
 	return nil
 }
 
+// gatherWorkers is the goroutines that read the rows of a call of the attention (gatherRows);
+// gatherMin the rows below which one does (a variable for the tests).
+const gatherWorkers = 4
+
+var gatherMin = 512
+
+// gatherRows writes the keys' and values' rows of the positions part, the host's, into kb and vb
+// (1, heads, gc, d: head after head, a position's row at its index in part), in gatherWorkers
+// goroutines.
+func (s *Session) gatherRows(kb, vb []byte, kc, vc *kvCache, part []int32, gc int) {
+	kr, vr := s.store[kc.out], s.store[vc.out]
+	heads, row := kc.heads, 2*kc.d
+	one := func(lo, hi int, back []float32) {
+		for i := lo; i < hi; i++ {
+			at := int(part[i])
+			for h := range heads {
+				o := (h*gc + i) * row
+				kr.getInto(kb[o:o+row], at, h, back)
+				vr.getInto(vb[o:o+row], at, h, back)
+			}
+		}
+	}
+	w := gatherWorkers
+	if len(part) < gatherMin {
+		w = 1
+	}
+	if s.gatherBack == nil {
+		s.gatherBack = make([][]float32, gatherWorkers)
+		for i := range s.gatherBack {
+			s.gatherBack[i] = make([]float32, max(kc.d, vc.d))
+		}
+	}
+	if w == 1 {
+		one(0, len(part), s.gatherBack[0])
+		return
+	}
+	var wg sync.WaitGroup
+	n := (len(part) + w - 1) / w
+	for k := range w {
+		lo, hi := k*n, min((k+1)*n, len(part))
+		if lo >= hi {
+			break
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			one(lo, hi, s.gatherBack[k])
+		}()
+	}
+	wg.Wait()
+}
+
 // HeldRowBytes is the memory a position of the long caches takes as the session holds them: in
 // its format on the host (SetKVFormat), else in fp16 (RowBytes).
 func (s *Session) HeldRowBytes() int {
@@ -484,23 +637,31 @@ func (s *Session) HeldRowBytes() int {
 	}
 	n := 0
 	for _, c := range s.longCaches() {
-		f := s.kvf
-		if strings.HasPrefix(c.out, "kv_idx_") && f != KVF16 {
-			f = KVInt8
+		f, err := s.storeFormat(c.out)
+		if err != nil {
+			f = s.kvf // makeStores has reported it
 		}
 		n += c.heads * f.RowBytes(c.d)
 	}
 	return n
 }
 
-// heldRows are the host's rows of a Save, by the cache's output: the slabs up to its position,
-// in the session's format.
-type heldRows map[string][][]byte
+// heldRows are the host's rows of a Save, by the cache's output, in the session's format.
+type heldRows map[string]heldStore
+
+// heldStore is a rowStore's rows of a Save: the slabs up to its position, and a centred store's
+// first rows and means.
+type heldStore struct {
+	slabs [][]byte
+	head  []byte
+	mu    []float32
+}
 
 func (h heldRows) bytes() int64 {
 	var n int64
-	for _, slabs := range h {
-		for _, b := range slabs {
+	for _, st := range h {
+		n += int64(len(st.head) + 4*len(st.mu))
+		for _, b := range st.slabs {
 			n += int64(len(b))
 		}
 	}
@@ -511,16 +672,23 @@ func (h heldRows) bytes() int64 {
 func (s *Session) saveStore(pos int) heldRows {
 	out := heldRows{}
 	for out_, r := range s.store {
-		var slabs [][]byte
+		var st heldStore
 		for j := 0; j*storeSlab < pos && j < len(r.slabs); j++ {
 			if r.slabs[j] == nil {
-				slabs = append(slabs, nil)
+				st.slabs = append(st.slabs, nil)
 				continue
 			}
 			n := min(pos-j*storeSlab, storeSlab) * r.heads * r.row
-			slabs = append(slabs, append([]byte(nil), r.slabs[j][:n]...))
+			st.slabs = append(st.slabs, append([]byte(nil), r.slabs[j][:n]...))
 		}
-		out[out_] = slabs
+		if r.head != nil {
+			n := min(pos, centreRows) * r.heads * 2 * r.d
+			st.head = append(make([]byte, 0, len(r.head)), r.head[:n]...)
+		}
+		if pos > centreRows {
+			st.mu = slices.Clone(r.mu)
+		}
+		out[out_] = st
 	}
 	return out
 }
@@ -528,18 +696,25 @@ func (s *Session) saveStore(pos int) heldRows {
 // restoreStore puts rows of saveStore back, and has the indexers take the raw keys of the
 // positions before pos again.
 func (s *Session) restoreStore(h heldRows, pos int) {
-	for out, slabs := range h {
+	for out, st := range h {
 		r := s.store[out]
 		if r == nil {
 			continue
 		}
-		for j, b := range slabs {
+		for j, b := range st.slabs {
 			if b == nil {
 				continue
 			}
 			r.at(j*storeSlab, 0, true) // the slab allocated
 			copy(r.slabs[j], b)
 		}
+		if st.head != nil {
+			if r.head == nil {
+				r.head = make([]byte, centreRows*r.heads*2*r.d)
+			}
+			copy(r.head, st.head)
+		}
+		r.mu = slices.Clone(st.mu)
 	}
 	s.indexersFrom(0, pos)
 }

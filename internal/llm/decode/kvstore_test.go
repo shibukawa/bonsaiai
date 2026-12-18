@@ -208,6 +208,11 @@ func idxProgram(q, n int, lastRow bool, tab **tables, out *[]float32, smaller ..
 // holds when it is not nil), the keys and values through fp16 and the format f, a head's row at a
 // time: heads × fD.
 func refAttention(tab *tables, pos int, keep []bool, f KVFormat) []float32 {
+	return refAttentionSinks(tab, pos, keep, f, nil)
+}
+
+// refAttentionSinks is refAttention with each head's sink (gpt-oss) in the softmax, nil for none.
+func refAttentionSinks(tab *tables, pos int, keep []bool, f KVFormat, sinks []float32) []float32 {
 	r16 := func(x []float32) []float32 {
 		b := make([]byte, 2*len(x))
 		bonsaiai.EncodeF16(b, x)
@@ -255,6 +260,9 @@ func refAttention(tab *tables, pos int, keep []bool, f KVFormat) []float32 {
 				acc[i] += e * float64(v[g*fD+i])
 			}
 		}
+		if sinks != nil {
+			sum += math.Exp(float64(sinks[h]) - top)
+		}
 		for i := range fD {
 			o[h*fD+i] = float32(acc[i] / sum)
 		}
@@ -267,6 +275,8 @@ func refAttention(tab *tables, pos int, keep []bool, f KVFormat) []float32 {
 // gathered positions in several calls, merged) with the indexer narrowing past 40, a layer of the
 // last row alone, then tokens one at a time; the prompt store's rows come back the same.
 func TestKVFormatSessions(t *testing.T) {
+	defer func(m int) { gatherMin = m }(gatherMin)
+	gatherMin = 8 // the rows read by several goroutines
 	const n, prompt, gen = 200, 150, 20
 	tab := newTables(n, 7)
 	for _, lastRow := range []bool{false, true} {
@@ -368,5 +378,136 @@ func TestKVFormatSessions(t *testing.T) {
 			held := s.HeldBytes()
 			t.Logf("last row %v, %s: off by %.3g, %d bytes held", lastRow, f, worst, held)
 		}
+	}
+}
+
+// A layer with sinks (gpt-oss: attn_sink_N) attends over the host's rows as the reference with the
+// sinks, and as over the programs' chunks: a prompt of 4 tokens a call past several chunks (the
+// gathered positions in several calls) and one call of a shorter program, then tokens one at a
+// time.
+func TestKVFormatSinks(t *testing.T) {
+	defer func(m int) { gatherMin = m }(gatherMin)
+	gatherMin = 8
+	const n, prompt, gen = 200, 150, 20
+	tab := newTables(n, 11)
+	sinks := []float32{0.5, -1, 2, 0} // a head's: 2 weighs as much as a few keys
+	for _, f := range []KVFormat{KVChunks, KVF16, KVInt8, KVInt4} {
+		var out []float32
+		withSinks := func(p Program) Program {
+			p.Out["attn_sink_1"], p.OutShape["attn_sink_1"] = make([]byte, 2*fH), []int{1, fH}
+			bonsaiai.EncodeF16(p.Out["attn_sink_1"], sinks)
+			return p
+		}
+		s, err := New(withSinks(idxProgram(1, n, false, &tab, &out, 16, 32)), fakeModel{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Add(withSinks(idxProgram(4, n, false, &tab, &out, 16, 32))); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetKVFormat(f); err != nil {
+			t.Fatal(err)
+		}
+		var worst float64
+		check := func(pos, row, rows int) {
+			want := refAttentionSinks(tab, pos, nil, f, sinks)
+			for h := range fH {
+				for i := range fD {
+					worst = max(worst, math.Abs(float64(out[(h*rows+row)*fD+i]-want[h*fD+i])))
+				}
+			}
+		}
+		for pos := 0; pos < prompt+gen; {
+			k := 1
+			if pos < prompt {
+				k = min(4, prompt-pos)
+			}
+			emb := make([][]float32, k)
+			for i := range emb {
+				emb[i] = []float32{float32(pos + i)}
+			}
+			if _, err := s.Step(emb); err != nil {
+				t.Fatalf("%s at %d: %v", f, pos, err)
+			}
+			if k == 1 {
+				check(pos, 0, 1)
+			} else if k == 4 {
+				for r := range 4 {
+					check(pos+r, r, 4)
+				}
+			}
+			pos += k
+		}
+		if worst > 4e-3 {
+			t.Errorf("%s: off the reference by %g", f, worst)
+		}
+		t.Logf("%s: off by %.3g", f, worst)
+	}
+}
+
+// A centred store gives the first centreRows positions back as written and the rows after them,
+// whose channels carry offsets far larger than their spread (as gpt-oss's keys), closer than a
+// store that is not centred; rows before centreRows written again (a sequence from the start)
+// have the means taken again from them.
+func TestCentredRows(t *testing.T) {
+	const d, heads, n = 64, 2, 400
+	rows := func(seed int64, off float32) [][]byte {
+		rng := rand.New(rand.NewPCG(uint64(seed), 7))
+		out := make([][]byte, n*heads)
+		for i := range out {
+			v := make([]float32, d)
+			for c := range v {
+				v[c] = float32(rng.NormFloat64())
+			}
+			v[3] += off // the offsets
+			v[40] -= off * 0.7
+			out[i] = make([]byte, 2*d)
+			bonsaiai.EncodeF16(out[i], v)
+		}
+		return out
+	}
+	errOf := func(r *rowStore, want [][]byte, from int) float64 {
+		var e float64
+		got := make([]byte, 2*d)
+		for pos := from; pos < n; pos++ {
+			for h := range heads {
+				r.get(got, pos, h)
+				w, g := dec(want[pos*heads+h]), dec(got)
+				for c := range w {
+					e += math.Abs(float64(g[c] - w[c]))
+				}
+			}
+		}
+		return e / float64((n-from)*heads*d)
+	}
+	write := func(r *rowStore, rs [][]byte) {
+		for pos := range n {
+			for h := range heads {
+				r.put(pos, h, rs[pos*heads+h])
+			}
+		}
+	}
+	a := rows(1, 40)
+	plain, _ := newRowStore(KVInt4, heads, d)
+	write(plain, a)
+	centred, _ := newRowStore(KVInt4, heads, d)
+	centred.centred = true
+	write(centred, a)
+	if e := errOf(centred, a, 0); e >= errOf(plain, a, 0)/2 {
+		t.Errorf("centred rows off by %g, plain ones by %g", e, errOf(plain, a, 0))
+	}
+	got := make([]byte, 2*d)
+	for pos := range centreRows {
+		centred.get(got, pos, 1)
+		if !bytes.Equal(got, a[pos*heads+1]) {
+			t.Fatalf("position %d not as written", pos)
+		}
+	}
+	t.Logf("int4, mean error: plain %.4f, centred %.4f", errOf(plain, a, 0), errOf(centred, a, 0))
+	// another sequence over it, of other offsets: the means its own
+	b := rows(2, -25)
+	write(centred, b)
+	if e := errOf(centred, b, 0); e >= errOf(plain, a, 0)/2 {
+		t.Errorf("the second sequence off by %g", e)
 	}
 }

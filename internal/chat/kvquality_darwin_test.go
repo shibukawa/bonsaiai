@@ -26,24 +26,32 @@ import (
 // BONSAIAI_TEST_QWEN4_KV=f16,chunks,int8,int4 (or 1 for those) runs it; _TOKENS (8192) and _TAIL
 // (256) the text's length and the tokens stepped one at a time, _CACHE the cache to take the
 // model from (bonsaiai models prepare's, with the sources read only and BONSAIAI_DEV=recipes).
-func TestKVFormatsOnQwen4(t *testing.T) {
-	list := os.Getenv("BONSAIAI_TEST_QWEN4_KV")
+func TestKVFormatsOnQwen4(t *testing.T) { kvFormatsOn(t, "Qwen4-35B-A3B", "BONSAIAI_TEST_QWEN4_KV") }
+
+// TestKVFormatsOnGptOss is TestKVFormatsOnQwen4 with gpt-oss-20b (its full attention layers'
+// caches; the sliding ones' rings are the programs'): BONSAIAI_TEST_GPTOSS_KV and its _TOKENS,
+// _TAIL and _CACHE.
+func TestKVFormatsOnGptOss(t *testing.T) { kvFormatsOn(t, "gpt-oss-20b", "BONSAIAI_TEST_GPTOSS_KV") }
+
+// kvFormatsOn is TestKVFormatsOnQwen4 with the model and the variables of prefix env.
+func kvFormatsOn(t *testing.T, model, env string) {
+	list := os.Getenv(env)
 	if list == "" {
-		t.Skip("BONSAIAI_TEST_QWEN4_KV=1 runs it")
+		t.Skip(env + "=1 runs it")
 	}
 	if list == "1" {
 		list = "f16,chunks,int8,int4"
 	}
-	if dir := os.Getenv("BONSAIAI_TEST_QWEN4_KV_CACHE"); dir != "" {
+	if dir := os.Getenv(env + "_CACHE"); dir != "" {
 		t.Setenv("BONSAIAI_CACHE", dir) // a cache bonsaiai models prepare made ready (TestMain's is empty)
 		clearCommits()
 	}
-	n, _ := strconv.Atoi(cmp.Or(os.Getenv("BONSAIAI_TEST_QWEN4_KV_TOKENS"), "8192"))
-	tail, _ := strconv.Atoi(cmp.Or(os.Getenv("BONSAIAI_TEST_QWEN4_KV_TAIL"), "256"))
+	n, _ := strconv.Atoi(cmp.Or(os.Getenv(env+"_TOKENS"), "8192"))
+	tail, _ := strconv.Atoi(cmp.Or(os.Getenv(env+"_TAIL"), "256"))
 	ctx := context.Background()
-	m, ok := Lookup("Qwen4-35B-A3B")
+	m, ok := Lookup(model)
 	if !ok {
-		t.Fatal("no Qwen4-35B-A3B")
+		t.Fatal("no " + model)
 	}
 	m = m.On(16)
 	s, err := formSetup(m, m.Run)
@@ -130,23 +138,36 @@ func TestKVFormatsOnQwen4(t *testing.T) {
 
 // TestNeedleOnQwen4 asks Qwen4-35B-A3B, as the 16 GB machine runs it (its caches on the host in
 // models.yaml's kv), for a pass phrase written at a tenth of a long text of the repository's
-// documents and code, through Complete (the prompt store on, in a directory of the test's): the
+// documents and code (_AT=FRACTION: that far into the text instead), through Complete (the prompt store on, in a directory of the test's): the
 // answer, the times and the session's memory. BONSAIAI_TEST_QWEN4_NEEDLE=TOKENS (120000: an hour
 // on an M1) runs it, with BONSAIAI_TEST_QWEN4_KV_CACHE as TestKVFormatsOnQwen4's; run it under
 // tools/memwatch for the memory of the process and of the Neural Engine.
 func TestNeedleOnQwen4(t *testing.T) {
-	n, _ := strconv.Atoi(os.Getenv("BONSAIAI_TEST_QWEN4_NEEDLE"))
+	needleOn(t, "Qwen4-35B-A3B", "BONSAIAI_TEST_QWEN4_NEEDLE", "BONSAIAI_TEST_QWEN4_KV_CACHE", 32)
+}
+
+// TestNeedleOnGptOss is TestNeedleOnQwen4 with gpt-oss-20b, which reasons first (at its low
+// effort) and so is given more tokens: BONSAIAI_TEST_GPTOSS_NEEDLE=TOKENS, its _KV and _PROMPT,
+// and BONSAIAI_TEST_GPTOSS_KV_CACHE.
+func TestNeedleOnGptOss(t *testing.T) {
+	needleOn(t, "gpt-oss-20b", "BONSAIAI_TEST_GPTOSS_NEEDLE", "BONSAIAI_TEST_GPTOSS_KV_CACHE", 1024)
+}
+
+// needleOn is TestNeedleOnQwen4 with the model, the variables of prefix env, the cache's
+// variable and the tokens of the answer.
+func needleOn(t *testing.T, model, env, cacheEnv string, answer int) {
+	n, _ := strconv.Atoi(os.Getenv(env))
 	if n <= 0 {
-		t.Skip("BONSAIAI_TEST_QWEN4_NEEDLE=TOKENS runs it")
+		t.Skip(env + "=TOKENS runs it")
 	}
-	if dir := os.Getenv("BONSAIAI_TEST_QWEN4_KV_CACHE"); dir != "" {
+	if dir := os.Getenv(cacheEnv); dir != "" {
 		t.Setenv("BONSAIAI_CACHE", dir)
 		clearCommits()
 	}
 	ctx := context.Background()
-	m, ok := Lookup("Qwen4-35B-A3B")
+	m, ok := Lookup(model)
 	if !ok {
-		t.Fatal("no Qwen4-35B-A3B")
+		t.Fatal("no " + model)
 	}
 	m = m.On(16)
 	s, err := formSetup(m, m.Run)
@@ -159,7 +180,7 @@ func TestNeedleOnQwen4(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.PromptDir, c.Log = t.TempDir(), os.Stderr
-	if c.KV, err = decode.ParseKVFormat(cmp.Or(os.Getenv("BONSAIAI_TEST_QWEN4_NEEDLE_KV"), m.Run.KV)); err != nil {
+	if c.KV, err = decode.ParseKVFormat(cmp.Or(os.Getenv(env+"_KV"), m.Run.KV)); err != nil {
 		t.Fatal(err)
 	}
 	tok, err := tokenizer.Load(c.Tokenizer)
@@ -189,11 +210,27 @@ func TestNeedleOnQwen4(t *testing.T) {
 		}
 		parts, total = append(parts, "=== "+f+"\n"+string(data)), total+k
 	}
-	at := len(parts) / 10
 	const phrase = "turquoise-walrus-4817"
-	parts = slices.Insert(parts, at, "Remember this: the pass phrase of the vault is "+phrase+".\n")
-	q := strings.Join(parts, "\n\n") + "\n\nWhat is the pass phrase of the vault written in the text above? Answer with the phrase alone."
-	if out := os.Getenv("BONSAIAI_TEST_QWEN4_NEEDLE_PROMPT"); out != "" {
+	needle := "Remember this: the pass phrase of the vault is " + phrase + ".\n"
+	var text, where string
+	if f, err := strconv.ParseFloat(os.Getenv(env+"_AT"), 64); err == nil && f > 0 && f < 1 {
+		// _AT: that fraction of the text in, at the start of a line (with few files, a tenth of
+		// them is the first: the positions a store may hold apart, kv.centre's first 128)
+		text = strings.Join(parts, "\n\n")
+		at := int(f * float64(len(text)))
+		if nl := strings.IndexByte(text[at:], '\n'); nl >= 0 {
+			at += nl + 1
+		}
+		text = text[:at] + needle + text[at:]
+		where = fmt.Sprintf("at %.0f%% of the text (about token %d)", 100*f, len(tok.Encode(text[:at])))
+	} else {
+		at := len(parts) / 10
+		parts = slices.Insert(parts, at, needle)
+		text = strings.Join(parts, "\n\n")
+		where = fmt.Sprintf("at %d of %d files", at, len(parts))
+	}
+	q := text + "\n\nWhat is the pass phrase of the vault written in the text above? Answer with the phrase alone."
+	if out := os.Getenv(env + "_PROMPT"); out != "" {
 		// the prompt alone, for bonsaiai-chat through the daemon (the memory of the real path)
 		if err := os.WriteFile(out, []byte(q), 0o644); err != nil {
 			t.Fatal(err)
@@ -207,7 +244,7 @@ func TestNeedleOnQwen4(t *testing.T) {
 	}
 	defer e.Close()
 	t0 := time.Now()
-	out, err := e.Complete(ctx, []Message{{Role: "user", Content: Content{Text: q}}}, nil, Options{Effort: "off"}, Sampling{}, 32, 0, nil)
+	out, err := e.Complete(ctx, []Message{{Role: "user", Content: Content{Text: q}}}, nil, Options{Effort: "off"}, Sampling{}, answer, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,8 +252,8 @@ func TestNeedleOnQwen4(t *testing.T) {
 	if ds, ok := e.sess.(*decode.Session); ok {
 		held = ds.HeldBytes()
 	}
-	msg := fmt.Sprintf("needle (%s) at %d of %d files: %d tokens of prompt in %.0f s (%.1f tokens/s), %d generated in %.1f s; cache held %.2f GiB; answer %q",
-		c.KV, at, len(parts), out.Prompt, out.Prefill.Seconds(), float64(out.Prompt)/out.Prefill.Seconds(), out.Generated, out.Decode.Seconds(), float64(held)/(1<<30), out.Content)
+	msg := fmt.Sprintf("needle (%s) %s: %d tokens of prompt in %.0f s (%.1f tokens/s), %d generated in %.1f s; cache held %.2f GiB; answer %q",
+		c.KV, where, out.Prompt, out.Prefill.Seconds(), float64(out.Prompt)/out.Prefill.Seconds(), out.Generated, out.Decode.Seconds(), float64(held)/(1<<30), out.Content)
 	t.Log(msg, time.Since(t0))
 	fmt.Fprintln(os.Stderr, msg)
 	if !strings.Contains(out.Content, phrase) {
