@@ -354,7 +354,7 @@ models:
       bonsaiai/gpt-oss-20b:
         amd-xdna2: 2201b1c06929bf1e00c9c61bb50d1b28c4c8c7f4
         apple: afb66c8d5b7a7cc87451e19a663c90c761743c1e
-        ggml-hexagon: 24d723cb010dd5fbf7207c6f2b48308f68e60a41
+        ggml-hexagon: 2df0f10c1f2e97e601aab379859111cf01672478
     exports:
       amd-xdna2:
         gpt-oss-20b.amd-npu2: v7 sha256:ea082ce0e378596a41f50a622ade798ab360dda7972c707f94d15ffdd2de22f1
