@@ -110,6 +110,7 @@ Its form changes with the machine's memory, so the rows are split.
 - The Ryzen AI 9 365's 16 GB rows (its memory too) ran under a memory limit of 12 GB, its experts' file out of the page cache before each run. From 48 GB it runs on AMD FastFlowLM's overlays.
 - The Snapdragon X2 Plus (2026-12-16): 200 tokens of Go code with the multi-token prediction layer's 3 drafts, the model loaded before (15.8–17.4 without them; QNN's on a 300 token answer). Its experts are 3 bit there and its first 7 layers run on the CPU: an NPU session of the Snapdragon maps 16 GB at most. Its CPU layers are why the answer draws more than on QNN.
 - First run: nothing is compiled on the Snapdragon X2 Plus's ggml-hexagon; the model loads in about 75 s.
+- Long prompts on a 16 GB M1 (2026-12-18, the test tools: the repository's design documents, then tokens one at a time without drafts; the keys and values in 4 bits on the host): 8192 tokens read at about 32 tokens/s (252 s) and 8.1 tokens/s after them, 32768 tokens at about 30 (1107 s) and 6.9 after. The cache held 56 MiB and 223 MiB. Reading the host's rows in four threads (#633) took the 8192 token decode from 6.7 to 8.1; at 32768 it is the same.
 
 ### gpt-oss-20b
 
@@ -123,6 +124,8 @@ Its form changes with the machine's memory, so the rows are split.
 - The M1 and the Ryzen AI 9 365 (2026-12-16): 150 tokens of answer to the M3's Japanese, English and code requests at the definition's temperature of 0.6 (two rounds on the M1).
 - Its experts run on the CPU on a Mac, so its prompts are bound by the CPU there.
 - First run: about 3.5 minutes on an M1 (the download included).
+- Long prompts on a 16 GB M1 (2026-12-16 to 18, the test tools: the repository's design documents, then tokens one at a time): 4032 tokens read at about 44 tokens/s (92 s) and 11.3 tokens/s after them, 7936 tokens at 46–49 (162–173 s) and 10.8–11.1 after, 32512–32704 tokens at 33–35 (930–991 s) and 6.5–7.1 after. Its keys and values grow by 24 KiB a token (3.0 GiB at 131072, which fits a 16 GB machine).
+- Held in 8 bits on the host (`BONSAIAI_DEV=kv=int8,kv.centre=1`, not the default), the cache is half (1.47 GiB at 120177 tokens) and still found a pass phrase in the middle of 120177 tokens, but each token gathers every row again: 9.2 tokens/s at 4032 tokens, 4.1 at 32512, about 0.9 at 120177 (its prompt 18.3 tokens/s, 6569 s).
 
 ## Images
 
