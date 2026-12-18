@@ -34,7 +34,7 @@ models:
 		t.Errorf("extends did not inherit the agent: %+v", mine.Agent)
 	}
 	oss, _ := Lookup("gpt-oss-20b")
-	if a := oss.Agent; a == nil || a.Steps == nil || *a.Steps != 40 || a.ThinkBudget == nil || *a.ThinkBudget != 2048 {
+	if a := oss.Agent; a == nil || a.Steps == nil || *a.Steps != 40 || a.ThinkBudget == nil || *a.ThinkBudget != 8192 {
 		t.Errorf("gpt-oss-20b's agent over the file: %+v", a)
 	}
 	lfm, _ := Lookup("LFM3-1.7B")

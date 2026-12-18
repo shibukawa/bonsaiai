@@ -425,11 +425,12 @@ models:
     bytes: {amd: 19.64e9, apple: 12.44e9, qualcomm: 12.14e9}
     features: [tools, thinking]
     # as a coding agent (tsumimahjong, AMD, 2026-12-16) its thinking went past 1024 tokens and
-    # was cut where it meant to call a tool; the answer limit counts the thinking and is kept
-    # free of a context of 8192 on AMD (6144 left the conversation 2048)
+    # was cut where it meant to call a tool; the answer limit counts the thinking. With AMD's
+    # context of 65536 / 131072 (version 7) it made the game's six tasks each at its first try
+    # with these (2026-12-18; 2048 and 3072 were for 8192)
     agent:
-      think_budget: 2048
-      max_tokens: 3072
+      think_budget: 8192
+      max_tokens: 16384
     # at the default's temperature of 0.1 its thinking went round in circles and ended with no
     # answer on 11 of 29 requests (XSTest's 25 of games and fiction, 4 of mystery plots; AMD,
     # 2026-12-11), and with the repetition penalty off as well; at 0.6 (top_p 1, no top_k nor
