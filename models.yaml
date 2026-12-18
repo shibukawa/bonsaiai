@@ -357,8 +357,8 @@ models:
         ggml-hexagon: 24d723cb010dd5fbf7207c6f2b48308f68e60a41
     exports:
       amd-xdna2:
-        gpt-oss-20b.amd-npu2: v8 sha256:6747aa37ac2d47ac418e86e08a32363caac4a97317a957cf9bd19cf1581390cf
-        gpt-oss-20b.amd-npu2-p16: v8 sha256:12065a1511b508134eeceb3f0b5bc242f0d0b0d99c49b48a219e070442345bd8
+        gpt-oss-20b.amd-npu2: v7 sha256:ea082ce0e378596a41f50a622ade798ab360dda7972c707f94d15ffdd2de22f1
+        gpt-oss-20b.amd-npu2-p16: v7 sha256:1610c26e5182edaf5c6125c75fbd85174fb620cfcdc147b3d79c5859cde82781
       coreai:
         chat/M1: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v7 sha256:49ad428927edda29a99f4b60f7b344bc6a4f56aa80f8f0020a224ff1203b07b9
         chat/M2: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v7 sha256:49ad428927edda29a99f4b60f7b344bc6a4f56aa80f8f0020a224ff1203b07b9
