@@ -81,6 +81,18 @@ type GptOss struct {
 	*decoder
 	Cfg  GptOssConfig
 	rope ggml.Rope
+	// capture keeps each layer's experts' inputs, activations and choices of the last graph
+	// built (caps) for an importance matrix (WriteGptOssSmall)
+	capture bool
+	caps    []gptOssCap
+}
+
+// gptOssCap is a layer's tensors of a call for an importance matrix: x the rows the experts'
+// up and gate read (hidden, n), act what down reads (ff, k, n), logits the router's (experts, n:
+// its top k chose them; argsort's top k is a view the host does not read whole).
+type gptOssCap struct {
+	il             int
+	x, act, logits ggml.Tensor
 }
 
 // OpenGptOss loads a gpt-oss GGUF onto a backend, with a cache of ctx positions. The token table
@@ -132,6 +144,9 @@ const (
 func (m *GptOss) build(b *dBuilder, all bool) ggml.Tensor {
 	c, cfg, n := b.c, &m.Cfg, int64(b.n)
 	b.inputs()
+	if m.capture {
+		m.caps = nil
+	}
 	keep := n
 	if !all {
 		keep = 1
@@ -178,10 +193,24 @@ func (m *GptOss) experts(b *dBuilder, il int, x ggml.Tensor) ggml.Tensor {
 	w := c.GetRows(c.Reshape3D(logits, 1, int64(cfg.Experts), n), sel)                           // 1, k, n
 	w = c.Reshape3D(c.SoftMax(c.Reshape2D(w, k, n)), 1, k, n)
 	in := c.Reshape3D(x, d, 1, n)
-	up := c.AddID(c.MulMatID(b.wt(il, "ffn_up_exps.weight"), in, sel), b.wt(il, "ffn_up_exps.bias"), sel)
-	gate := c.AddID(c.MulMatID(b.wt(il, "ffn_gate_exps.weight"), in, sel), b.wt(il, "ffn_gate_exps.bias"), sel)
+	// a k-quant's rows padded to 256s (WriteGptOssSmall): the rows they multiply padded with zeros
+	widen := func(a, w ggml.Tensor) ggml.Tensor {
+		if p := w.Ne[0] - a.Ne[0]; p > 0 {
+			return c.Pad(a, int(p), 0, 0, 0)
+		}
+		return a
+	}
+	upW, gateW, downW := b.wt(il, "ffn_up_exps.weight"), b.wt(il, "ffn_gate_exps.weight"), b.wt(il, "ffn_down_exps.weight")
+	up := c.AddID(c.MulMatID(upW, widen(in, upW), sel), b.wt(il, "ffn_up_exps.bias"), sel)
+	gate := c.AddID(c.MulMatID(gateW, widen(in, gateW), sel), b.wt(il, "ffn_gate_exps.bias"), sel)
 	act := c.SwiGLUOAI(gate, up, gptOssAlpha, gptOssLimit)
-	out := c.AddID(c.MulMatID(b.wt(il, "ffn_down_exps.weight"), act, sel), b.wt(il, "ffn_down_exps.bias"), sel) // d, k, n
+	out := c.AddID(c.MulMatID(downW, widen(act, downW), sel), b.wt(il, "ffn_down_exps.bias"), sel) // d, k, n
+	if m.capture {
+		for _, t := range []ggml.Tensor{x, act, logits} {
+			c.Expand(b.g, c.Output(t))
+		}
+		m.caps = append(m.caps, gptOssCap{il, x, act, logits})
+	}
 	out = c.Mul(out, w)
 	sum := c.View2D(out, d, n, out.Nb[2], 0)
 	for i := int64(1); i < k; i++ {

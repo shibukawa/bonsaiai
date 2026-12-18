@@ -9,12 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	"github.com/shibukawa/bonsaiai/internal/ggml"
 	"github.com/shibukawa/bonsaiai/internal/llamacpp"
 	"github.com/shibukawa/bonsaiai/internal/llm/cohereasr"
 	"github.com/shibukawa/bonsaiai/internal/llm/ggmldec"
@@ -52,14 +54,54 @@ func recipeName(m Model) string {
 	return m.Name
 }
 
-// ggmlPlace is the place of m's ggml-hexagon package and its folder here.
+// ggmlPlace is the place of m's ggml-hexagon package this machine runs (GGMLRequantHere) and its
+// folder here.
 func ggmlPlace(m Model) (place, string, *recipe.QualcommGGML, error) {
-	return ggmlPlaceAt(m, 0)
+	return ggmlPlaceFor(m, 0, GGMLRequantHere(m))
 }
 
-// ggmlPlaceAt is ggmlPlace of the recipe's version v of the package (0: the recipe's own), for
+// ggmlPlaceAt is the place of the recipe's version v of the package (0: the recipe's own), for
 // the version before it (ggml.retokenize).
 func ggmlPlaceAt(m Model, v int) (place, string, *recipe.QualcommGGML, error) {
+	return ggmlPlaceFor(m, v, "")
+}
+
+// GGMLRequantHere is the name of the package quantized again (qualcomm.ggml.requant) a machine of
+// this memory (MachineMemory) runs in place of m's package: of those whose Below is above it, the
+// least; "" for the package itself.
+func GGMLRequantHere(m Model) string {
+	g := GGMLRecipeOf(m)
+	if g == nil {
+		return ""
+	}
+	mem, name, below := MachineMemory(), "", 0
+	for _, n := range slices.Sorted(maps.Keys(g.Requant)) {
+		if b := g.Requant[n].Below; mem < b && (below == 0 || b < below) {
+			name, below = n, b
+		}
+	}
+	return name
+}
+
+// GGMLRequants are the names of m's packages quantized again (qualcomm.ggml.requant), sorted.
+func GGMLRequants(m Model) []string {
+	if g := GGMLRecipeOf(m); g != nil {
+		return slices.Sorted(maps.Keys(g.Requant))
+	}
+	return nil
+}
+
+// ggmlExport is the export of m's package name quantized again ("" for the package itself).
+func ggmlExport(name string) string {
+	if name == "" {
+		return "chat"
+	}
+	return "chat-" + name
+}
+
+// ggmlPlaceFor is the place of the package's version v (0: the recipe's) or, with name, of its
+// package name quantized again (requant.NAME, at its own version), and its folder here.
+func ggmlPlaceFor(m Model, v int, name string) (place, string, *recipe.QualcommGGML, error) {
 	rf, err := recipe.Get()
 	if err != nil {
 		return place{}, "", nil, err
@@ -73,24 +115,39 @@ func ggmlPlaceAt(m Model, v int) (place, string, *recipe.QualcommGGML, error) {
 		gv.Version = v
 		g = &gv
 	}
-	target := cache.GGMLHexagonTarget
+	target, export := cache.GGMLHexagonTarget, ggmlExport(name)
 	// the model's files as models.yaml names them, and how the package is made from them
 	r := map[string]string{"source": m.Repo}
 	addModelFiles(r, m)
-	r["kind"], r["target"], r["export"] = GGMLPackKind, target, "chat"
+	r["kind"], r["target"], r["export"] = GGMLPackKind, target, export
 	r["recipe"], r["tools"] = rf.GGMLFingerprint(recipeName(m)), ggmltools.Hash()
+	version := g.Version
+	if name != "" {
+		q, ok := g.Requant[name]
+		if !ok {
+			return place{}, "", nil, fmt.Errorf("chat: %s has no qualcomm.ggml.requant.%s in model-recipes.yaml", m.Name, name)
+		}
+		r["recipe"] = rf.GGMLRequantFingerprint(recipeName(m), name, ggmltools.CalibrationHash())
+		version = q.Version
+	}
 	m.Targets = maps.Clone(m.Targets)
 	if m.Targets == nil {
 		m.Targets = map[string]int{}
 	}
-	m.Targets[target] = g.Version
-	return placeOf(GGMLPackKind, m, target, "chat", r), filepath.Join(cache.Entries(target), m.Name, "chat"), g, nil
+	m.Targets[target] = version
+	return placeOf(GGMLPackKind, m, target, export, r), filepath.Join(cache.Entries(target), m.Name, export), g, nil
 }
 
-// GGMLPackageOf is the folder of m's ggml-hexagon package: here already, else from the first
-// source that has it (its entry's key the recipe's). It reports whether there is one.
+// GGMLPackageOf is the folder of m's ggml-hexagon package this machine runs (GGMLRequantHere):
+// here already, else from the first source that has it (its entry's key the recipe's). It
+// reports whether there is one.
 func GGMLPackageOf(ctx context.Context, m Model, log io.Writer) (string, bool) {
-	p, dir, _, err := ggmlPlace(m)
+	return GGMLPackageFor(ctx, m, GGMLRequantHere(m), log)
+}
+
+// GGMLPackageFor is GGMLPackageOf of the package name quantized again ("" for the package itself).
+func GGMLPackageFor(ctx context.Context, m Model, name string, log io.Writer) (string, bool) {
+	p, dir, _, err := ggmlPlaceFor(m, 0, name)
 	if err != nil {
 		return "", false
 	}
@@ -123,7 +180,18 @@ func GGMLPackageOf(ctx context.Context, m Model, log io.Writer) (string, bool) {
 // commit (Qwen3.5's merges off, tools/ggml), quantized by the release's llama-quantize, with the
 // checkpoint's tokenizer beside it (ggmlTokenizers).
 func MakeGGMLPackage(ctx context.Context, m Model, log io.Writer) (string, error) {
-	p, dir, g, err := ggmlPlace(m)
+	return MakeGGMLPackageFor(ctx, m, "", log)
+}
+
+// MakeGGMLPackageFor is MakeGGMLPackage of the package name quantized again ("" for the package
+// itself): made from the package (here, from the sources, or made), its tensors of the recipe's
+// requant.NAME quantized again with an importance matrix measured over tools/ggml's calibration
+// texts on the HTP (the CPU where there is none).
+func MakeGGMLPackageFor(ctx context.Context, m Model, name string, log io.Writer) (string, error) {
+	if name != "" {
+		return makeGGMLRequant(ctx, m, name, log)
+	}
+	p, dir, g, err := ggmlPlaceFor(m, 0, "")
 	if err != nil {
 		return "", err
 	}
@@ -505,4 +573,94 @@ func modelType(raw []byte) string {
 	}
 	json.Unmarshal(raw, &c)
 	return c.ModelType
+}
+
+// ggmlRequanters measure an importance matrix of a family's GGUF (texts read through it) and
+// write it with its tensors re names quantized again into typ.
+var ggmlRequanters = map[string]struct {
+	imatrix func(l *ggml.Lib, be ggml.Backend, path string, texts []string, encode func(string) []int32, log io.Writer) (map[string][][]float32, error)
+	write   func(src, out string, re *regexp.Regexp, typ ggml.Type, im map[string][][]float32) error
+	prompt  func(string) string
+}{
+	"gpt-oss": {ggmldec.GptOssImatrix, ggmldec.WriteGptOssSmall, ggmldec.GptOssUserPrompt},
+}
+
+// ggmlTypes are llama.cpp's names of the types a package is quantized again into.
+var ggmlTypes = map[string]ggml.Type{"q2_k": 10}
+
+// makeGGMLRequant makes m's package name quantized again (MakeGGMLPackageFor).
+func makeGGMLRequant(ctx context.Context, m Model, name string, log io.Writer) (string, error) {
+	p, dir, g, err := ggmlPlaceFor(m, 0, name)
+	if err != nil {
+		return "", err
+	}
+	q := g.Requant[name]
+	rq, ok := ggmlRequanters[m.Family]
+	if !ok {
+		return "", fmt.Errorf("chat: %s: no package of family %s is quantized again (qualcomm.ggml.requant)", m.Name, m.Family)
+	}
+	typ, ok := ggmlTypes[q.Type]
+	if !ok {
+		return "", fmt.Errorf("chat: %s: requant.%s.type %q", m.Name, name, q.Type)
+	}
+	re, err := regexp.Compile(q.Tensors)
+	if err != nil {
+		return "", err
+	}
+	base, ok := GGMLPackageFor(ctx, m, "", log)
+	if !ok {
+		if base, err = MakeGGMLPackageFor(ctx, m, "", log); err != nil {
+			return "", err
+		}
+	}
+	l, err := ggml.Load("")
+	if err != nil {
+		return "", err
+	}
+	device := "HTP0"
+	d, err := l.DeviceByName(device)
+	if err != nil {
+		device = "CPU"
+		if d, err = l.DeviceByName(device); err != nil {
+			return "", err
+		}
+	}
+	be, err := l.Open(d)
+	if err != nil {
+		return "", err
+	}
+	tok, err := tokenizer.Load(filepath.Join(base, ggmlTokenizerFiles(base)[0]))
+	if err != nil {
+		l.Close(be)
+		return "", err
+	}
+	fmt.Fprintf(log, "%s: measuring an importance matrix on %s\n", m.Name, device)
+	im, err := rq.imatrix(l, be, filepath.Join(base, GGMLFile), ggmltools.Calibration(),
+		func(s string) []int32 { return tok.Encode(rq.prompt(s)) }, log)
+	l.Close(be)
+	if err != nil {
+		return "", fmt.Errorf("chat: %s: an importance matrix: %w", m.Name, err)
+	}
+	tmp := dir + ".part"
+	os.RemoveAll(tmp)
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		return "", err
+	}
+	fmt.Fprintf(log, "%s: writing it with %s in %s\n", m.Name, q.Tensors, q.Type)
+	if err := rq.write(filepath.Join(base, GGMLFile), filepath.Join(tmp, GGMLFile), re, typ, im); err != nil {
+		return "", fmt.Errorf("chat: %s: %w", m.Name, err)
+	}
+	ents, err := os.ReadDir(base)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range ents {
+		// the package's other files (its tokenizer) as they are
+		if n := e.Name(); !e.IsDir() && n != GGMLFile && n != shared.EntryFile && n != "build.json" {
+			if err := copyFile(filepath.Join(base, n), filepath.Join(tmp, n)); err != nil {
+				return "", err
+			}
+		}
+	}
+	return finishGGMLPackage(p, m, tmp, dir, log)
 }

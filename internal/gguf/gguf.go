@@ -23,6 +23,7 @@ const (
 	Q4_0 Type = 2
 	Q4_1 Type = 3
 	Q8_0 Type = 8
+	Q2_K Type = 10
 	Q3_K Type = 11
 	Q4_K Type = 12
 	Q5_K Type = 13
@@ -48,6 +49,8 @@ func (t Type) String() string {
 		return "Q4_1"
 	case Q8_0:
 		return "Q8_0"
+	case Q2_K:
+		return "Q2_K"
 	case Q3_K:
 		return "Q3_K"
 	case Q4_K:
@@ -75,6 +78,8 @@ func blockOf(t Type) (elems, bytes int, ok bool) {
 		return 32, 18, true
 	case Q8_0:
 		return 32, 34, true
+	case Q2_K:
+		return 256, 84, true
 	case Q3_K:
 		return 256, 110, true
 	case Q6_K:

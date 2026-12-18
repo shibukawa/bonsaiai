@@ -732,7 +732,14 @@ models:
       # (24 KB a position: the sliding window layers' caches in rings of 1280 rows, ggmldec's
       # shape.SWARing; 48 before 2026-12-17). On 24 GB 65536, from 32 GB 131072 (models.yaml's variants)
       # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
-      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: mxfp4_moe, context: 32768}
+      # requant q2k, below 24 GB: the experts in Q2_K, each row of 2880 padded to 3072 (ggmldec.
+      # WriteGptOssSmall), weighed by an importance matrix over tools/ggml's calibration texts
+      # (ggmldec.GptOssImatrix): 8.65 GB, not 12.1; the HTP keeps Q2_K as it is (Q3_K it lays out as
+      # large as MXFP4). Against the package, 300 tokens of a Japanese document a token a step: KL
+      # 0.43, the top token the same 195 times; agentbench's 22 Go problems 12 solved against 14
+      # (docs/design/qualcomm-hexagon.md, 2026-12-18)
+      ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: mxfp4_moe, context: 32768,
+             requant: {q2k: {version: 1, below: 24, tensors: '_exps\.weight$', type: q2_k}}}
   Qwen4-35B-A3B:
     apple:
       # the weights' formats and the tables' fitting: those Qwen3.6-35B-A3B had (out of the catalog since 2026-12-06)

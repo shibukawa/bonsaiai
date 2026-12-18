@@ -51,6 +51,7 @@ type ops struct {
 	cont2D       func(Context, Tensor, int64, int64) Tensor
 	cont4D       func(Context, Tensor, int64, int64, int64, int64) Tensor
 	concat       func(Context, Tensor, Tensor, int32) Tensor
+	pad          func(Context, Tensor, int32, int32, int32, int32) Tensor
 	transpose    func(Context, Tensor) Tensor
 	permute      func(Context, Tensor, int32, int32, int32, int32) Tensor
 	silu         func(Context, Tensor) Tensor
@@ -144,6 +145,7 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.cont2D, "ggml_cont_2d"},
 		{&o.cont4D, "ggml_cont_4d"},
 		{&o.concat, "ggml_concat"},
+		{&o.pad, "ggml_pad"},
 		{&o.transpose, "ggml_transpose"},
 		{&o.permute, "ggml_permute"},
 		{&o.silu, "ggml_silu"},
@@ -272,7 +274,12 @@ func (c *Ctx) Cont4D(a Tensor, n0, n1, n2, n3 int64) Tensor {
 	return c.L.cont4D(c.C, a, n0, n1, n2, n3)
 }
 func (c *Ctx) Concat(a, b Tensor, dim int) Tensor { return c.L.concat(c.C, a, b, int32(dim)) }
-func (c *Ctx) Transpose(a Tensor) Tensor          { return c.L.transpose(c.C, a) }
+
+// Pad appends p0 zeros to a's rows (and p1, p2, p3 to its other dimensions).
+func (c *Ctx) Pad(a Tensor, p0, p1, p2, p3 int) Tensor {
+	return c.L.pad(c.C, a, int32(p0), int32(p1), int32(p2), int32(p3))
+}
+func (c *Ctx) Transpose(a Tensor) Tensor { return c.L.transpose(c.C, a) }
 func (c *Ctx) Permute(a Tensor, a0, a1, a2, a3 int) Tensor {
 	return c.L.permute(c.C, a, int32(a0), int32(a1), int32(a2), int32(a3))
 }

@@ -374,8 +374,7 @@ models:
     # (M1, 2026-11-28: 6.64 GB with the hot prefill experts on the Neural Engine, PR #392, against
     # 6.24 GB on the CPU: their fp16 buffers; over a 2059-token prompt the CPU's time 180 -> 113 s,
     # the prefill 38 -> 42 s; the answer parts from the CPU's after about 30 tokens, fp16's sums)
-    # Qualcomm's from 24 GB: its 14.5 GB do not fit a machine of 16 (below)
-    machine: {amd: 16, apple: 16, intel: 16, qualcomm: 24}
+    machine: 16
     # no shorter cache tier: Prepare keeps the tiers of models whose experts the host runs (for
     # Qwen4-35B-A3B, #502), which gave the M2 and later an export with a tier of 2048 that was
     # never made nor measured; the M1's export is the one the Macs ran and was pinned
@@ -385,8 +384,12 @@ models:
     # positions): 28.7 tokens/s for a 300 token answer (the machine 0.87 J a token, the NPU 0.10),
     # a prompt of 2313 tokens in 3.2 s; loading 43 s; the system's commit charge 15.0 GB over it.
     # The sliding window layers' caches in rings since 2026-12-17 (24 KB a position, not 48): 14.1-14.5 GB.
-    # No QNN packages: on a machine of 16 GB it does not fit
-    memory: {amd: 8.3, apple: 6.7, intel: 8.3, qualcomm: 14.5}
+    # No QNN packages. Below 24 GB the package with its experts in Q2_K (the recipe's requant q2k,
+    # 8.65 GB, 2026-12-18): the commit charge 10.3 GB with a cache of 16384 positions and a prompt
+    # of 7140 tokens, 656 tokens/s of prompt, 27-33 generated; KL 0.43 against the package's
+    # answers, agentbench's 22 Go problems 12 solved against 14. With a machine of 16 GB's memory
+    # held by another process, the package itself ran too, but held 14 GB of it
+    memory: {amd: 8.3, apple: 6.7, intel: 8.3, qualcomm: 10.7}
     # 24 GB: on a Snapdragon a cache of 65536 positions (ggml-context; the system's commit charge
     # 15.3 GB over it with a prompt read, 0.8 GB more than 32768's). A longer prompt costs only
     # when it is read: 60936 tokens at 397 tokens/s, then 7.7 tokens/s (docs/design/qualcomm-hexagon.md).
@@ -401,7 +404,7 @@ models:
     variants:
       24: {memory: {amd: 14.6, apple: 12.2, qualcomm: 15.3}, export: {amd-xdna2: gpt-oss-20b.amd-npu2}, settings: {ggml-context: {qualcomm: "65536"}}}
       32: {memory: {amd: 14.6, apple: 12.2, qualcomm: 17.2}, export: {amd-xdna2: gpt-oss-20b.amd-npu2}, settings: {ggml-context: {qualcomm: "131072"}}}
-    # bytes: Qualcomm's the ggml-hexagon package (version 1)
+    # bytes: Qualcomm's the ggml-hexagon package (version 1; below 24 GB its requant q2k, 8.65 GB)
     bytes: {amd: 19.64e9, apple: 12.44e9, qualcomm: 12.14e9}
     features: [tools, thinking]
     # at the default's temperature of 0.1 its thinking went round in circles and ended with no

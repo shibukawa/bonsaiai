@@ -54,3 +54,32 @@ func Extract(dir string) (string, error) {
 	})
 	return dir, err
 }
+
+// calib holds the texts an importance matrix is measured over (a package with tensors quantized
+// again, model-recipes.yaml qualcomm.ggml.requant): copies of BonsaiAI's own documents and code,
+// Japanese, English and Go, frozen so that a package made again is made the same.
+//
+//go:embed calib/*.txt
+var calib embed.FS
+
+// Calibration is the texts of calib, in the order of their names.
+func Calibration() []string {
+	names, _ := fs.Glob(calib, "calib/*.txt")
+	sort.Strings(names)
+	var out []string
+	for _, n := range names {
+		b, _ := calib.ReadFile(n)
+		out = append(out, string(bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))))
+	}
+	return out
+}
+
+// CalibrationHash is the SHA-256 of the calibration texts, in hex.
+func CalibrationHash() string {
+	h := sha256.New()
+	for _, t := range Calibration() {
+		h.Write([]byte(t))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}

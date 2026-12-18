@@ -165,7 +165,7 @@ Measured on a Snapdragon X2 Plus of 31.6 GB (v81, GenieX b13041), 2026-12-17, wi
   | 98304 | – | 16.1 GB |
   | 131072 | – | 17.2 GB |
 
-- **Setting** (2026-12-18): gpt-oss-20b on a Snapdragon from 24 GB only (models.yaml's `machine: {qualcomm: 24}`: its 14.5 GB do not fit 16). 24 GB: 65536 positions (variant 24, 15.3 GB); from 32 GB: 131072, the model's own (variant 32, 17.2 GB); both through `settings: {ggml-context: {qualcomm: "N"}}` and `chat.Config.GGMLContext`. The recipe's 32768 is left for a machine without a variant. A longer cache costs memory alone: the speed goes by the prompt actually read (below).
+- **Setting** (2026-12-18, the 16 GB package below came later): 24 GB: 65536 positions (variant 24, 15.3 GB); from 32 GB: 131072, the model's own (variant 32, 17.2 GB); both through `settings: {ggml-context: {qualcomm: "N"}}` and `chat.Config.GGMLContext`. The recipe's 32768 is left for a machine without a variant. A longer cache costs memory alone: the speed goes by the prompt actually read (below).
 - **Speed** (HTP0, greedy). Rings against a row a position, in turn on the same machine (28467 tokens, 32768 positions, twice each): prompt 557–559 against 550–552 tok/s, the answer after it 14.3–14.4 against 13.1–13.4 tok/s. At depth, with rings:
 
   | prompt | read at | the answer after it |
@@ -183,6 +183,37 @@ Measured on a Snapdragon X2 Plus of 31.6 GB (v81, GenieX b13041), 2026-12-17, wi
   - Not found: at 28.7K of 60.9K, or at 37.5K of 80K. Both times the model took the line at token 51816 for the text's first.
   - The CPU device, over the same graph and the same 60936 tokens, gave the same answer. Reading the prompt there took 53 minutes, at 19 tok/s.
 - **The prompt store with rings** (bonsaiaid's engine, 98304 positions, before `Enumerate` let QNN's backend go): a prompt of 79699 tokens read again came back from the store, 0 tokens read again, in 1.3 s.
+
+### gpt-oss-20b on 16 GB: the experts in Q2_K (2026-12-18)
+
+The MXFP4 package takes 14.1–14.5 GB of commit at 32768 positions, so 16 GB machines were left out. Since 2026-12-18 they get a package of their own, `chat-q2k`, with every expert in Q2_K.
+
+- **What the HTP keeps of each type** (one layer's `ffn_*_exps`, 32 × 2880 × 2880, rows padded to 3072 for the K-quants' 256 blocks; `ggml_pad` is on the HTP):
+
+  | type | on HTP0 |
+  |---|---|
+  | MXFP4 | 142 MB |
+  | Q3_K | 142.5 MB: repacked to the MXFP4 size, nothing saved |
+  | Q2_K | 93 MB: kept as it is |
+
+  `MUL_MAT_ID` on the HTP takes MXFP4, Q4_0, IQ4_NL, Q4_K, Q3_K and Q2_K. Only Q2_K makes the model smaller there.
+- **Experts kept on the CPU, mapped from the file, do not help.** It cut the commit (8 layers' experts on the host: 10.5 GB; 24: 3.6 GB), but with 16 GB held (a process locking the rest of a 32 GB machine) the pages thrash: 8 layers 55 / 5.5 tok/s (prompt / answer), 12 layers 38 / 4.3. The whole MXFP4 package on HTP0 ran in the same 16 GB at 713 / 22.5 tok/s (loading 79 s), holding 14 GB. Also: reading the HTP's `argsort_top_k` (I32) view on the CPU device breaks a call of many rows (KL 4.55); the router's top 4 must be computed where the experts are.
+- **The package** (`model-recipes.yaml`'s `qualcomm.ggml.requant.q2k`, `ggmlPlaceFor`, `makeGGMLRequant`): made from the MXFP4 package (MXFP4 → f32 → Q2_K, `WriteGptOssSmall`), with an importance matrix measured on HTP0 over `tools/ggml/calib` (Japanese and English docs, Go source; the mean square of each expert's inputs over the tokens routed to it). 8.65 GB, against 12.11. Its fingerprint is the base package's, the recipe's and the calibration texts'; it is at `ggml-hexagon/gpt-oss-20b/chat-q2k/vN`.
+- **Which machine takes it:** `requant.q2k.below: 24`: a machine of less than 24 GB (`MachineMemory`, `BONSAIAI_MEMORY` for tests) loads `chat-q2k`, others `chat`. models.yaml's variants must be above `machine`, so this choice is the recipe's. models.yaml: `machine: {qualcomm: 16}`, memory 10.7 GB.
+- **Quality** (mean KL against the MXFP4 package, 300 tokens of a Japanese doc; HTP against CPU over the same file is 0.027):
+
+  | experts in Q2_K | importance matrix | KL | top-1 |
+  |---|---|---|---|
+  | all | no | 0.61 | 170/300 |
+  | gate, up | no | 0.46 | – |
+  | down | no | 0.36 | – |
+  | all | yes | 0.43 | 195/300 |
+  | gate, up | yes | 0.35 | 223/300 |
+  | layers 0–11 | yes | 0.23 | 233/300 |
+  | layers 12–23 | yes | 0.27 | 208/300 |
+
+  agentbench (22 Go tasks, check mode, 32768 positions): MXFP4 14 solved (2 claimed wrongly, 99 s a task), all in Q2_K 12 (1, 113 s), layers 0–11 in Q2_K 11 (0, 106 s). 13 tasks went differently between runs, so 12 against 14 is within the noise.
+- **Speed and memory** (all in Q2_K, 16384 positions, a prompt of 7140 tokens): commit 10.3 GB (MXFP4: 14.1), prompt 656 tok/s, answer 27–33 tok/s. It found the hidden line; greedy decoding went round in a loop on one question.
 
 ## Results
 
@@ -270,7 +301,7 @@ Measured on a Snapdragon X2 Plus of 31.6 GB (v81, GenieX b13041), 2026-12-17, wi
 - **The package** is llama.cpp's converter's (it repacks the checkpoint's MXFP4 experts as they are) quantized by `llama-quantize MXFP4_MOE` (the rest Q8_0): 12.11 GB, the same as ggml-org's file. Converting needs torch (`BONSAIAI_GGUF_PYTHON`).
 - **Speed** (the test, 2048 + 128): prefill 1567 tok/s, decode 28.9 tok/s (the machine 0.77 J a token, the NPU 0.10), GenieX's numbers. Through bonsaiai-chat: 28.7 tok/s for a 300 token answer (0.87 J a token), a prompt of 2313 tokens in 3.2 s, loading 43 s, the system's commit charge 15.0 GB with a cache of 32768 positions (48 KB a position).
 - **Quality** against the CPU device's graph over the same file (160 tokens): read a token a step, mean KL 0.027 (top-1 150/160); read whole, 0.184 (136/160): the HTP's W8A8 matrix products of the prompt. With FP16 HMX (`GGML_HEXAGON_MM_SELECT=2`) the whole read's KL is 0.035 (149/160) and prefill 1112 tok/s, decode the same; the setting is the process's, every model's, so it is left to a decision of its own (the default kept, as FrogNano's).
-- **Context** (2026-12-18): 65536 positions on 24 GB and 131072, the model's own, from 32 GB (Snapdragons of 16 GB do not take the model), the sliding window layers' caches in rings (see "The HTP session's room").
+- **Context** (2026-12-18): 65536 positions on 24 GB and 131072, the model's own, from 32 GB, the sliding window layers' caches in rings (see "The HTP session's room"). Machines of less than 24 GB take the package with every expert in Q2_K (see "gpt-oss-20b on 16 GB").
 
 ### P3 wave 3: LFM3-VL-2B, its text model on ggml (2026-12-14, Snapdragon X2 Plus)
 

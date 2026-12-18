@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -66,9 +68,8 @@ func TestAMDExportRecipes(t *testing.T) {
 			AMDExportDir(m.On(24)), AMDExportDir(m.On(64)))
 	}
 	if m, _ := Lookup("gpt-oss-20b"); !strings.HasSuffix(AMDExportDir(m.On(16)), "gpt-oss-20b.amd-npu2-p16") ||
-		!strings.HasSuffix(AMDExportDir(m.On(24)), "gpt-oss-20b.amd-npu2") || m.MachineFor("amd") != 16 ||
-		m.MachineFor("qualcomm") != 24 {
-		t.Errorf("gpt-oss-20b: machine %d (AMD) %d (Qualcomm), on 16 GB %s, on 24 GB %s", m.MachineFor("amd"), m.MachineFor("qualcomm"), AMDExportDir(m.On(16)), AMDExportDir(m.On(24)))
+		!strings.HasSuffix(AMDExportDir(m.On(24)), "gpt-oss-20b.amd-npu2") || m.Machine != 16 {
+		t.Errorf("gpt-oss-20b: machine %d, on 16 GB %s, on 24 GB %s", m.Machine, AMDExportDir(m.On(16)), AMDExportDir(m.On(24)))
 	}
 	// from 32 GB the Snapdragon's cache of 131072 positions (ggml-context), the AMD export 24's
 	if m, _ := Lookup("gpt-oss-20b"); !strings.HasSuffix(AMDExportDir(m.On(32)), "gpt-oss-20b.amd-npu2") {
@@ -94,6 +95,31 @@ func TestGptOssGGMLContext(t *testing.T) {
 		HereVendor = func() string { return c.vendor }
 		if got := m.On(c.gb).Settings["ggml-context"]; got != c.want {
 			t.Errorf("%s, %d GB: ggml-context %q, want %q", c.vendor, c.gb, got, c.want)
+		}
+	}
+}
+
+// gpt-oss-20b's package on ggml's graphs: its experts in Q2_K below 24 GB (qualcomm.ggml.requant
+// q2k, export chat-q2k), the package itself from 24 GB.
+func TestGptOssGGMLRequant(t *testing.T) {
+	m, _ := Lookup("gpt-oss-20b")
+	if got := GGMLRequants(m); !slices.Equal(got, []string{"q2k"}) {
+		t.Fatalf("requants %v", got)
+	}
+	for _, c := range []struct {
+		gb   int
+		want string
+	}{{16, "q2k"}, {23, "q2k"}, {24, ""}, {32, ""}} {
+		t.Setenv(MemoryEnv, strconv.Itoa(c.gb))
+		if got := GGMLRequantHere(m); got != c.want {
+			t.Errorf("%d GB: %q, want %q", c.gb, got, c.want)
+		}
+		_, dir, _, err := ggmlPlace(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := ggmlExport(c.want); filepath.Base(dir) != want {
+			t.Errorf("%d GB: the package's folder %s, want %s", c.gb, dir, want)
 		}
 	}
 }

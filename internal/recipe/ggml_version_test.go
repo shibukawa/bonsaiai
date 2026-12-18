@@ -1,7 +1,9 @@
 package recipe
 
 import (
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +32,13 @@ func TestGGMLVersions(t *testing.T) {
 		row := []string{name, itoa(g.Version), f.GGMLFingerprint(name), tools}
 		lines = append(lines, strings.Join(row, " "))
 		now[name] = row
+		// its packages quantized again (qualcomm.ggml.requant), each a version of its own
+		for _, rn := range slices.Sorted(maps.Keys(g.Requant)) {
+			key := name + "/" + rn
+			row := []string{key, itoa(g.Requant[rn].Version), f.GGMLRequantFingerprint(name, rn, ggmltools.CalibrationHash()), tools}
+			lines = append(lines, strings.Join(row, " "))
+			now[key] = row
+		}
 	}
 	if *update {
 		body := "# model, version of its ggml-hexagon package (model-recipes.yaml qualcomm.ggml.version), GGMLFingerprint, tools/ggml's hash: written by\n# go test ./internal/recipe -run TestGGMLVersions -update\n" + strings.Join(lines, "\n") + "\n"
@@ -48,7 +57,7 @@ func TestGGMLVersions(t *testing.T) {
 			was[f[0]] = f
 		}
 	}
-	const bump = "raise models.%s.qualcomm.ggml.version, then go test ./internal/recipe -run TestGGMLVersions -update"
+	const bump = "raise models.%s.qualcomm.ggml.version (MODEL/NAME: its requant.NAME.version), then go test ./internal/recipe -run TestGGMLVersions -update"
 	for name, got := range now {
 		w, ok := was[name]
 		switch {

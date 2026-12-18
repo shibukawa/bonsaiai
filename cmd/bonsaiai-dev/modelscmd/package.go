@@ -21,6 +21,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/console"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/prep"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
@@ -326,28 +327,39 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 	var out []prepared
 	for _, j := range jobs {
 		if j.target == cache.GGMLHexagonTarget {
-			// a GGUF converted and quantized by llama.cpp's tools (chat.MakeGGMLPackage), or with
-			// nothing converted, taken from the sources
-			start := time.Now()
-			var f airole.Files
-			if missing != nil {
-				dir, ok := chat.GGMLPackageOf(ctx, j.model, log)
-				if !ok {
-					fmt.Fprintf(os.Stderr, "%s (%s): not in the sources\n", j.model.Name, j.target)
-					*missing = append(*missing, j.model.Name+" ("+j.target+")")
-					continue
+			// a GGUF converted and quantized by llama.cpp's tools (chat.MakeGGMLPackage), and the
+			// packages made from it with tensors quantized again for machines of less memory
+			// (qualcomm.ggml.requant), or with nothing converted, taken from the sources
+			for _, name := range append([]string{""}, chat.GGMLRequants(j.model)...) {
+				what := j.model.Name + " (" + j.target + ")"
+				if name != "" {
+					what = j.model.Name + " (" + j.target + ", requant " + name + ")"
 				}
-				f.Set("ggml", dir)
-			} else {
-				fmt.Fprintf(os.Stderr, "%s: making its package for %s\n", j.model.Name, j.target)
-				dir, err := chat.MakeGGMLPackage(ctx, j.model, log)
-				if err != nil {
-					return out, fmt.Errorf("%s (%s): %w", j.model.Name, j.target, err)
+				start := time.Now()
+				var f airole.Files
+				if missing != nil {
+					dir, ok := chat.GGMLPackageFor(ctx, j.model, name, log)
+					if !ok {
+						fmt.Fprintf(os.Stderr, "%s: not in the sources\n", what)
+						*missing = append(*missing, what)
+						continue
+					}
+					f.Set("ggml", dir)
+				} else if dir, ok := chat.GGMLPackageFor(ctx, j.model, name, log); ok && devenv.Value("ggml.retokenize") == "" {
+					// made before, its key the recipe's: here or in the sources already
+					fmt.Fprintf(os.Stderr, "%s: here or in the sources already\n", what)
+					f.Set("ggml", dir)
+				} else {
+					fmt.Fprintf(os.Stderr, "%s: making its package\n", what)
+					dir, err := chat.MakeGGMLPackageFor(ctx, j.model, name, log)
+					if err != nil {
+						return out, fmt.Errorf("%s: %w", what, err)
+					}
+					f.Set("ggml", dir)
+					fmt.Fprintf(os.Stderr, "%s: ready in %s\n", what, time.Since(start).Round(time.Second))
 				}
-				f.Set("ggml", dir)
-				fmt.Fprintf(os.Stderr, "%s: ready for %s in %s\n", j.model.Name, j.target, time.Since(start).Round(time.Second))
+				out = append(out, prepared{j, f, ""})
 			}
-			out = append(out, prepared{j, f, ""})
 			continue
 		}
 		if recipe.GenerationOf(j.target) != "" && j.model.Kind == chat.KindChat {
