@@ -60,7 +60,11 @@ func (s *Session) runCheck(ctx context.Context, ev Events) string {
 	}
 	start := time.Now()
 	out, _ := s.cfg.command(ctx, s.check, s.cfg.Timeout, checkLines, checkBytes)
-	if found && out.Failed && ctx.Err() == nil && time.Since(start) >= s.cfg.Timeout {
+	timedOut := out.Failed && ctx.Err() == nil && time.Since(start) >= s.cfg.Timeout
+	if !timedOut {
+		s.checkFinished = true
+	}
+	if found && timedOut && !s.checkFinished {
 		// nobody chose this command: one too slow to run after every change (go test ./... of
 		// a large repository) would fail every task
 		return s.drop(c, ev, out,
@@ -78,7 +82,7 @@ func (s *Session) runCheck(ctx context.Context, ev Events) string {
 	}
 	if out.Failed {
 		s.failed = out.Text
-		return fmt.Sprintf("The check (%s) fails:\n%s", s.check, out.Text)
+		return fmt.Sprintf("The check (%s) fails:\n%s", s.check, out.Text) + s.broken(out.Text)
 	}
 	s.failed = ""
 	return fmt.Sprintf("The check (%s) passes. If the task is done, stop calling tools and answer.", s.check)

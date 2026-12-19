@@ -638,8 +638,11 @@ models:
       M1: {format: lut6, format_for: [mlp.gate_proj=lut4, mlp.up_proj=lut4, embed_tokens=lut6r], prefill: "off"}
     features: [tools, thinking]
     # as a coding agent (tsumimahjong, AMD, 2026-12-16) it wrote a file whole 9 or 10 times a
-    # task while fixing it, and made files in /tmp or cd'd to /testbed (its training's)
+    # task while fixing it, and made files in /tmp or cd'd to /testbed (its training's). Its
+    # answers of 2048 tokens (the agent's default) ended four of the JavaScript game's six tasks
+    # cut in the middle of a file's write (2026-12-19): 4096
     agent:
+      max_tokens: 4096
       rules:
         - "To fix an error, edit only the lines it names; use write only for a new file."
         - "Do not make files to try things out (debug programs, files in /tmp) and do not cd."
