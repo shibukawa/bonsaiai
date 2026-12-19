@@ -77,6 +77,10 @@ def install_q4(mlp: str = "q4", attn: str = "q8", conv: str = "q8", head: str = 
     QUANT.update(fmts)
     # Without the gather of the embeddings, a prompt chunk's commands would merge (iron_hostple).
     packaging.SCRATCHPAD_WORDS = min(packaging.SCRATCHPAD_WORDS, iron_hostple.SCRATCHPAD_WORDS)
+    # and a command after each attention layer's (iron_joinedkv: its writes take no words now)
+    import iron_joinedkv
+
+    iron_joinedkv.install_cuts()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -270,6 +274,21 @@ class GatedAttention(Attention):
             return self.o_proj(gated)
         g = Sigmoid.step(F.linear(x, self._ensure_gate(), precision=self.gate_proj.precision))
         return self.o_proj(o * g)
+
+
+class JoinedCache(iron.Graph):
+    """A layer's one cache for the decode step and the prompt chunks alike: ``kv`` ``(rows, 2,
+    groups, head_dim)``, a row the position's keys then its values (iron_joinedkv), in its
+    ``KVCache``'s place (keys and values no more: the cache held once)."""
+
+    def __init__(self, rows: int, groups: int, head_dim: int, chunk: int, window: int | None):
+        self.kv = iron.state((rows, 2, groups, head_dim))
+        self.chunk, self.window = chunk, window
+
+    def attend(self, call, q, k, v, scale: float | None = None):
+        import iron_joinedkv
+
+        return iron_joinedkv.attend_joined(self.kv, call, q, k, v, self.chunk, scale, self.window)
 
 
 class Lfm3Layer(SandwichLayer):
@@ -709,7 +728,8 @@ class Lfm3(CausalLM):
                     for lin in (a.q_proj, a.k_proj, a.v_proj, a.o_proj):
                         lin.weight = iron.param(np.zeros((1, 1), bfloat16))
                     kv_rows = max(layer.cache.keys.shape[0], c.max_seq_len + c.prefill_chunk)
-                    layer.cache.kv = iron.state((kv_rows, 2, c.num_key_value_heads, c.head_dim))
+                    # the decode step's kv is the prompt chunks' too: keys and values go
+                    layer.cache = JoinedCache(kv_rows, c.num_key_value_heads, c.head_dim, c.prefill_chunk, layer.cache.window)
         else:
             for layer in self.layers:
                 if fmts["mlp"] != "bf16":
