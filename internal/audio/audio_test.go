@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/shibukawa/bonsaiai/internal/audiofile"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3audio"
 )
@@ -116,5 +117,20 @@ func TestDecode(t *testing.T) {
 	}
 	if _, err := Decode("!!"); err == nil {
 		t.Error("bad base64 decoded")
+	}
+}
+
+// A clip that is not WAV (MP3 here) is read as the transcriptions read it: mono at 16 kHz.
+func TestDecodeCompressed(t *testing.T) {
+	var mp3 bytes.Buffer
+	if err := audiofile.WriteMP3(&mp3, make([]float32, 44100), 44100); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Decode(base64.StdEncoding.EncodeToString(mp3.Bytes()))
+	if err != nil || math.Abs(float64(len(s))-16000) > 2000 {
+		t.Errorf("an MP3 of 1 s: %d samples, %v", len(s), err)
+	}
+	if _, err := Decode(base64.StdEncoding.EncodeToString([]byte("not audio at all"))); err == nil {
+		t.Error("text decoded as a clip")
 	}
 }

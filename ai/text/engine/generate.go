@@ -14,6 +14,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/ai/text"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/mediafile"
 )
 
 // request is the generation of the options given: sampling s (nil: def), maxTokens (0: 1024,
@@ -128,6 +129,9 @@ func rawPrompt(msgs []text.Message, o text.ChatOptions) (string, error) {
 		return "", fmt.Errorf("text: a raw prompt is one message, not %d", len(msgs))
 	case len(o.Tools) > 0:
 		return "", errors.New("text: a raw prompt calls no tools")
+	}
+	if len(msgs[0].Media) > 0 {
+		return "", fmt.Errorf("%w: a raw prompt is text alone", text.ErrMedia)
 	}
 	if msgs[0].Parts == nil {
 		return msgs[0].Text, nil
@@ -309,7 +313,8 @@ func chatMessages(msgs []text.Message) ([]chat.Message, error) {
 	return out, nil
 }
 
-// chatMedia is m as the engine reads it: an image's data URL, or a clip's base64 WAV.
+// chatMedia is m as the engine reads it: an image's data URL, or a clip as base64 (any format
+// internal/audio.Decode reads).
 func chatMedia(m text.Media) (chat.Media, error) {
 	if m.URL != "" {
 		return chat.Media{Audio: m.Audio, Data: m.URL}, nil
@@ -317,9 +322,9 @@ func chatMedia(m text.Media) (chat.Media, error) {
 	if m.Audio {
 		return chat.Media{Audio: true, Data: base64.StdEncoding.EncodeToString(m.Data)}, nil
 	}
-	mime := http.DetectContentType(m.Data)
-	if !strings.HasPrefix(mime, "image/") {
-		return chat.Media{}, fmt.Errorf("%w: %s, not an image", text.ErrMedia, mime)
+	mime := mediafile.ImageMIME(m.Data)
+	if mime == "" {
+		return chat.Media{}, fmt.Errorf("%w: %s, not an image (PNG, JPEG, GIF, HEIC, AVIF)", text.ErrMedia, http.DetectContentType(m.Data))
 	}
 	return chat.Media{Data: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(m.Data)}, nil
 }

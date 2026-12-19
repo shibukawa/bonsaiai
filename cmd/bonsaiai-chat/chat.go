@@ -5,13 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"slices"
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/chatcli"
+	"github.com/shibukawa/bonsaiai/internal/mediafile"
 
 	"github.com/shibukawa/bonsaiai/ai"
 	"github.com/shibukawa/bonsaiai/ai/text"
@@ -29,8 +29,10 @@ type ChatCmd struct {
 	System string   `placeholder:"TEXT" help:"The system message."`
 	N      int      `short:"n" placeholder:"TOKENS" help:"Most tokens of an answer (0: until the cache is full)."`
 	Seed   uint64   `placeholder:"N" help:"Random seed of the sampling, the same for every answer (0: a new one for each answer, shown after it)."`
-	Image  []string `type:"existingfile" placeholder:"FILE" help:"An image to send with the prompt (a model that reads images: LFM3-VL-2B, LFM3-Omni-2B)."`
-	Audio  []string `type:"existingfile" placeholder:"FILE.wav" help:"A clip to send with the prompt (a model that reads audio: LFM3-Audio-2B, LFM3-Omni-2B)."`
+	Image  []string `type:"existingfile" placeholder:"FILE" help:"An image to send with the prompt: PNG, JPEG, GIF, or HEIC and AVIF with a hardware decoder (a model that reads images: LFM3-VL-2B, LFM3-Omni-2B)."`
+	Video  []string `type:"existingfile" placeholder:"FILE" help:"A video to send with the prompt as --frames pictures spread over it: MP4 or MOV of H.264, HEVC or AV1, or WebM of AV1, with a hardware decoder (a model that reads images). Its sound is not sent: --audio FILE sends it."`
+	Frames int      `default:"4" placeholder:"N" help:"The pictures of a video (--video, /video) sent."`
+	Audio  []string `type:"existingfile" placeholder:"FILE" help:"A clip to send with the prompt: WAV, MP3, FLAC or Ogg Vorbis; Ogg Opus, WebM, M4A or AAC with the system's codecs (a model that reads audio: LFM3-Audio-2B, LFM3-Omni-2B)."`
 	To     string   `placeholder:"LANG" help:"The language a translation model (PLaMo 3 Translate) translates into, a lowercase code: en, ja, zh-hans, ko, ja(easy)... (default: English for a text with Japanese characters, else Japanese)."`
 	From   string   `placeholder:"LANG" help:"The language of the texts a translation model translates (default: the model finds it)."`
 	Form   string   `enum:"polite,plain," default:"" help:"polite or plain: the style of a translation into Japanese."`
@@ -42,8 +44,8 @@ type ChatCmd struct {
 
 // Run loads the model and answers the prompt, or talks.
 func (c *ChatCmd) Run(ctx context.Context, stop context.CancelFunc) error {
-	if c.Prompt == "" && (len(c.Image) > 0 || len(c.Audio) > 0) {
-		return errors.New("--image and --audio go with a prompt (in the terminal: /image FILE, /audio FILE.wav)")
+	if c.Prompt == "" && (len(c.Image) > 0 || len(c.Audio) > 0 || len(c.Video) > 0) {
+		return errors.New("--image, --audio and --video go with a prompt (in the terminal: /image FILE, /audio FILE, /video FILE)")
 	}
 	st, cat, err := c.LoadFlags.Prepare(ctx)
 	if err != nil {
@@ -125,14 +127,22 @@ func (c *ChatCmd) converse(t *talker) error {
 	console.Running() // the times of a conversation in the terminal are not told
 	msg := text.Message{Role: "user", Text: c.Prompt}
 	for _, f := range c.Image {
-		m, err := mediaFile(f, false)
+		m, err := chatcli.MediaFile(f, false)
 		if err != nil {
 			return err
 		}
 		msg.Media = append(msg.Media, m)
 	}
+	for _, f := range c.Video {
+		ms, what, err := chatcli.VideoFile(context.Background(), f, c.Frames)
+		if err != nil {
+			return err
+		}
+		console.Notef("[%s: %s]\n", f, what)
+		msg.Media = append(msg.Media, ms...)
+	}
 	for _, f := range c.Audio {
-		m, err := mediaFile(f, true)
+		m, err := chatcli.MediaFile(f, true)
 		if err != nil {
 			return err
 		}
@@ -287,6 +297,11 @@ func (t *talker) answer(msg text.Message) error {
 		t.lastAt = len(t.msgs)
 		var a text.Answer
 		msgs := append(t.msgs, msg)
+		// the conversation keeps its latest images and clips, as many as a prompt holds
+		if kept, n := text.KeepMedia(msgs, text.MaxMedia); n > 0 {
+			console.Notef("[%d older images and clips are no longer shown to the model: it holds %d]\n", n, text.MaxMedia)
+			msgs = kept
+		}
 		a, err = t.c.Reply(ctx, msgs, t.options(), show)
 		st = a.Stats
 		if err == nil || errors.Is(err, context.Canceled) {
@@ -365,10 +380,10 @@ func (t *talker) retry() {
 func (t *talker) hints() string {
 	h := ""
 	if t.c != nil && t.c.Images() {
-		h += "/image FILE [text] sends an image, "
+		h += "/image FILE [text] sends an image, /video FILE [text] pictures of a video, "
 	}
 	if t.c != nil && t.c.Audio() {
-		h += "/audio FILE.wav [text] sends a clip, "
+		h += "/audio FILE [text] sends a clip, "
 	}
 	if t.translator() {
 		to := cmp.Or(t.tr.To, "English for Japanese text, else Japanese")
@@ -397,19 +412,18 @@ func (t *talker) commands() chatcli.Commands {
 			return why
 		}
 	}
-	media := func(isAudio bool) func(string) bool {
+	media := func(kind string) func(string) bool {
 		return func(arg string) bool {
-			file, after, _ := strings.Cut(arg, " ")
-			if file == "" {
-				chatcli.PrintError(errors.New("a file to send: /image FILE [text], /audio FILE.wav [text]"))
-				return false
+			frames := mediafile.DefaultFrames
+			if t.cmd != nil && t.cmd.Frames > 0 {
+				frames = t.cmd.Frames
 			}
-			m, err := mediaFile(chatcli.ExpandHome(file), isAudio)
+			after, ms, err := chatcli.MediaCommand(context.Background(), arg, kind, frames)
 			if err != nil {
 				chatcli.PrintError(err)
 				return false
 			}
-			t.say(text.Message{Role: "user", Text: strings.TrimSpace(after), Media: []text.Media{m}})
+			t.say(text.Message{Role: "user", Text: after, Media: ms})
 			return false
 		}
 	}
@@ -471,9 +485,11 @@ func (t *talker) commands() chatcli.Commands {
 				return false
 			}},
 		{Names: []string{"image"}, Args: "FILE [text]", About: "send an image, with a text",
-			Unless: reads("vision", "images", func() bool { return t.c != nil && t.c.Images() }), Run: media(false)},
-		{Names: []string{"audio"}, Args: "FILE.wav [text]", About: "send a clip, with a text",
-			Unless: reads("audio", "audio", func() bool { return t.c != nil && t.c.Audio() }), Run: media(true)},
+			Unless: reads("vision", "images", func() bool { return t.c != nil && t.c.Images() }), Run: media("image")},
+		{Names: []string{"video"}, Args: "FILE [text]", About: "send pictures of a video (--frames of them), with a text",
+			Unless: reads("vision", "images", func() bool { return t.c != nil && t.c.Images() }), Run: media("video")},
+		{Names: []string{"audio"}, Args: "FILE [text]", About: "send a clip (or the sound of a video), with a text",
+			Unless: reads("audio", "audio", func() bool { return t.c != nil && t.c.Audio() }), Run: media("audio")},
 		{Names: []string{"status", "info"}, About: "the model, the length of the conversation and the settings", Run: func(string) bool { t.status(); return false }},
 		chatcli.QuitCommand(),
 	}
@@ -548,19 +564,4 @@ func (t *talker) talk() error {
 		}
 		t.say(text.Message{Role: "user", Text: line})
 	}
-}
-
-// mediaFile reads an image or a WAV file.
-func mediaFile(path string, isAudio bool) (text.Media, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return text.Media{}, err
-	}
-	if isAudio {
-		return text.Media{Audio: true, Data: raw}, nil
-	}
-	if mime := http.DetectContentType(raw); !strings.HasPrefix(mime, "image/") {
-		return text.Media{}, fmt.Errorf("%s is %s, not an image", path, mime)
-	}
-	return text.Media{Data: raw}, nil
 }

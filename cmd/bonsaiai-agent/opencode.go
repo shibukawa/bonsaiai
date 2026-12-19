@@ -40,12 +40,13 @@ func listenFree() (net.Listener, error) {
 	return nil, fmt.Errorf("no free port from %d to %d", portLow, portHigh-1)
 }
 
-// openModel is a chat model the server offers OpenCode, with its context in tokens and the NPU it
-// runs on ("" for the Neural Engine).
+// openModel is a chat model the server offers OpenCode, with its context in tokens, the NPU it
+// runs on ("" for the Neural Engine) and whether it reads images and audio.
 type openModel struct {
-	name    string
-	context int
-	npu     string
+	name          string
+	context       int
+	npu           string
+	images, audio bool
 }
 
 // openCodeConfig is an OpenCode config with the server as the provider bonsaiai, its chat models,
@@ -53,11 +54,22 @@ type openModel struct {
 func openCodeConfig(baseURL string, models []openModel) ([]byte, error) {
 	ms := map[string]any{}
 	for _, m := range models {
+		// what the model reads, in models.dev's fields (modalities, attachment), for OpenCode to
+		// tell which models take images and clips (not tried in OpenCode itself)
+		in := []string{"text"}
+		if m.images {
+			in = append(in, "image")
+		}
+		if m.audio {
+			in = append(in, "audio")
+		}
 		ms[m.name] = map[string]any{
-			"name":      m.name + " on " + cmp.Or(m.npu, "the Neural Engine"),
-			"tool_call": true,
-			"reasoning": true,
-			"limit":     map[string]any{"context": m.context, "output": min(4096, m.context/4)},
+			"name":       m.name + " on " + cmp.Or(m.npu, "the Neural Engine"),
+			"tool_call":  true,
+			"reasoning":  true,
+			"attachment": len(in) > 1,
+			"modalities": map[string]any{"input": in, "output": []string{"text"}},
+			"limit":      map[string]any{"context": m.context, "output": min(4096, m.context/4)},
 		}
 	}
 	return json.MarshalIndent(map[string]any{
@@ -108,7 +120,7 @@ func openCode(s *openai.Server, addr, dir, bin string, args []string) (int, erro
 	baseURL := fmt.Sprintf("http://%s/v1", l.Addr())
 	var models []openModel
 	for _, e := range s.Chats {
-		models = append(models, openModel{e.Name(), e.Context(), e.Device()})
+		models = append(models, openModel{e.Name(), e.Context(), e.Device(), e.Images(), e.Audio()})
 	}
 	cfg, err := openCodeConfig(baseURL, models)
 	if err != nil {

@@ -148,6 +148,9 @@ type Config struct {
 	// Dump is a directory where each request is written as JSON ("" for none), made when it
 	// is not there.
 	Dump string
+	// Frames are the pictures of a video read opens that a model that reads images is shown,
+	// spread over it (0: internal/mediafile.DefaultFrames).
+	Frames int
 	// Log receives warnings (nil for none).
 	Log io.Writer
 }
@@ -413,10 +416,17 @@ func (s *Session) Count(ctx context.Context) (int, error) {
 // stop, and a third time, like the last round, is followed by one request without tools for the
 // answer (ErrLoop or ErrSteps when even that gives none).
 func (s *Session) Run(ctx context.Context, task string, ev Events) (string, error) {
+	return s.RunMedia(ctx, task, nil, ev)
+}
+
+// RunMedia is Run with images and clips sent with the task, before its text (text.Message's
+// Media). A model that does not read them answers text.ErrMedia, naming models that do, and the
+// task is dropped from the conversation: nothing turns them into text for it.
+func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media, ev Events) (string, error) {
 	s.taskAt, s.compacted, s.note = len(s.msgs), 0, ev.Note
 	s.task = task
 	s.taskMsg = s.request(ctx, task)
-	s.msgs = append(s.msgs, text.Message{Role: "user", Text: s.taskMsg})
+	s.msgs = append(s.msgs, text.Message{Role: "user", Text: s.taskMsg, Media: media})
 	var prev, prevCall string                     // the content and the call of the round before
 	same := 0                                     // rounds the call has been made in a row
 	first := s.cfg.SearchFirst && s.has("search") // the round to come must be a search
@@ -435,6 +445,9 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 	lost := 0         // requests asked again after the model lost its state
 	for range s.cfg.Steps {
 		if err := s.fit(ctx); err != nil {
+			if errors.Is(err, text.ErrMedia) {
+				s.msgs = s.msgs[:s.taskAt] // Count reads the media first
+			}
 			return "", err
 		}
 		c, err := s.complete(ctx, s.decls, ev)
@@ -447,7 +460,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 			continue
 		}
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || errors.Is(err, text.ErrMedia) {
 				s.msgs = s.msgs[:s.taskAt]
 			}
 			return "", err
@@ -461,7 +474,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 					ev.Note("the first round was not a search; searching for the task")
 				}
 				tc := searchCall(firstLine(task))
-				out := s.call(ctx, tc, ev)
+				out, _ := s.call(ctx, tc, ev) // a search returns no media
 				s.msgs = append(s.msgs, text.Message{Role: "assistant", ToolCalls: []text.ToolCall{tc}},
 					text.Message{Role: "tool", Name: "search", ToolCallID: tc.ID, Text: out})
 				prevCall, searches = signature([]text.ToolCall{tc}), 1
@@ -543,6 +556,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 		}
 		refused := false // a search past the limit
 		s.change = false
+		var shown []shownMedia // the media the round's calls returned
 		for _, tc := range c.ToolCalls {
 			if ctx.Err() != nil {
 				s.msgs = s.msgs[:s.taskAt]
@@ -554,9 +568,13 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 			case search && searches >= s.cfg.Searches:
 				out, refused = searchesUp, true
 			case same == 0:
-				out = s.call(ctx, tc, ev)
+				var media []text.Media
+				out, media = s.call(ctx, tc, ev)
 				if search {
 					searches++
+				}
+				if len(media) > 0 {
+					shown = append(shown, shownMedia{at: len(s.msgs), tool: tc.Name, media: media})
 				}
 			}
 			s.msgs = append(s.msgs, text.Message{Role: "tool", Name: tc.Name, ToolCallID: tc.ID, Text: out})
@@ -564,6 +582,9 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 		if s.change && s.check != "" && ctx.Err() == nil {
 			s.msgs[len(s.msgs)-1].Text += "\n\n" + s.runCheck(ctx, ev)
 			checked = true
+		}
+		if len(shown) > 0 {
+			s.show(ctx, shown, ev)
 		}
 		if same >= 2 {
 			return s.close(ctx, ev, closing, ErrLoop)
@@ -671,12 +692,13 @@ func similar(a, b string) bool {
 	return len(both)*10 >= all*7
 }
 
-// call runs one tool call and returns what the model is told.
-func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string {
+// call runs one tool call and returns what the model is told, and the images and clips the
+// call returned.
+func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) (string, []text.Media) {
 	args := map[string]any{}
 	if a := strings.TrimSpace(tc.Arguments); a != "" && a != "null" {
 		if err := json.Unmarshal([]byte(a), &args); err != nil {
-			return "The arguments are not a JSON object: " + err.Error()
+			return "The arguments are not a JSON object: " + err.Error(), nil
 		}
 	}
 	var t *Tool
@@ -690,11 +712,11 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string 
 		for _, u := range s.tools {
 			names = append(names, u.Name)
 		}
-		return fmt.Sprintf("There is no tool %q. The tools are %s.", tc.Name, strings.Join(names, ", "))
+		return fmt.Sprintf("There is no tool %q. The tools are %s.", tc.Name, strings.Join(names, ", ")), nil
 	}
 	normalizeArgs(t.Name, args)
 	if msg := missingArgs(t, args); msg != "" { // how to call it again, not "command is required."
-		return msg
+		return msg, nil
 	}
 	s.calls++
 	c := Call{ID: fmt.Sprintf("call_%d", s.calls), Name: t.Name, What: t.Describe(args), Args: args, Writes: t.Writes}
@@ -718,13 +740,14 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string 
 		ev.Result(c, out)
 	}
 	s.change = s.change || out.Change != nil
-	return out.Text
+	return out.Text, out.Media
 }
 
 // fit folds old tool results until the conversation leaves Reserve tokens of the context for
 // the answer: each becomes its first line and a count of the rest, the oldest first, the
 // latest Keep untouched. A conversation that does not fit even so is an error (text.ErrContext).
 func (s *Session) fit(ctx context.Context) error {
+	s.keepMedia()
 	// the answer's room is at most half the context: a long answer limit (a model's agent
 	// max_tokens) must not leave a small context's conversation no room (gpt-oss-20b: 6144 of
 	// 8192 left 2048)

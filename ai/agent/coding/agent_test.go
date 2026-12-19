@@ -167,20 +167,22 @@ func sess(t *testing.T, cfg Config) *Session {
 // run makes one call in a fresh session.
 func run(t *testing.T, cfg Config, tc text.ToolCall) string {
 	t.Helper()
-	return sess(t, cfg).call(context.Background(), tc, Events{})
+	out, _ := sess(t, cfg).call(context.Background(), tc, Events{})
+	return out
 }
 
 func TestEdit(t *testing.T) {
 	dir := project(t)
 	s := sess(t, Config{Dir: dir})
 	edit := func(old, new string) string {
-		return s.call(context.Background(), call("edit", map[string]any{"path": "main.go", "old": old, "new": new}), Events{})
+		out, _ := s.call(context.Background(), call("edit", map[string]any{"path": "main.go", "old": old, "new": new}), Events{})
+		return out
 	}
 	// a file is read before it is edited
 	if got := edit("return a - b", "x"); got != "Read main.go before editing it." {
 		t.Errorf("unread: %q", got)
 	}
-	if got := s.call(context.Background(), call("read", map[string]any{"path": "main.go"}), Events{}); !strings.HasPrefix(got, "package main") {
+	if got, _ := s.call(context.Background(), call("read", map[string]any{"path": "main.go"}), Events{}); !strings.HasPrefix(got, "package main") {
 		t.Fatalf("read: %q", got)
 	}
 	if got := edit("return a * b", "x"); !strings.Contains(got, "was not found") {
@@ -199,10 +201,10 @@ func TestEdit(t *testing.T) {
 	if got := edit("", "x"); !strings.Contains(got, `has no "old"`) || !strings.Contains(got, "call edit again") {
 		t.Errorf("empty: %q", got)
 	}
-	if got := s.call(context.Background(), call("edit", map[string]any{"path": "../x.go", "old": "a", "new": "b"}), Events{}); !strings.Contains(got, "outside") {
+	if got, _ := s.call(context.Background(), call("edit", map[string]any{"path": "../x.go", "old": "a", "new": "b"}), Events{}); !strings.Contains(got, "outside") {
 		t.Errorf("outside: %q", got)
 	}
-	if got := s.call(context.Background(), call("edit", map[string]any{"path": "none.go", "old": "a", "new": "b"}), Events{}); got != "none.go does not exist. The files here are: main.go. Use write to create a file." {
+	if got, _ := s.call(context.Background(), call("edit", map[string]any{"path": "none.go", "old": "a", "new": "b"}), Events{}); got != "none.go does not exist. The files here are: main.go. Use write to create a file." {
 		t.Errorf("missing file: %q", got)
 	}
 	s.Reset()
@@ -217,7 +219,8 @@ func TestSlashPaths(t *testing.T) {
 	dir := project(t)
 	s := sess(t, Config{Dir: dir})
 	do := func(name string, args map[string]any) string {
-		return s.call(context.Background(), call(name, args), Events{})
+		out, _ := s.call(context.Background(), call(name, args), Events{})
+		return out
 	}
 	if got := do("read", map[string]any{"path": "/main.go"}); !strings.HasPrefix(got, "package main") {
 		t.Errorf("read: %q", got)
@@ -243,7 +246,8 @@ func TestWrite(t *testing.T) {
 	dir := t.TempDir()
 	s := sess(t, Config{Dir: dir})
 	write := func(path, content string) string {
-		return s.call(context.Background(), call("write", map[string]any{"path": path, "content": content}), Events{})
+		out, _ := s.call(context.Background(), call("write", map[string]any{"path": path, "content": content}), Events{})
+		return out
 	}
 	if got := write("a/b.txt", "hi\n"); got != "Wrote a/b.txt (3 bytes)." {
 		t.Errorf("write: %q", got)

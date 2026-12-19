@@ -24,6 +24,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3vl"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
+	_ "github.com/shibukawa/bonsaiai/internal/mediafile" // HEIC and AVIF for image.Decode
 )
 
 // Start and End are the tokens around an image's embeddings.
@@ -141,7 +142,7 @@ func (e *Encoder) Encode(ctx context.Context, img image.Image) (rows []float32, 
 }
 
 // DecodeDataURL decodes an image given as a data URL (data:image/...;base64,...). PNG, JPEG and
-// GIF are read.
+// GIF are read, and HEIC/HEIF and AVIF with the machine's hardware decoder (internal/mediafile).
 func DecodeDataURL(url string) (image.Image, error) {
 	rest, ok := strings.CutPrefix(url, "data:")
 	if !ok {
@@ -157,7 +158,7 @@ func DecodeDataURL(url string) (image.Image, error) {
 	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
-		return nil, fmt.Errorf("image: %w (PNG, JPEG and GIF are supported)", err)
+		return nil, fmt.Errorf("image: %w (PNG, JPEG and GIF are read, HEIC and AVIF with a hardware decoder of HEVC and AV1)", err)
 	}
 	return img, nil
 }

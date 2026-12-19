@@ -9,6 +9,10 @@ import (
 	"unicode"
 )
 
+// MaxMedia is how many images and clips (each a different one) a prompt may hold: the engine keeps
+// that many encoded, and one evicted cannot be read again within the request.
+const MaxMedia = 16
+
 var (
 	// ErrContext is the error of a prompt that does not fit in the context.
 	ErrContext = errors.New("chat: the prompt does not fit in the context")

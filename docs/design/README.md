@@ -72,6 +72,7 @@ decisions. History stays in git.
 | [bonsaiaid.md](bonsaiaid.md) | bonsaiaid (design, not built): one per-user process on the Mac and Linux owns the NPU and the models; model and cache management, socket, supervisor and engine, scheduling across apps, installing and distributing, signing |
 | [variables.md](variables.md) | BonsaiAI's environment variables: the settings, the machine's libraries, the developers' switches (`BONSAIAI_DEV`) and the tests' (`BONSAIAI_TEST_<GROUP>_<ROLE>`, `BONSAIAI_TEST_NPU`), with the names before |
 | [agent-memory.md](agent-memory.md) | `bonsaiai-agent`'s notes between conversations (remember, frozen core, BM25) and folding, with measurements and what was not adopted |
+| [multimodal.md](multimodal.md) | Images and audio in chat and the agent: a model refuses what it does not read, naming those that do; nothing combines models on its own; images from tools; what is not done yet |
 | [cli.md](cli.md) | The commands (`bonsaiai`, `bonsaiai-chat`, `bonsaiai-image`, `bonsaiai-audio`, `bonsaiai-dev` …), the OpenAI API, OpenCode, terminal display, Ctrl+C |
 | [memory-and-power.md](memory-and-power.md) | Energy measurement, power policy, memory measurement, machine memory classes, residency |
 | [quantization.md](quantization.md) | Weight formats (lut4/6/8, int8, q4/q6/q8, mxfp4), GPTQ, rotation, per-model choices |

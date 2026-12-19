@@ -384,6 +384,38 @@ func topProb(logits []float32, i int32) float64 {
 	return 1 / sum
 }
 
+// mediaPiece is the first piece of toks that the placed prompt chunk runs at once: up to a second
+// image or a second clip, or up to the same one again (an image sent twice; a video's still frames,
+// the same picture), whose soft tokens are not the next rows of the run before them; the image
+// and the clip of the piece, and the row each starts at. A placed chunk reads each placeholder's
+// rows from before on, one after another, so a piece must hold one run of each.
+func mediaPiece(toks []int32, media func(int32) (*encoded, int, bool)) (n int, cur [2]*encoded, from [2]int, err error) {
+	var next [2]int // the row the run of each goes on with
+	for n < len(toks) {
+		t := toks[n]
+		if t < 0 {
+			im, r, ok := media(t)
+			if !ok {
+				return 0, cur, from, fmt.Errorf("%w: an image of the prompt is no longer kept; send the request again", ErrImage)
+			}
+			k := 0
+			if im.audio {
+				k = 1
+			}
+			switch {
+			case cur[k] == nil:
+				cur[k], from[k], next[k] = im, r, r+1
+			case cur[k] == im && r == next[k]:
+				next[k]++
+			default:
+				return n, cur, from, nil
+			}
+		}
+		n++
+	}
+	return n, cur, from, nil
+}
+
 // stepMedia runs tokens holding soft tokens, in pieces of at most one image and one clip: each
 // tower leaves one media's soft tokens on the device at a time, and a placed chunk reads the
 // run of each from before, its place in the media's run (IRON's Merge).
@@ -394,28 +426,9 @@ func (s *ironSession) stepMedia(toks []int32) ([]float32, error) {
 	}
 	var logits []float32
 	for len(toks) > 0 {
-		// the piece: up to a second image or a second clip
-		var cur [2]*encoded // image, clip
-		var from [2]int
-		n := 0
-		for n < len(toks) {
-			t := toks[n]
-			if t < 0 {
-				im, r, ok := s.media(t)
-				if !ok {
-					return nil, fmt.Errorf("%w: an image of the prompt is no longer kept; send the request again", ErrImage)
-				}
-				k := 0
-				if im.audio {
-					k = 1
-				}
-				if cur[k] == nil {
-					cur[k], from[k] = im, r
-				} else if cur[k] != im {
-					break
-				}
-			}
-			n++
+		n, cur, from, err := mediaPiece(toks, s.media)
+		if err != nil {
+			return nil, err
 		}
 		ids := make([]int32, n)
 		for i, t := range toks[:n] {
@@ -460,7 +473,6 @@ func (s *ironSession) stepMedia(toks []int32) ([]float32, error) {
 				before[i] = int32(from[1])
 			}
 		}
-		var err error
 		if logits, err = s.m.PromptPlaced(context.Background(), ids, s.pos, before); err != nil {
 			return nil, err
 		}

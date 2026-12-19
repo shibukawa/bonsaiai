@@ -29,7 +29,7 @@ import (
 // NAME.cutout.png (the picture, transparent off the thing). The decoder gives three candidates,
 // from the whole thing to a part; the best scored is kept, all three with --all.
 type SegmentCmd struct {
-	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (JPEG or PNG)."`
+	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (JPEG or PNG; HEIC and AVIF with a hardware decoder of HEVC and AV1)."`
 	Model       string   `short:"m" default:"segment" placeholder:"NAME" help:"The model: a name, a use or a family of models.yaml (segment, efficientsam, efficientsam:s)."`
 	Point       []string `short:"p" sep:"none" placeholder:"X,Y" help:"A point on the thing, in the picture's pixels (repeatable)."`
 	Negative    []string `sep:"none" placeholder:"X,Y" help:"A point off the thing (repeatable)."`

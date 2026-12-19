@@ -24,7 +24,7 @@ import (
 // from the top left, in the picture's pixels), text and score, in reading order. --text prints
 // the text alone, a line for each. With --draw it also writes NAME.text.png with the boxes.
 type OCRCmd struct {
-	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (JPEG or PNG)."`
+	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (JPEG or PNG; HEIC and AVIF with a hardware decoder of HEVC and AV1)."`
 	Model       string   `short:"m" default:"ocr" placeholder:"NAME" help:"The model: a name, a use or a family of models.yaml (ocr, ppocr, ppocr:small)."`
 	Text        bool     `help:"Print the text alone: its lines, a blank line between pictures."`
 	Size        string   `placeholder:"WxH" help:"The detector's size, multiples of 32 (default: of 960x960, 1280x736 and 736x1280 the one the picture is scaled down least to fit). Larger finds smaller text."`

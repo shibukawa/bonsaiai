@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/audiofile"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3audio"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
@@ -126,8 +127,8 @@ func (e *Encoder) Encode(ctx context.Context, samples []float32) (rows []float32
 	return y[:n*e.cfg.TextHidden], n, nil
 }
 
-// Decode reads a clip given as base64 WAV data (OpenAI's input_audio data) or a data URL
-// (data:audio/...;base64,...).
+// Decode reads a clip given as base64 data (OpenAI's input_audio data) or a data URL
+// (data:audio/...;base64,...): a WAV file, or any other audiofile.Decode reads.
 func Decode(data string) ([]float32, error) {
 	if rest, ok := strings.CutPrefix(data, "data:"); ok {
 		meta, body, ok := strings.Cut(rest, ",")
@@ -140,5 +141,9 @@ func Decode(data string) ([]float32, error) {
 	if err != nil {
 		return nil, fmt.Errorf("audio data: %w", err)
 	}
-	return lfm3audio.ReadWAV(raw)
+	if audiofile.Format(raw) == audiofile.WAV {
+		return lfm3audio.ReadWAV(raw)
+	}
+	// MP3, FLAC, Ogg, M4A, WebM, AAC: as the transcriptions read them
+	return audiofile.Read(raw, lfm3audio.SampleRate)
 }

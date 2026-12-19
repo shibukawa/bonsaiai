@@ -52,6 +52,9 @@ type AgentCmd struct {
 	Task    []string `arg:"" optional:"" help:"The task; without it, tasks are taken in the terminal."`
 	WorkDir string   `short:"C" name:"C" default:"." type:"existingdir" placeholder:"DIR" help:"The working directory of the agent."`
 	Session string   `placeholder:"NAME" help:"The set of notes (default: the one /session chose for the working directory, else the directory's name)."`
+	Image   []string `type:"existingfile" placeholder:"FILE" help:"An image to send with the task: PNG, JPEG, GIF, or HEIC and AVIF with a hardware decoder (a model that reads images: LFM3-VL-2B, LFM3-Omni-2B)."`
+	Video   []string `type:"existingfile" placeholder:"FILE" help:"A video to send with the task as --frames pictures spread over it: MP4 or MOV of H.264, HEVC or AV1, or WebM of AV1, with a hardware decoder (a model that reads images). Its sound is not sent: --audio FILE sends it."`
+	Audio   []string `type:"existingfile" placeholder:"FILE" help:"A clip to send with the task: WAV, MP3, FLAC or Ogg Vorbis; Ogg Opus, WebM, M4A or AAC with the system's codecs (a model that reads audio: LFM3-Audio-2B, LFM3-Omni-2B)."`
 	agentFlags
 }
 
@@ -61,6 +64,7 @@ type agentFlags struct {
 	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch, check (search alone makes an assistant that looks facts up; check lets the model register a command that runs after every change); remember and forget follow them unless --no-notes."`
 	Check       string `placeholder:"COMMAND" xor:"check" help:"The command that checks the work, such as \"go test ./...\": it runs after every round that changes a file and the model sees its result; an answer while it fails is sent back once, and a task that ends while it fails is an error. Without it, the command is found for the working directory: go test ./... (go.mod), cargo test (Cargo.toml), npm test (a test script in package.json), Python's unittest or pytest (test_*.py, *_test.py), make test (a Makefile's test); that one is asked for before its first run (not with --yes or --allow) and dropped when it does not finish in time."`
 	NoCheck     bool   `name:"no-check" xor:"check" help:"Run no check found for the working directory."`
+	Frames      int    `default:"4" placeholder:"N" help:"The pictures of a video sent (--video, /video) and shown when read opens one, for a model that reads images (an editor's embedded video under acp: 4)."`
 	Search      string `default:"wikipedia" help:"What the search tool searches: wikipedia, brave (the key in BRAVE_API_KEY), or the URL of a SearXNG instance such as http://localhost:8888."`
 	SearchFirst bool   `help:"Search before the model answers each task, with a query it writes for the task, so that the facts are in front of it (search must be among --tools)."`
 	System      string `type:"existingfile" placeholder:"FILE" help:"A file whose text replaces the opening of the system prompt."`
@@ -163,12 +167,50 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc, kctx *kong.
 		fmt.Fprintf(chatcli.Logw(), "commands that name files outside %s to change are not run (no sandbox on this system)\n", work)
 	}
 	if task := strings.TrimSpace(strings.Join(c.Task, " ")); task != "" {
-		return runTask(s, task)
+		var media []text.Media
+		for _, f := range c.Image {
+			m, err := chatcli.MediaFile(f, false)
+			if err != nil {
+				return err
+			}
+			media = append(media, m)
+		}
+		for _, f := range c.Video {
+			ms, what, err := chatcli.VideoFile(context.Background(), f, c.Frames) // ctx ended with the loading (stop)
+			if err != nil {
+				return err
+			}
+			console.Notef("[%s: %s]\n", f, what)
+			media = append(media, ms...)
+		}
+		for _, f := range c.Audio {
+			m, err := chatcli.MediaFile(f, true)
+			if err != nil {
+				return err
+			}
+			media = append(media, m)
+		}
+		return runTask(s, task, media)
+	}
+	if len(c.Image)+len(c.Audio)+len(c.Video) > 0 {
+		return errors.New("--image, --audio and --video go with a task (in the terminal: /image FILE [task], /audio FILE [task], /video FILE [task])")
 	}
 	console.Notef("/reset starts a new conversation, /exit (or Ctrl-D) quits, /help lists the commands; Ctrl-C stops the task, ↑ ↓ go through what was typed\n")
 	if ns != nil {
 		all, _ := store.Notes(ctx)
 		console.Notef("notes: session %s, %d notes (/memory shows them, /session switches)\n", ns.name, len(all))
+	}
+	media := func(kind string) func(string) bool {
+		return func(arg string) bool {
+			task, ms, err := chatcli.MediaCommand(context.Background(), arg, kind, c.Frames)
+			if err == nil {
+				err = runTask(s, task, ms)
+			}
+			if err != nil {
+				chatcli.PrintError(err)
+			}
+			return false
+		}
 	}
 	cs := chatcli.Commands{
 		{Names: []string{"reset", "clear", "new"}, About: "start a new conversation", Run: func(string) bool {
@@ -176,6 +218,9 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc, kctx *kong.
 			console.Notef("[conversation cleared]\n")
 			return false
 		}},
+		{Names: []string{"image"}, Args: "FILE [task]", About: "send an image with the task (a model that reads images)", Run: media("image")},
+		{Names: []string{"video"}, Args: "FILE [task]", About: "send pictures of a video (--frames of them) with the task (a model that reads images)", Run: media("video")},
+		{Names: []string{"audio"}, Args: "FILE [task]", About: "send a clip with the task (a model that reads audio)", Run: media("audio")},
 	}
 	if ns != nil {
 		cs = append(cs, ns.commands(s)...)
@@ -195,7 +240,7 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc, kctx *kong.
 			}
 			continue
 		}
-		if err := runTask(s, text); err != nil {
+		if err := runTask(s, text, nil); err != nil {
 			chatcli.PrintError(err)
 		}
 	}
@@ -309,6 +354,7 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 		Dir: work, Tools: chatcli.Split(f.Tools), System: opening, Instructions: instructions,
 		Rules: ma.Rules, Think: think, KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.SamplingFor(e),
 		MaxTokens: maxTokens, Reserve: maxTokens, Steps: steps, Dump: f.Dump, Log: os.Stderr, ContextLimit: compactAt(f.CompactAt),
+		Frames: f.Frames,
 		Search: searcher, SearchFirst: f.SearchFirst, AllowList: chatcli.Split(f.Allow), Check: check, CheckFound: from != "",
 		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: chatcli.Split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,
 	}, nil
@@ -316,7 +362,7 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 
 // runTask gives the agent one task, showing what it does: the answer and the calls on standard
 // output, the thinking and the tools' results dim, the statistics in gray on standard error.
-func runTask(s *coding.Session, task string) error {
+func runTask(s *coding.Session, task string, media []text.Media) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	thought, answered := false, false
@@ -378,7 +424,7 @@ func runTask(s *coding.Session, task string) error {
 				c.Prompt, c.Prompt-c.Reused, c.Prefill.Seconds(), c.Generated, float64(c.Generated)/max(c.Decode.Seconds(), 1e-9), looped)
 		},
 	}
-	_, err := s.Run(ctx, task, ev)
+	_, err := s.RunMedia(ctx, task, media, ev)
 	if thought || answered {
 		fmt.Println()
 	}

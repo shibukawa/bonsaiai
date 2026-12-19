@@ -70,6 +70,7 @@ Apple の Neural Engine (Core ML、Core AI)、Intel の NPU (Level Zero、OpenVI
 | [bonsaiaid.ja.md](bonsaiaid.ja.md) | bonsaiaid (設計、未実装): Mac と Linux で NPU とモデルをユーザーごとの 1 つのプロセスが持つ。モデルとキャッシュの管理、ソケット、監督役とエンジン、アプリをまたぐ割り振り、入れ方と配り方、署名 |
 | [variables.ja.md](variables.ja.md) | BonsaiAI の環境変数: 設定、機械のライブラリ、開発者のスイッチ (`BONSAIAI_DEV`)、テストのもの (`BONSAIAI_TEST_<群>_<役>`、`BONSAIAI_TEST_NPU`)、前の名前 |
 | [agent-memory.ja.md](agent-memory.ja.md) | `bonsaiai-agent` の会話をまたぐメモ (remember、凍結した中核、BM25) と畳み方。測定と採用しなかったもの |
+| [multimodal.ja.md](multimodal.ja.md) | チャットとエージェントの画像と音声。読めないものは読めるモデルを示して断る、モデルを勝手に組み合わせない、ツールが返す画像、まだできていないこと |
 | [cli.ja.md](cli.ja.md) | コマンド (`bonsaiai`、`bonsaiai-chat`、`bonsaiai-image`、`bonsaiai-audio`、`bonsaiai-dev` …)、OpenAI の API、OpenCode、端末の表示、Ctrl+C |
 | [memory-and-power.ja.md](memory-and-power.ja.md) | エネルギーの測り方、電力ポリシー、メモリの測り方、機械のメモリの区分、常駐 |
 | [quantization.ja.md](quantization.ja.md) | 重みの形式 (lut4/6/8、int8、q4/q6/q8、mxfp4)、GPTQ、回転、モデルごとの選択 |

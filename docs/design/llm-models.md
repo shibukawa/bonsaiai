@@ -140,8 +140,8 @@ The formats come from the model's recipe (`convert.format` in [model-recipes.yam
 - `internal/audio`: runs the shortest program that holds the clip, else `ErrTooLong`. LFM3-Audio puts
   the embeddings in the prompt as they are; LFM3-Omni wraps them in `<|vision_start|>` …
   `<|vision_end|>` (as llama.cpp mtmd).
-- Chat: `input_audio` parts (base64 WAV) as media markers like images (`Content.Media`). Terminal:
-  `/audio FILE.wav question`.
+- Chat: `input_audio` parts (base64: WAV, MP3 and more, [multimodal.md](multimodal.md)) as media markers like images (`Content.Media`). Terminal:
+  `/audio FILE question`.
 - M3: "Perform ASR." transcribed `say` English word for word and Japanese with one character off.
 
 ### Speech output (`internal/llm/lfm3gen`, `internal/speech`)
