@@ -315,6 +315,8 @@ type Session struct {
 	// checkFinished: the check has run to its end in this session (a timeout after it is the
 	// change's: a loop that never ends, not a check too slow to run)
 	checkFinished bool
+	// passedAtStart are the tests the check passed when the task began (regress.go)
+	passedAtStart map[string]bool
 	n             int // requests, for Dump
 	calls         int // tool calls run, for Call.ID
 }
@@ -431,15 +433,17 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 	if s.dropped {
 		s.check = ""
 	}
-	s.shortcutsAt = nil
+	s.shortcutsAt, s.passedAtStart = nil, nil
 	if s.check != "" {
 		s.shortcutsAt = shortcuts(s.cfg.Dir)
+		s.passedAtStart = s.baseline(ctx) // the tests that pass before the task's changes (regress.go)
 	}
-	sentBack := false // an answer while the check failed has been sent back
-	checked := false  // the check has run in this task
-	nudged := false   // an answer right after a cut thinking has been sent back
-	lost := 0         // requests asked again after the model lost its state
-	cuts := 0         // calls cut at the answer limit, sent back to be written in parts
+	namedSent := false // an answer while files the task names are missing has been sent back
+	sentBack := false  // an answer while the check failed has been sent back
+	checked := false   // the check has run in this task
+	nudged := false    // an answer right after a cut thinking has been sent back
+	lost := 0          // requests asked again after the model lost its state
+	cuts := 0          // calls cut at the answer limit, sent back to be written in parts
 	for range s.cfg.Steps {
 		if err := s.fit(ctx); err != nil {
 			return "", err
@@ -522,6 +526,20 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 				s.msgs = append(s.msgs, text.Message{Role: "user", Text: afterCut})
 				prev = ""
 				continue
+			}
+			if !namedSent && ctx.Err() == nil {
+				// the task's files not made (Gemma 4 E2B ended tasks in 3 requests without its
+				// test file, which no check misses): sent back once (regress.go)
+				if miss := s.namedMissing(s.task); len(miss) > 0 {
+					namedSent = true
+					if ev.Note != nil {
+						ev.Note("files the task names are missing; the answer is sent back")
+					}
+					s.msgs = append(s.msgs, text.Message{Role: "user", Text: "The task names " + strings.Join(miss, ", ") +
+						", which do not exist yet. Make them as the task asks, then check your work."})
+					prev = ""
+					continue
+				}
 			}
 			if s.check != "" && !checked && s.failed == "" && ctx.Err() == nil {
 				// no change ran the check: a task that ends without one (an answer that the
@@ -691,16 +709,28 @@ func similar(a, b string) bool {
 // call runs one tool call and returns what the model is told.
 func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string {
 	args := map[string]any{}
-	if a := strings.TrimSpace(tc.Arguments); a != "" && a != "null" {
-		if err := json.Unmarshal([]byte(a), &args); err != nil {
-			return "The arguments are not a JSON object: " + err.Error()
-		}
+	var argsErr error
+	a := strings.TrimSpace(tc.Arguments)
+	if a != "" && a != "null" {
+		argsErr = json.Unmarshal([]byte(a), &args)
 	}
 	var t *Tool
 	for _, u := range s.tools {
 		if u.Name == tc.Name {
 			t = u
 		}
+	}
+	if argsErr != nil {
+		// a quote or bracket out of place in a long string: read by the tool's parameter
+		// names (regress.go), else said
+		la, ok := map[string]any(nil), false
+		if t != nil {
+			la, ok = lenientArgs(t, a)
+		}
+		if !ok {
+			return "The arguments are not a JSON object: " + argsErr.Error()
+		}
+		args = la
 	}
 	if t == nil {
 		var names []string

@@ -93,7 +93,7 @@ func TestCutCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Run(context.Background(), "write big.js", Events{})
+	got, err := s.Run(context.Background(), "write the big file", Events{})
 	if err != nil || got != "written in parts" {
 		t.Fatalf("Run = %q, %v", got, err)
 	}

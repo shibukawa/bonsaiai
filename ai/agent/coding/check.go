@@ -82,7 +82,7 @@ func (s *Session) runCheck(ctx context.Context, ev Events) string {
 	}
 	if out.Failed {
 		s.failed = out.Text
-		return fmt.Sprintf("The check (%s) fails:\n%s", s.check, out.Text)
+		return fmt.Sprintf("The check (%s) fails:\n%s", s.check, out.Text) + s.broken(out.Text)
 	}
 	s.failed = ""
 	return fmt.Sprintf("The check (%s) passes. If the task is done, stop calling tools and answer.", s.check)
