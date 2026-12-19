@@ -29,7 +29,7 @@
 | bonsaiai-chat | `--image FILE`、`--video FILE`、`--audio FILE`。`/image FILE 文`、`/video FILE 文`、`/audio FILE 文` |
 | bonsaiai-agent | 課題と一緒に `--image FILE`、`--video FILE`、`--audio FILE`。`/image FILE 課題`、`/video FILE 課題`、`/audio FILE 課題`。`coding.Session.RunMedia` |
 | ACP | image と audio のブロック、image/*、video/* (その絵 4 枚。`--frames` にかかわらない)、audio/* の種類の埋め込み blob。initialize では、モデルを読み込む前に答えるので、モデルにかかわらず画像と音声を受け付けると伝えます。読まないモデルはプロンプトを断り、そのプロンプトは会話にも保存するセッションにも残りません |
-| OpenCode | 書き出す設定に、モデルごとに読めるものを `modalities` と `attachment` (models.dev の項目) で書きます。OpenCode そのものでは試していません |
+| OpenCode | 書き出す設定に、モデルごとに読めるものを `modalities` と `attachment` (models.dev の項目) で書きます。OpenCode はそれに従います (下) |
 | `/v1/chat/completions` | `image_url` (data URL) と `input_audio`。ほかの種類の部分は `/v1/responses` と同じく 400 (以前は捨てていたので、それ抜きで質問していた) |
 | `/v1/responses` | `input_image` と `input_audio` |
 
@@ -52,7 +52,8 @@ bonsaiai-image と `/v1/images/edits` も import します。デコーダのな�
 
 **1 つのプロンプトに入る画像と音声は、違うものが 16 個まで**です (`text.MaxMedia`)。エンジンはエンコードしたものを 16 個持ち、手放したものは
 その要求の中で読み直せません。それより多いと、モデルに聞く前に断ります。画像や音声を交えて続く会話は、新しい 16 個を残します (`text.KeepMedia`)。
-bonsaiai-chat とエージェントは、古いものをメッセージの文の中の注記 (`[an image no longer shown]`) に替え、そう知らせます。4 枚の動画は 4 個です。
+bonsaiai-chat、エージェント、サーバー (`/v1/chat/completions`、`/v1/responses`) は、古いものをメッセージの文の中の注記 (`[an image no longer shown]`) に替え、
+そう知らせます (サーバーはログで)。OpenCode のようなクライアントは毎回会話の全部を送るので、これがないと、17 個たまった会話はそれ以降のすべての要求で断られます。4 枚の動画は 4 個です。
 
 モデルが断った課題は、エージェントの会話から外します。次の課題は、それを送らなかったときと同じに動きます。
 
@@ -76,7 +77,8 @@ MCP のツールが返す image と audio、画像か音声の種類の埋め込
 
 - 読めるモデルは、それを見て答えます
 - モデルが読まないもの (`text.ErrMedia`。機能のないモデル、デコーダが断るファイル) は、呼び出し 1 つずつ外し、ほかは残します。外したものの
-  結果には `(Not shown to you: LFM3-1.7B reads no images; a model that does: ...)` を付け、ユーザーにも同じことを知らせます。
+  結果には `(Not shown to you: LFM3-1.7B reads no images; a model that does: .... Tell the user so.)` を付け (OpenCode が自分の文を `Inform the user.` で
+  終えるのに倣う)、ユーザーにも同じことを知らせます。
   課題は続けます。モデルが読めないのはツールの出力で、ユーザーの頼みではないからです
 
 ACP では、エディタが文字のファイルを読みます (fs/read_text_file)。そのため、名前から画像、動画、音声とわかるファイル (`coding.MediaPath`) はディスクから読みます。
@@ -143,6 +145,26 @@ Apple と Qualcomm の経路は行をトークン ID で 1 つずつ引く (`Eng
 
 カメラやスマートフォンの動画 (10 ビットの HEVC、B フレーム) は試していません。hwmediacodec/image
 が扱うのは 8 ビットの 4:2:0 の絵だけで、そのガイドは iPhone の HDR の写真 (10 ビット) を対象外としています。そうしたファイルがここでどう失敗するかは試していません。
+
+## OpenCode
+
+OpenCode 1.19.6 を、要求を記録するサーバーにつないで確かめました (2026 年 12 月 19 日。`opencode run`。設定は bonsaiai-agent opencode が書くものと同じで、
+文・画像・音声を読むモデルと、文だけのモデル)。
+
+| したこと | OpenCode が送ったもの |
+|---|---|
+| JPEG を添付 (`-f`) | ユーザーのメッセージ: read の呼び出しの文、`Image read successfully`、画像の `image_url` (data URL)、質問 |
+| モデルが OpenCode の read で JPEG を開く | ツールの結果 `Image read successfully` と、画像を持つユーザーのメッセージ `Attached media from tool result:`。上のエージェントと同じやり方 |
+| 同じことを文だけのモデルで | 画像を `ERROR: Cannot read "hummingbird.jpg" (this model does not support image input). Inform the user.` に置き換える |
+| PDF (添付でも read でも) | `ERROR: ... (this model does not support pdf input). Inform the user.`。PDF を読むと宣言するモデルがないので、`file` の部分 (サーバーが断る) は来ない |
+| HEIC、MP3、MP4 を添付 | 何も送らない。モデルが何を読むかにかかわらず、OpenCode 自身が断る (`Cannot read binary file`) |
+| 最初の要求 | セッションの題名を、同じモデルに同じ画像つきで聞く |
+
+OpenCode の read はどのモデルにも画像と PDF を読めると伝えます。エージェントの read は読めるモデルにだけ伝えます。絵で試したのは JPEG だけです。HEIC、動画、
+音声は OpenCode を通らないので、bonsaiai-chat、エージェント、API を使います。OpenCode が WebP を送れば、サーバーが断り、会話に残るのでそれ以降の要求もすべて断られます
+(コードから読んだことで、試していません)。作業ディレクトリより上に
+プロジェクトの `opencode.json` があると、bonsaiai-agent opencode が渡す設定より先に読まれます (CHAT.ja.md 6 節)。NPU のモデルに OpenCode を通して聞くことは、
+この日はできていません。夜まで NPU を別のプロセスが使っていたためです。
 
 ## まだできていないこと
 

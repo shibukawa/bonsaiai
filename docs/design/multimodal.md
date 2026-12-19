@@ -33,7 +33,7 @@ How each model reads them, with its encoders and soft tokens, is in [llm-models.
 | bonsaiai-chat | `--image FILE`, `--video FILE`, `--audio FILE`; `/image FILE text`, `/video FILE text`, `/audio FILE text` |
 | bonsaiai-agent | `--image FILE`, `--video FILE`, `--audio FILE` with a task; `/image FILE task`, `/video FILE task`, `/audio FILE task`. `coding.Session.RunMedia` |
 | ACP | image and audio blocks, and embedded blobs of an image/*, video/* (4 of its pictures, whatever `--frames` says) or audio/* type. initialize says images and audio are taken whatever the model, as it answers before the model loads; a model that does not read them refuses the prompt, which is then not kept in the conversation nor in the stored session |
-| OpenCode | the config written for it declares each model's `modalities` and `attachment` (models.dev's fields) by what it reads. Not tried in OpenCode itself |
+| OpenCode | the config written for it declares each model's `modalities` and `attachment` (models.dev's fields) by what it reads; OpenCode honours them (below) |
 | `/v1/chat/completions` | `image_url` (data URL) and `input_audio`; any other type of part is a 400, as in `/v1/responses` (it used to be dropped, which asked the question without it) |
 | `/v1/responses` | `input_image` and `input_audio` |
 
@@ -62,8 +62,11 @@ on its side.
 
 **At most 16** different images and clips go in one prompt (`text.MaxMedia`): the engine keeps 16 encoded,
 and one it lets go cannot be read again within the request. More are refused before the model is asked.
-A conversation that goes on with media keeps its latest 16 (`text.KeepMedia`): bonsaiai-chat and the
-agent replace older ones by a note in their message's text (`[an image no longer shown]`) and say so. A
+A conversation that goes on with media keeps its latest 16 (`text.KeepMedia`): bonsaiai-chat, the agent
+and the server (`/v1/chat/completions`, `/v1/responses`) replace older ones by a note in their message's
+text (`[an image no longer shown]`) and say so (the server in its log). A client such as OpenCode sends the
+whole conversation at each request: without this, one that had gathered 17 would be refused at every
+request from then on. A
 video of 4 pictures is 4 of them.
 
 A task the model refuses is dropped from the agent's conversation, so the next task runs as if it had
@@ -92,7 +95,8 @@ returned.` Before the next request it counts the conversation, which reads the m
 - a model that reads them answers from them;
 - media the model does not read (`text.ErrMedia`: a model without the feature, or a file its decoder
   refuses) are taken out one call at a time, the others kept; each result whose media are out gets
-  `(Not shown to you: LFM3-1.7B reads no images; a model that does: ...)`, and the user is told the same.
+  `(Not shown to you: LFM3-1.7B reads no images; a model that does: .... Tell the user so.)` (as OpenCode
+  ends its own with `Inform the user.`), and the user is told the same.
   The task goes on: it is a tool's output, not the user's request, that the model cannot read.
 
 Under ACP the editor reads text files (fs/read_text_file), so a file whose name says it is an image, a
@@ -169,6 +173,28 @@ twice in one prompt hit it too. Apple's and Qualcomm's paths look each row up by
 Videos from cameras and phones (10-bit HEVC, B-frames) have not been tried. hwmediacodec/image handles
 8-bit 4:2:0 pictures alone; its guide puts an iPhone's HDR photos (10 bits) out of scope. How such a file
 fails here has not been tried.
+
+## OpenCode
+
+OpenCode 1.19.6, through a server that recorded its requests (2026-12-19; `opencode run`, the config
+bonsaiai-agent opencode writes: one model reading text, images and audio, one text alone):
+
+| What | What OpenCode sent |
+|---|---|
+| a JPEG attached (`-f`) | a user message: the text of a read call, `Image read successfully`, the image as `image_url` (a data URL), then the question |
+| the model calls OpenCode's read on a JPEG | the tool's result `Image read successfully`, then a user message `Attached media from tool result:` with the image: the agent's way above |
+| the same to the text-only model | the image replaced by `ERROR: Cannot read "hummingbird.jpg" (this model does not support image input). Inform the user.` |
+| a PDF, attached or read | `ERROR: ... (this model does not support pdf input). Inform the user.`: no model declares PDFs, so no `file` part comes (which the server refuses) |
+| a HEIC, an MP3 or an MP4 attached | nothing: OpenCode refuses them itself (`Cannot read binary file`), whatever the model reads |
+| the first request | the title of the session asked of the same model, with the same image |
+
+OpenCode's read tells every model that it reads images and PDFs; the agent's tells only a model that
+reads them. Of pictures only JPEG was tried; HEIC, videos and audio do not get through OpenCode and need
+bonsaiai-chat, the agent or the API. A WebP that OpenCode sent would be refused by the server, and, as
+it stays in the conversation, every later request of it too (read from the code, not tried). A project's `opencode.json`
+above the working directory comes before the config bonsaiai-agent opencode hands over (CHAT.md
+section 6). Asking a model on the NPU through OpenCode was not done that day: the NPU was held by
+another process until the evening.
 
 ## Not done yet
 

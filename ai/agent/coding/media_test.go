@@ -105,7 +105,7 @@ func TestReadImage(t *testing.T) {
 		t.Fatalf("Run without vision = %q, %v", got, err)
 	}
 	last = b.seen[1]
-	if tool := last[len(last)-1]; tool.Role != "tool" || !strings.Contains(tool.Text, "Not shown to you: blind reads no images; a model that does: LFM3-VL-2B") {
+	if tool := last[len(last)-1]; tool.Role != "tool" || !strings.Contains(tool.Text, "Not shown to you: blind reads no images; a model that does: LFM3-VL-2B. Tell the user so.") {
 		t.Errorf("the result without vision %+v", tool)
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], "LFM3-VL-2B") {

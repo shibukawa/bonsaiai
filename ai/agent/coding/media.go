@@ -50,7 +50,7 @@ func (s *Session) show(ctx context.Context, shown []shownMedia, ev Events) {
 	for _, sm := range shown {
 		if err := try([]shownMedia{sm}); err != nil {
 			why := strings.TrimPrefix(err.Error(), text.ErrMedia.Error()+": ")
-			s.msgs[sm.at].Text += "\n(Not shown to you: " + why + ".)"
+			s.msgs[sm.at].Text += "\n(Not shown to you: " + why + ". Tell the user so.)"
 			if ev.Note != nil {
 				ev.Note("what " + sm.tool + " returned is not shown to the model: " + why)
 			}
