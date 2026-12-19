@@ -345,7 +345,7 @@ To set it up by hand, put an `opencode.json` in the project directory. The model
 }
 ```
 
-- Set `limit.context` to the server's context (`ready: context N tokens` at the start). OpenCode's requests take about 7.4K tokens for the system prompt and the tools alone, so with a context of 8K it starts compacting after one turn
+- Set `limit.context` to the server's context (`ready: context N tokens` at the start). OpenCode's requests take about 7.4K tokens for the system prompt and the tools alone, so with a context of 8K it starts compacting after one turn. OpenCode 1.19.6's take more: 12.1K tokens of LFM3 (AMD, 2026-12-20), which a context of 12288 (AMD's LFM3 exports) does not leave room for an answer in ([docs/design/multimodal.md](docs/design/multimodal.md))
 - A 1.7B model sometimes writes commands that make no sense. Allowing only some commands for `bash` is safer
 - An example on an M3: asked to fix the bug in `add` of main.go, it read the file, changed `a - b` to `a + b` and checked with `go run`, in 12 requests. The first request read 7.4K tokens in 13 seconds; the later ones reused 99% of the prompt and read the rest in 0.1 to 0.5 seconds. Generation takes about 64 ms a token (about 15 tokens/s)
 

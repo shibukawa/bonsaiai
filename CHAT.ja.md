@@ -345,7 +345,7 @@ go run ./cmd/bonsaiai-agent opencode
 }
 ```
 
-- `limit.context` はサーバーの文脈の長さ (起動時の `ready: context N tokens`) に合わせます。OpenCode の要求は system と道具の説明だけで約 7.4K トークンあるので、8K の文脈では 1 往復で要約が始まってしまいます
+- `limit.context` はサーバーの文脈の長さ (起動時の `ready: context N tokens`) に合わせます。OpenCode の要求は system と道具の説明だけで約 7.4K トークンあるので、8K の文脈では 1 往復で要約が始まってしまいます。OpenCode 1.19.6 ではさらに多く、LFM3 で 12.1K トークンあり (AMD、2026 年 12 月 20 日)、文脈 12288 (AMD の LFM3 の書き出し) では答えの余地が残りません ([docs/design/multimodal.ja.md](docs/design/multimodal.ja.md))
 - 1.7B のモデルは見当違いのコマンドを作ることがあります。`bash` は許すコマンドを絞っておくと安全です
 - M3 での例: 「main.go の add 関数のバグを直して」で、ファイルを読み、`a - b` を `a + b` に直し、`go run` で確かめるまでを 12 往復で行いました。最初の要求は 7.4K トークンを 13 秒で読み、2 回目以降はプロンプトの 99% を再利用して 0.1〜0.5 秒で読みます。生成は 1 トークン約 64 ms (約 15 tokens/s) です
 

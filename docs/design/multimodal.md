@@ -193,8 +193,23 @@ reads them. Of pictures only JPEG was tried; HEIC, videos and audio do not get t
 bonsaiai-chat, the agent or the API. A WebP that OpenCode sent would be refused by the server, and, as
 it stays in the conversation, every later request of it too (read from the code, not tried). A project's `opencode.json`
 above the working directory comes before the config bonsaiai-agent opencode hands over (CHAT.md
-section 6). Asking a model on the NPU through OpenCode was not done that day: the NPU was held by
-another process until the evening.
+section 6).
+
+Through `bonsaiai-agent opencode` on AMD's NPU (2026-12-20, OpenCode 1.19.6, `opencode run`):
+
+| Model, what | What happened |
+|---|---|
+| LFM3-Omni-2B, a JPEG attached | refused: `the prompt does not fit in the context: 12395 tokens, the cache holds 12288` |
+| LFM3-Omni-2B, "Read the file hummingbird.jpg ..." | the model called read, was shown the picture and answered "The image shows a small hummingbird with its wings spread, hovering in mid-air."; then OpenCode compacted the session and asked it to go on, again and again, until the run was stopped (25 minutes) |
+| LFM3-1.7B, a JPEG attached | the request held OpenCode's `ERROR: Cannot read "hummingbird.jpg" (this model does not support image input). Inform the user.`; the model began to say so, and its answer was cut at the context's end (`length`), then compacted |
+
+OpenCode 1.19.6's first request is 12.1K tokens of LFM3 before the user's words (its system prompt and
+10 tools), and AMD's exports of LFM3 hold 12288: there is no room for a picture (about 260 tokens) or an
+answer, and OpenCode compacts at every turn (bonsaiai-agent opencode gives it an output limit of a quarter
+of the context). Images pass through OpenCode as they should; the context is what stops them. On AMD
+the agent (`bonsaiai-agent`, whose first request is about 400 tokens with read alone) or ACP is the way
+to give these models pictures. OpenCode wants a model of a larger context, or a leaner OpenCode agent
+(fewer tools, a shorter prompt), which is not tried.
 
 ## Not done yet
 

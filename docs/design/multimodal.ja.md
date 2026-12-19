@@ -163,8 +163,20 @@ OpenCode 1.19.6 を、要求を記録するサーバーにつないで確かめ�
 OpenCode の read はどのモデルにも画像と PDF を読めると伝えます。エージェントの read は読めるモデルにだけ伝えます。絵で試したのは JPEG だけです。HEIC、動画、
 音声は OpenCode を通らないので、bonsaiai-chat、エージェント、API を使います。OpenCode が WebP を送れば、サーバーが断り、会話に残るのでそれ以降の要求もすべて断られます
 (コードから読んだことで、試していません)。作業ディレクトリより上に
-プロジェクトの `opencode.json` があると、bonsaiai-agent opencode が渡す設定より先に読まれます (CHAT.ja.md 6 節)。NPU のモデルに OpenCode を通して聞くことは、
-この日はできていません。夜まで NPU を別のプロセスが使っていたためです。
+プロジェクトの `opencode.json` があると、bonsaiai-agent opencode が渡す設定より先に読まれます (CHAT.ja.md 6 節)。
+
+AMD の NPU で `bonsaiai-agent opencode` を通して (2026 年 12 月 20 日、OpenCode 1.19.6、`opencode run`):
+
+| モデル、したこと | 起きたこと |
+|---|---|
+| LFM3-Omni-2B、JPEG を添付 | 断られた: `the prompt does not fit in the context: 12395 tokens, the cache holds 12288` |
+| LFM3-Omni-2B、「Read the file hummingbird.jpg ...」 | モデルが read を呼び、絵を見せられて「The image shows a small hummingbird with its wings spread, hovering in mid-air.」と答えた。そのあと OpenCode がセッションを圧縮して続きを求めることを繰り返し、止めるまで (25 分) 終わらなかった |
+| LFM3-1.7B、JPEG を添付 | 要求には OpenCode の `ERROR: Cannot read "hummingbird.jpg" (this model does not support image input). Inform the user.` があり、モデルはそう伝えようとしたが、答えが文脈の終わりで切れ (`length`)、圧縮された |
+
+OpenCode 1.19.6 の最初の要求は、ユーザーの言葉の前だけで LFM3 の 12.1K トークンあります (システムプロンプトと 10 個の道具)。AMD の LFM3 の書き出しは
+12288 までなので、絵 (約 260 トークン) にも答えにも余地がなく、OpenCode は毎回圧縮します (bonsaiai-agent opencode は出力の上限を文脈の 4 分の 1 と伝える)。
+絵は OpenCode を正しく通ります。止めているのは文脈の長さです。AMD でこれらのモデルに絵を渡すには、エージェント (`bonsaiai-agent`。read だけなら最初の要求は約 400 トークン)
+か ACP を使います。OpenCode には文脈の大きいモデルか、軽い OpenCode のエージェント (道具を減らし、プロンプトを短く) が要りますが、試していません。
 
 ## まだできていないこと
 
