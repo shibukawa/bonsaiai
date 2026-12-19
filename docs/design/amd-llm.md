@@ -165,6 +165,45 @@ As a part ([new-model checklist](new-model-checklist.md)): second load / longest
 
 Left in the LFM3 decode (226 reconfigurations): QGEMV configs are 75–97 KB (about 250 µs to come back to); next would be ops in the QGEMV's output path, the q/k norm and RoPE merged. Left in Gemma 4's: QGEMV 206, RMSNorm 102, ElementwiseMul 72, GEMV 71 (PLE gate/projection in bf16), SandwichAdd 70, GELU 70, RoPE 50.
 
+### LFM3's cache past 15360 positions (2026-12-20)
+
+A decode step of `Lfm3Step` reads the attention layer's cache in one shim buffer descriptor per lane:
+`[chunks, rows of a chunk, 2, 128]`, the chunks it reads a per-call repeat (`nkv_full_1`). A descriptor
+iterates at most 64 times (`dma_bd_fits`), so chunks of 256 rows held 16384 rows, a context of 15360
+(the cache has the prompt chunk's 1024 rows more): an export of 32768 failed with `Lfm3Step.KV: ... moves
+by a per-call size, so it must fit one buffer descriptor, and does not`. The rows of a chunk can be up to
+2048 (64 × 2048 = 131072 rows fit, 4096 do not), so a longer cache now reads larger chunks
+(`iron_lfm3_layer.kv_chunk`): 256 rows up to 16384, then 512, 1024 and 2048. The kernel counts its blocks
+by the same (`LFM3_KVCHUNK`; `((n − 1) / chunk + 1) × chunk / 32` blocks of 32 rows) and skips the rows of the
+last chunk past the position, as it did those of a 256 row chunk. The parameter (`kvchunk`) is given only
+past 256 and left out of the design's key at 256, so an export of up to 16384 rows is the same, byte for
+byte, as before (LFM3-Omni-2B at 12288: every file compared).
+
+Checked on a Ryzen AI 9 365 (LFM3-Omni-2B and LFM3-1.7B, `--q4`):
+
+- `iron_lfm3_layer.py check --attn --max-seq N --position P` against its reference (chunks of 1024 rows):
+  33792 rows at 300, 20000 and 33700, 65536 at 60000, all PASS (cosine ≥ 0.99995); 1024 rows at 300 (256)
+  PASS. (`--rows 3` fails against its reference on main too, with or without this change.)
+- A passphrase at the start of a prompt, asked for at its end: LFM3-Omni-2B at 32768 with 23129 tokens and
+  at 64512 with 59081 tokens, LFM3-1.7B at 32768 with 23129, each answered it.
+
+| Context (export) | Cache (kv, keys, values) | Bank | Pinned at load (towers: 765 MiB more) |
+|---|---|---|---|
+| 12288 | 560 MiB | 2596 MiB | 1830 MiB |
+| 32768 | 1440 MiB | 3492 MiB | 2726 MiB |
+| 64512 | 2804 MiB | 4954 MiB (two banks) | about 4190 MiB |
+
+| LFM3-Omni-2B, conversation so far | Decode | Prompt read |
+|---|---|---|
+| 277 tokens (any of the three exports) | 31 tokens/s (32 ms) | 1.4–2.0 s |
+| 23129 tokens (32768) | 22.1 tokens/s (45 ms) | 31.6 s (732 tokens/s) |
+| 59081 tokens (64512) | 14.8 tokens/s (68 ms) | 119.8 s (493 tokens/s) |
+
+A step reads the chunks up to the position, so a larger context costs nothing until the conversation is
+long. The cache is held twice (`kv` for the decode step, `keys` and `values` for the prompt's MHA): half of it
+could go if the prompt read `kv`. The exports models.yaml pins are still of 12288 (model-recipes.yaml's
+`--max-seq-len`): a longer one is a new version of the recipe and its exports.
+
 ## Conversation state
 
 - KV caches sit by position in the host-visible arena bank, laid out alike in every version (E2B: 15 layers × keys/values, 18 KiB a position). `Mark`/`Rewind` move only the position: the next call overwrites.

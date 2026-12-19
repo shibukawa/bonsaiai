@@ -479,6 +479,7 @@ class Lfm3(CausalLM):
                     layer.conv.conv.rows_state = iron.state((rows - 1, c.conv_L_cache - 1, ll.H), bfloat16)
         common = dict(
             kvn=kvn,
+            **ll.step_args(kvn),
             slots=slots,
             rows=rows,
             angn=angn,
@@ -488,7 +489,7 @@ class Lfm3(CausalLM):
             kw=pos * ll.ROW,
             apos=pos * ll.D,
             kfirst_slide=iron.clamp(pos - ll.WIN, lo=0) * ll.ROW,
-            nkv_full_1=iron.clamp(pos - 1, lo=0) // 256,
+            nkv_full_1=iron.clamp(pos - 1, lo=0) // ll.kv_chunk(kvn),
             nkv_slide_1=iron.clamp(iron.clamp(pos, hi=ll.WIN) - 1, lo=0) // ll.TOK,
             ntok=pos,
             nslide=pos,
