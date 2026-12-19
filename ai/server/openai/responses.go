@@ -371,6 +371,7 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
 		return
 	}
+	msgs = s.keepMedia(msgs)
 	n, ok := count(w, r, c, msgs, o)
 	if !ok {
 		return

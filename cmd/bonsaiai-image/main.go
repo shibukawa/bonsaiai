@@ -71,6 +71,7 @@ import (
 	"github.com/shibukawa/bonsaiai/ai"
 
 	"github.com/shibukawa/bonsaiai/internal/console"
+	_ "github.com/shibukawa/bonsaiai/internal/mediafile" // image.Decode reads HEIC and AVIF
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 

@@ -91,7 +91,8 @@ func (s *Session) compact(ctx context.Context, n int) (bool, error) {
 	}
 	taskAt := len(kept)
 	kept = append(kept, text.Message{Role: "user", Text: s.taskMsg +
-		"\n\nNotes on the work so far (the earlier rounds were replaced by them to fit the context):\n" + notes})
+		"\n\nNotes on the work so far (the earlier rounds were replaced by them to fit the context):\n" + notes,
+		Media: s.msgs[s.taskAt].Media}) // the task's images and clips go on with it
 	// the tail from the original messages (req's tail index moved where rounds were dropped)
 	for i := len(s.msgs) - 1; i > s.taskAt; i-- {
 		if s.msgs[i].Role == "assistant" {

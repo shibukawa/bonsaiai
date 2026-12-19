@@ -100,3 +100,18 @@ func TestRequest(t *testing.T) {
 		t.Error("a stop of a number was taken")
 	}
 }
+
+// A part the model would be asked without (a file, a part of no type, an image_url with no
+// object) refuses the request, as /v1/responses does, instead of being dropped.
+func TestContentParts(t *testing.T) {
+	for _, body := range []string{
+		`[{"type": "file", "file": {"file_data": "AA"}}]`,
+		`[{"text": "no type"}]`,
+		`[{"type": "image_url"}]`,
+	} {
+		var c content
+		if err := json.Unmarshal([]byte(body), &c); err == nil {
+			t.Errorf("%s taken: %+v", body, c.parts)
+		}
+	}
+}

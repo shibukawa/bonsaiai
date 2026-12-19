@@ -31,7 +31,7 @@ import (
 // For each picture it prints one line of JSON: the --top labels with a score of at least --min,
 // the most likely first.
 type LabelCmd struct {
-	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (JPEG or PNG)."`
+	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (JPEG or PNG; HEIC and AVIF with a hardware decoder of HEVC and AV1)."`
 	Model       string   `short:"m" placeholder:"NAME|EXPORT" default:"label" help:"The model: a name, a family or a use of models.yaml (label: siglip2), run from NAME.amd-npu2 (in the cache's entries/amd-xdna2 or ~/models), or an export's directory (tools/amd/iron_siglip2.py)."`
 	Labels      []string `short:"l" placeholder:"LABEL" help:"The candidate labels (any language; separated by commas)."`
 	LabelsFile  string   `type:"existingfile" placeholder:"FILE" help:"The candidate labels, one a line (# starts a comment)."`
@@ -141,7 +141,7 @@ func (c *LabelCmd) labels() ([]string, error) {
 // embedding. With --compare it prints the cosines of every picture with every text (and of the
 // pictures with each other without texts) instead.
 type EmbedCmd struct {
-	Pictures    []string `arg:"" optional:"" type:"existingfile" help:"The pictures (JPEG or PNG)."`
+	Pictures    []string `arg:"" optional:"" type:"existingfile" help:"The pictures (JPEG or PNG; HEIC and AVIF with a hardware decoder of HEVC and AV1)."`
 	Model       string   `short:"m" placeholder:"NAME|EXPORT" default:"label" help:"The model: a name, a family or a use of models.yaml (label: siglip2), or an export's directory (tools/amd/iron_siglip2.py)."`
 	Text        []string `short:"t" placeholder:"TEXT" sep:"none" help:"A text to embed (repeat for more; lowercased, as SigLIP 2 was trained)."`
 	Compare     bool     `help:"Print the cosines instead of the embeddings."`

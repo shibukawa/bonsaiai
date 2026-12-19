@@ -28,7 +28,7 @@ import (
 // For each picture it prints one line of JSON: each person's box, score and keypoints in the
 // picture's pixels. With --draw it also writes NAME.pose.png with them and the skeleton drawn.
 type PoseCmd struct {
-	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (JPEG or PNG)."`
+	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (JPEG or PNG; HEIC and AVIF with a hardware decoder of HEVC and AV1)."`
 	Model       string   `short:"m" default:"pose" placeholder:"NAME" help:"The model: a name, a use or a family of models.yaml (pose, rtmo, rtmo:s)."`
 	Score       float64  `default:"0.3" help:"The least score of a person to report."`
 	Draw        bool     `help:"Also write NAME.pose.png: the picture with the boxes, keypoints and skeletons."`

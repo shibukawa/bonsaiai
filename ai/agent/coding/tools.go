@@ -54,6 +54,9 @@ type Outcome struct {
 	Failed bool
 	// Change is the file that a call of edit or write changed (nil for none).
 	Change *Change
+	// Media are the images and clips the call returned (read of an image, an MCP tool's): the
+	// model is shown them after the round's results, when it reads them (Session.Run).
+	Media []text.Media
 }
 
 // Change is a file's content before and after a call changed it.
@@ -139,15 +142,23 @@ func (s *Session) tool(name string) *Tool {
 	c := &s.cfg
 	switch name {
 	case "read":
+		// a model that reads images or audio is told that read shows them, which "a text file"
+		// does not say (docs/design/multimodal.md). A text-only model's declaration is as it was
+		about := fmt.Sprintf("Read a text file. Returns up to %d lines; use offset and limit for the rest.", c.ReadLines)
+		rule := "Read a file before you edit it (edit and write want that)."
+		if what, see := s.reads(); what != "" {
+			about = fmt.Sprintf("Read a file: a text file (up to %d lines; use offset and limit for the rest), or %s, which you are then shown.", c.ReadLines, what)
+			rule += " To " + see + ", read it by its exact name."
+		}
 		return &Tool{
 			Name: "read",
-			Rule: "Read a file before you edit it (edit and write want that).",
-			Decl: decl(fmt.Sprintf(`{"name": "read", "description": "Read a text file. Returns up to %d lines; use offset and limit for the rest.",
+			Rule: rule,
+			Decl: decl(fmt.Sprintf(`{"name": "read", "description": "%s",
  "parameters": {"type": "object", "properties": {
   "path": {"type": "string", "description": "Path of the file, relative to the working directory"},
   "offset": {"type": "integer", "description": "First line to read, counted from 1"},
   "limit": {"type": "integer", "description": "Number of lines to read"}},
-  "required": ["path"]}}`, c.ReadLines)),
+  "required": ["path"]}}`, about)),
 			Describe: func(args map[string]any) string {
 				s := str(args, "path")
 				if o := intArg(args, "offset", 0); o > 1 {
@@ -347,6 +358,12 @@ func (s *Session) read(ctx context.Context, args map[string]any) Outcome {
 		return failed(err.Error())
 	}
 	s.seen[abs] = true
+	if ms, kind, ok, err := mediaOf(ctx, abs, data, c.Frames); err != nil {
+		return failed(fmt.Sprintf("%s: %v", path, err))
+	} else if ok {
+		// shown to the model after the round's results, when it reads it (Session.show)
+		return Outcome{Text: fmt.Sprintf("%s is %s (%d KB).", path, kind, (len(data)+1023)/1024), Media: ms}
+	}
 	if bytes.IndexByte(data[:min(len(data), 8192)], 0) >= 0 {
 		return failed(fmt.Sprintf("%s is a binary file.", path))
 	}

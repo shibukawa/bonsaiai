@@ -115,7 +115,7 @@ Core AI だけで動く ([apple-coreai.md](apple-coreai.md))。Go の変換器�
   変換 (llama.cpp は miniaudio で読むので、16 kHz 以外は近似)。
 - `internal/audio`: クリップが入る最短のプログラムで動かし、入らなければ `ErrTooLong`。LFM3-Audio は埋め込みをそのままプロンプトに置き、
   LFM3-Omni は `<|vision_start|>` … `<|vision_end|>` で囲む (llama.cpp の mtmd のとおり)。
-- チャット: `input_audio` 部分 (base64 の WAV) を画像と同じくメディアの印で受ける (`Content.Media`)。端末では `/audio FILE.wav 質問`。
+- チャット: `input_audio` 部分 (base64。WAV、MP3 ほか、[multimodal.ja.md](multimodal.ja.md)) を画像と同じくメディアの印で受ける (`Content.Media`)。端末では `/audio FILE 質問`。
 - M3: "Perform ASR." で `say` の英語を一字一句、日本語を 1 字違いで書き起こした。
 
 ### 音声出力 (`internal/llm/lfm3gen`、`internal/speech`)

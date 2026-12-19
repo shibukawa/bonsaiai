@@ -27,7 +27,7 @@ type call struct {
 }
 
 // content is a message's content: a string, null or a list of parts (text, image_url with a
-// data URL, input_audio with base64 WAV).
+// data URL, input_audio with base64 audio: WAV, MP3, ... as internal/audio.Decode reads).
 type content struct {
 	text  string
 	parts []text.Part // nil for a string
@@ -63,6 +63,11 @@ func (c *content) UnmarshalJSON(b []byte) error {
 			c.parts = append(c.parts, text.Part{Media: &text.Media{URL: p.ImageURL.URL}})
 		case p.Type == "input_audio" && p.InputAudio != nil:
 			c.parts = append(c.parts, text.Part{Media: &text.Media{Audio: true, URL: p.InputAudio.Data}})
+		case p.Type == "image_url" || p.Type == "input_audio":
+			return fmt.Errorf("a part of type %s without its %s", p.Type, p.Type)
+		default:
+			// as /v1/responses: a part dropped would be a question asked without it
+			return fmt.Errorf("a part of type %q is not taken (text, image_url, input_audio)", p.Type)
 		}
 	}
 	return nil

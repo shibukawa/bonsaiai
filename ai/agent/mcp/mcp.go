@@ -14,7 +14,9 @@ package mcp
 
 import (
 	"bufio"
+	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/shibukawa/bonsaiai/ai/text"
 )
 
 // ProtocolVersion is the version of the protocol the client asks for.
@@ -285,6 +289,21 @@ func (c *Client) Tools(ctx context.Context) ([]Tool, error) {
 // Call calls a tool with its arguments, and returns the text of its result (each content of
 // text, and a word for each of the others) and whether the tool says it failed.
 func (c *Client) Call(ctx context.Context, name string, args map[string]any) (string, bool, error) {
+	r, err := c.CallMedia(ctx, name, args)
+	return r.Text, r.Failed, err
+}
+
+// Result is what a tool call returned: the text of its result, its images and clips (image and
+// audio contents, and embedded blobs of an image or audio type), each also a word in the text
+// where it was, and whether the tool says it failed.
+type Result struct {
+	Text   string
+	Media  []text.Media
+	Failed bool
+}
+
+// CallMedia calls a tool with its arguments as Call does, keeping its images and clips.
+func (c *Client) CallMedia(ctx context.Context, name string, args map[string]any) (Result, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
@@ -292,36 +311,69 @@ func (c *Client) Call(ctx context.Context, name string, args map[string]any) (st
 		Content []struct {
 			Type     string `json:"type"`
 			Text     string `json:"text"`
+			Data     string `json:"data"`
 			MimeType string `json:"mimeType"`
 			URI      string `json:"uri"`
 			Resource struct {
-				URI  string `json:"uri"`
-				Text string `json:"text"`
+				URI      string `json:"uri"`
+				Text     string `json:"text"`
+				Blob     string `json:"blob"`
+				MimeType string `json:"mimeType"`
 			} `json:"resource"`
 		} `json:"content"`
 		Structured json.RawMessage `json:"structuredContent"`
 		IsError    bool            `json:"isError"`
 	}
 	if err := c.call(ctx, "tools/call", map[string]any{"name": name, "arguments": args}, &r); err != nil {
-		return "", true, err
+		return Result{Failed: true}, err
 	}
+	var out Result
 	var parts []string
+	// media keeps data of an image or audio type: true when it did
+	media := func(data, mime string) bool {
+		isAudio := strings.HasPrefix(mime, "audio/")
+		if data == "" || !isAudio && !strings.HasPrefix(mime, "image/") {
+			return false
+		}
+		raw, err := base64.StdEncoding.DecodeString(data)
+		if err != nil {
+			// without its padding, as some servers write it
+			if raw, err = base64.RawStdEncoding.DecodeString(data); err != nil {
+				return false
+			}
+		}
+		out.Media = append(out.Media, text.Media{Audio: isAudio, Data: raw})
+		return true
+	}
 	for _, p := range r.Content {
 		switch p.Type {
 		case "text":
 			parts = append(parts, p.Text)
 		case "resource":
+			if p.Resource.Blob != "" {
+				if media(p.Resource.Blob, p.Resource.MimeType) {
+					parts = append(parts, fmt.Sprintf("%s [%s]", p.Resource.URI, p.Resource.MimeType))
+				} else {
+					parts = append(parts, fmt.Sprintf("%s [%s, not shown]", p.Resource.URI, cmp.Or(p.Resource.MimeType, "binary")))
+				}
+				continue
+			}
 			parts = append(parts, strings.TrimSpace(p.Resource.URI+"\n"+p.Resource.Text))
 		case "resource_link":
 			parts = append(parts, p.URI)
-		default: // an image, audio: the model reads text alone
-			parts = append(parts, fmt.Sprintf("[%s %s]", p.Type, p.MimeType))
+		default: // an image, audio: shown to a model that reads it (coding.Outcome.Media)
+			if media(p.Data, p.MimeType) {
+				parts = append(parts, fmt.Sprintf("[%s %s]", p.Type, p.MimeType))
+			} else {
+				parts = append(parts, fmt.Sprintf("[%s %s, not shown]", p.Type, cmp.Or(p.MimeType, "of no type")))
+			}
 		}
 	}
 	if len(parts) == 0 && len(r.Structured) > 0 && string(r.Structured) != "null" {
 		parts = append(parts, string(r.Structured))
 	}
-	return strings.Join(parts, "\n"), r.IsError, nil
+	out.Text, out.Failed = strings.Join(parts, "\n"), r.IsError
+	return out, nil
 }
 
 // Close ends the server: its input is closed, and it is killed when it has not exited within

@@ -42,14 +42,14 @@ func (c *Client) CodingTools(ctx context.Context) ([]*coding.Tool, error) {
 			Name: name, Decl: d, Writes: !t.ReadOnly,
 			Describe: func(args map[string]any) string { return describe(args) },
 			Run: func(ctx context.Context, args map[string]any) coding.Outcome {
-				res, failed, err := c.Call(ctx, tool, args)
+				r, err := c.CallMedia(ctx, tool, args)
 				if err != nil {
 					return coding.Outcome{Text: "The tool failed: " + err.Error(), Failed: true}
 				}
-				if strings.TrimSpace(res) == "" {
-					res = "(no output)"
+				if strings.TrimSpace(r.Text) == "" {
+					r.Text = "(no output)"
 				}
-				return coding.Outcome{Text: res, Failed: failed}
+				return coding.Outcome{Text: r.Text, Failed: r.Failed, Media: r.Media}
 			},
 		})
 	}

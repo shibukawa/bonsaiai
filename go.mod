@@ -13,6 +13,7 @@ require (
 	github.com/mewkiz/flac v1.0.14
 	github.com/shibukawa/configdir v1.1.0
 	github.com/shibukawa/go-mp3 v0.5.0
+	github.com/shibukawa/hwmediacodec v0.6.0
 	github.com/shibukawa/hwmediacodec/audiocodec v0.1.0
 	github.com/shibukawa/hwmediacodec/mediaformat v0.1.0
 	github.com/shibukawa/tinygodriver v1.3.10
@@ -23,6 +24,7 @@ require (
 )
 
 require (
+	github.com/Eyevinn/mp4ff v0.59.0 // indirect
 	github.com/icza/bitio v1.1.0 // indirect
 	github.com/jfreymuth/pulse v0.1.3 // indirect
 	github.com/mewkiz/pkg v0.0.0-20250417130911-3f050ff8c56d // indirect

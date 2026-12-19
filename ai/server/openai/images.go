@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"image"
+	_ "image/gif" // the edits read GIF too
 	"image/jpeg"
 
 	"image/png"
@@ -32,6 +33,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/ai/imagegen"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
+	_ "github.com/shibukawa/bonsaiai/internal/mediafile" // image.Decode reads HEIC and AVIF
 )
 
 type imageRequest struct {
@@ -78,7 +80,7 @@ func (s *Server) edits(w http.ResponseWriter, r *http.Request) {
 			img, _, err := image.Decode(f)
 			f.Close()
 			if err != nil {
-				bad(fmt.Sprintf("%s: a PNG or a JPEG is wanted: %v", fh.Filename, err))
+				bad(fmt.Sprintf("%s: a PNG, a JPEG or a GIF is wanted (HEIC and AVIF with a hardware decoder): %v", fh.Filename, err))
 				return
 			}
 			refs = append(refs, img)

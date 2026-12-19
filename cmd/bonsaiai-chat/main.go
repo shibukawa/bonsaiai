@@ -52,7 +52,7 @@
 // LFM3-VL-2B, LFM3-Audio-2B and LFM3-Omni-2B read images and audio: their first run also converts
 // the encoders of the checkpoint, the vision encoder for images of 512x512 and the audio encoder
 // for clips of up to 30 seconds. --image and --audio send them with a prompt; in the terminal
-// /image FILE and /audio FILE.wav do; image_url and input_audio parts of the API's user messages
+// /image FILE and /audio FILE do; image_url and input_audio parts of the API's user messages
 // are read. With --package, --vision takes vision encoders converted by bonsaiai-dev convert -arch
 // lfm3-vision (a package per image size) and --audio-encoder audio encoders (-arch
 // lfm3-audio-encoder, a package per clip length). Speech output is not supported (see bonsaiai-audio tts).

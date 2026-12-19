@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -34,7 +35,7 @@ func TestListenFree(t *testing.T) {
 // The config names the server as the provider bonsaiai, its chat models with their contexts as the
 // limits, and the first as the one to use.
 func TestOpenCodeConfig(t *testing.T) {
-	b, err := openCodeConfig("http://127.0.0.1:31234/v1", []openModel{{"LFM3-1.7B", 16320, ""}, {"other", 4096, ""}})
+	b, err := openCodeConfig("http://127.0.0.1:31234/v1", []openModel{{"LFM3-1.7B", 16320, "", false, false}, {"other", 4096, "", true, true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,8 +46,12 @@ func TestOpenCodeConfig(t *testing.T) {
 				BaseURL string `json:"baseURL"`
 			} `json:"options"`
 			Models map[string]struct {
-				ToolCall bool `json:"tool_call"`
-				Limit    struct {
+				ToolCall   bool `json:"tool_call"`
+				Attachment bool `json:"attachment"`
+				Modalities struct {
+					Input, Output []string
+				} `json:"modalities"`
+				Limit struct {
 					Context, Output int
 				} `json:"limit"`
 			} `json:"models"`
@@ -62,6 +67,11 @@ func TestOpenCodeConfig(t *testing.T) {
 	if p.NPM != "@ai-sdk/openai-compatible" || p.Options.BaseURL != "http://127.0.0.1:31234/v1" || !ok || !m.ToolCall ||
 		m.Limit.Context != 16320 || m.Limit.Output != 4080 || o.Limit.Context != 4096 || o.Limit.Output != 1024 || c.Model != "bonsaiai/LFM3-1.7B" {
 		t.Errorf("config %s", b)
+	}
+	// what each reads: the other attaches images and clips
+	if m.Attachment || strings.Join(m.Modalities.Input, ",") != "text" || !o.Attachment ||
+		strings.Join(o.Modalities.Input, ",") != "text,image,audio" || strings.Join(o.Modalities.Output, ",") != "text" {
+		t.Errorf("modalities %+v, %+v", m, o)
 	}
 }
 
