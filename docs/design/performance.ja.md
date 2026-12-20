@@ -301,7 +301,7 @@ AMD の手法で Apple と Intel に持っていけそうなもの (試してい
 - Windows: 実機の xrtshim、MSVC でのビルド。ReFS / Dev Drive の複製はコンパイルしただけ
 - bcachefs、ZFS、NFS での共有
 - NPU だけの電力: Linux 7.0 にはセンサーがない (パッケージの値だけ。gpt-oss 1 トークン 0.92 J)
-- 長い文脈: 書き出しの文脈は固定 (4096 / 12288)
+- 長い文脈: 書き出しの文脈は固定 (4096。LFM3 は 2026 年 12 月 20 日から 8 GB で 64512、16 GB 以上で 128000、amd-llm.ja.md)
 - gpt-oss: 1 歩の barrier なしで何時間も、常駐の配列での `-idle`、注意の射影を GPTQ で q8 未満に
 - Qwen3.5-2B (q6) と 4B (q4 の数行の GEMV が要る) の下書き。`--verify` での Gemma 4 の共有の層と輪
 - Qwen3.6 のプロンプトの注意はパイプライン 1 のまま (8 は測っていない)

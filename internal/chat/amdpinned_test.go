@@ -38,7 +38,7 @@ func machines(m Model) []int {
 // Every model that pins exports for AMD's NPU names the one each machine runs (AMDRunName) with
 // no recipe, of those it pins; for a chat model it is the one its recipe makes for that memory
 // (AMDExportDir), so that models.yaml's export says what the recipe would. So on a machine of
-// each generation (cache.AMDTarget): XDNA 1's run LFM3-1.7B.amd-npu1-q4.
+// each generation (cache.AMDTarget): XDNA 1's run LFM3-1.7B.amd-npu1-q4-c64512.
 func TestAMDRunNames(t *testing.T) {
 	for _, target := range []string{cache.AMDXDNA2Target, cache.AMDXDNA1Target} {
 		t.Run(target, func(t *testing.T) {
@@ -51,7 +51,7 @@ func TestAMDRunNames(t *testing.T) {
 	if !ok {
 		t.Fatal("no LFM3-1.7B")
 	}
-	if got := AMDRunName(withoutRecipe(m)); got != "LFM3-1.7B.amd-npu1-q4" {
+	if got := AMDRunName(withoutRecipe(m)); got != "LFM3-1.7B.amd-npu1-q4-c64512" {
 		t.Errorf("LFM3-1.7B on XDNA 1 runs %q", got)
 	}
 }

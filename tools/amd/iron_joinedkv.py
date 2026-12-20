@@ -244,8 +244,11 @@ def _mark_cut() -> None:
 
 def install_cuts() -> None:
     """Cut a prompt chunk's commands after the steps _mark_cut noted, in IRON's packaging (the
-    decode step, one command, as it is)."""
+    decode step, one command, as it is); and give JoinedKVMHA's per-call words the form of IRON's
+    MHA's in the manifest (_install_words)."""
     import iron.common.graph.compiled as compiled
+
+    _install_words()
 
     if getattr(compiled.plan, "_bonsaiai_joinedkv", False):
         return
@@ -264,3 +267,28 @@ def install_cuts() -> None:
 
     cut_plan._bonsaiai_joinedkv = True
     compiled.plan = cut_plan
+
+
+def _install_words() -> None:
+    """Write JoinedKVMHA's derived words (s_q, q_start, ...) as IRON's MHA's: they read the bounds,
+    which its K and V in one array do not change, and the runtime derives them by that name (Go's
+    iron.Derived). Here, not in iron_manifest.py, which every AMD export reads: a change there
+    would raise every model's recipe version."""
+    import iron_manifest
+
+    if getattr(iron_manifest._derived_entry, "_bonsaiai_joinedkv", False):
+        return
+    entry = iron_manifest._derived_entry
+
+    def derived_entry(w, derived: dict, version: str) -> dict:
+        op, name, counts = derived[w.symbol]
+        if type(op).__name__ != "JoinedKVMHA":
+            return entry(w, derived, version)
+        const = {}
+        for k in iron_manifest.MHA_CONSTANTS:
+            v = getattr(op, k)
+            const[k] = None if v is None else (bool(v) if isinstance(v, (bool, np.bool_)) else int(v))
+        return dict(derived=dict(op="MHA", name=name, const=const, extents={k: iron_manifest._form(e) for k, e in counts.items()}))
+
+    derived_entry._bonsaiai_joinedkv = True
+    iron_manifest._derived_entry = derived_entry

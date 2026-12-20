@@ -37,7 +37,10 @@ func AMDRoot() string { return cache.Entries(cache.AMDTarget) }
 
 // amdSuffix is the suffix of the export's directory iron_export_lm.py's options make: -q4 for
 // --q4, -q6 when the MLP is in 6 bits (--mlp q6), none in bf16; then -pN for a mixture of
-// experts with N places a layer (--expert-places N: gpt-oss-20b on 16 GB, a variant of its own).
+// experts with N places a layer (--expert-places N: gpt-oss-20b on 16 GB, a variant of its own);
+// then -cN for an export of one cache (--joined-kv) of a context of N (--max-seq-len): the LFM3
+// models' variants of 8 and 16 GB differ by it alone. The exports before --joined-kv keep their
+// names.
 func amdSuffix(args []string) string {
 	suffix := ""
 	if slices.Contains(args, "--q4") {
@@ -48,6 +51,9 @@ func amdSuffix(args []string) string {
 	}
 	if i := slices.Index(args, "--expert-places"); i >= 0 && i+1 < len(args) {
 		suffix += "-p" + args[i+1]
+	}
+	if i := slices.Index(args, "--max-seq-len"); slices.Contains(args, "--joined-kv") && i >= 0 && i+1 < len(args) {
+		suffix += "-c" + args[i+1]
 	}
 	return suffix
 }

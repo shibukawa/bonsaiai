@@ -90,9 +90,8 @@ def _derived_entry(w, derived: dict, version: str) -> dict:
     """A word with no closed form: an MHA derivation by its constants and extents, or else a
     table over a prompt chunk's rows (the words of the row counts)."""
     op, name, counts = derived[w.symbol]
-    # IRON's MHA or a subclass that keeps its per-call words (iron_mha.ImageMHA,
-    # iron_joinedkv.JoinedKVMHA: its K and V one array, the same words)
-    if type(op).__name__ in ("MHA", "ImageMHA", "JoinedKVMHA"):
+    # IRON's MHA or a subclass that keeps its per-call words (iron_mha.ImageMHA)
+    if type(op).__name__ in ("MHA", "ImageMHA"):
         const = {}
         for k in MHA_CONSTANTS:
             v = getattr(op, k)

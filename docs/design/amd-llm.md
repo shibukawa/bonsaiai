@@ -24,7 +24,7 @@ The current export lines are the `args` of `iron_export_lm.py` in [model-recipes
 
 | Model | `iron_export_lm.py`'s args (but `{in}` `{out}`) |
 |---|---|
-| LFM3-1.7B / VL / Audio / Omni | `lfm3 / lfm3vl / lfm3audio / lfm3omni --max-seq-len 12288 --q4` |
+| LFM3-1.7B / VL / Audio / Omni | `lfm3 / lfm3vl / lfm3audio / lfm3omni --max-seq-len 64512 --q4 --joined-kv` (16 GB: `--max-seq-len 128000`) |
 | Gemma 4 E2B, E4B | `gemma4 --max-seq-len 131072 --q4` (E2B; text only; the towers are not converted for the catalog) |
 | PLaMo 3 Translate 0.8B / 2B / 8B | `plamo3 --max-seq-len 8192 --q4` |
 | d1-2B / d1-Omni-2B | `d1 / d1omni --max-seq-len 1024 --prefill-chunk 1024 --q4` (a question is one chunk from position 0) |

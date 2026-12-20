@@ -24,7 +24,7 @@ AMD XDNA 2 (Ryzen AI、NPU2) で IRON を通して動かす密な言語モデル
 
 | モデル | `iron_export_lm.py` の args (`{in}` `{out}` を除く) |
 |---|---|
-| LFM3-1.7B / VL / Audio / Omni | `lfm3 / lfm3vl / lfm3audio / lfm3omni --max-seq-len 12288 --q4` |
+| LFM3-1.7B / VL / Audio / Omni | `lfm3 / lfm3vl / lfm3audio / lfm3omni --max-seq-len 64512 --q4 --joined-kv` (16 GB: `--max-seq-len 128000`) |
 | Gemma 4 E2B、E4B | `gemma4 --max-seq-len 4096 --q4` (文だけ。カタログでは塔を書き出さない) |
 | PLaMo 3 Translate 0.8B / 2B / 8B | `plamo3 --max-seq-len 8192 --q4` |
 | d1-2B / d1-Omni-2B | `d1 / d1omni --max-seq-len 1024 --prefill-chunk 1024 --q4` (1 問が位置 0 からの塊 1 回) |
