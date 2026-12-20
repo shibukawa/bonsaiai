@@ -487,7 +487,7 @@ def bonsaiai_model(a, name: str):
     import iron_lfm3
 
     if a.q4:
-        iron_lfm3.install_q4(attn=a.attn, conv=a.conv)
+        iron_lfm3.install_q4(attn=a.attn, conv=a.conv, joined=a.joined_kv)
     models = {"Lfm3Audio": Lfm3Audio}
     if name not in models:
         raise SystemExit(f"{__name__} makes Lfm3Audio, not {name}")

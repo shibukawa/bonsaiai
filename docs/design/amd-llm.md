@@ -24,7 +24,7 @@ The current export lines are the `args` of `iron_export_lm.py` in [model-recipes
 
 | Model | `iron_export_lm.py`'s args (but `{in}` `{out}`) |
 |---|---|
-| LFM3-1.7B / VL / Audio / Omni | `lfm3 / lfm3vl / lfm3audio / lfm3omni --max-seq-len 12288 --q4` |
+| LFM3-1.7B / VL / Audio / Omni | `lfm3 / lfm3vl / lfm3audio / lfm3omni --max-seq-len 64512 --q4 --joined-kv` (16 GB: `--max-seq-len 128000`) |
 | Gemma 4 E2B, E4B | `gemma4 --max-seq-len 131072 --q4` (E2B; text only; the towers are not converted for the catalog) |
 | PLaMo 3 Translate 0.8B / 2B / 8B | `plamo3 --max-seq-len 8192 --q4` |
 | d1-2B / d1-Omni-2B | `d1 / d1omni --max-seq-len 1024 --prefill-chunk 1024 --q4` (a question is one chunk from position 0) |
@@ -164,6 +164,71 @@ Energy: E2B q4 1.46 J/token, LFM3-1.7B q4 1.05 J/token (before the fusions).
 As a part ([new-model checklist](new-model-checklist.md)): second load / longest command / decode — PLaMo 3 0.8B q4 GPTQ 0.5 s / 84 ms / 40–48 ms; Qwen3.5-0.8B q6 0.8 s / 85 ms / about 90 ms; Qwen3.5-2B q6 1.5 s / 109 ms / about 120 ms.
 
 Left in the LFM3 decode (226 reconfigurations): QGEMV configs are 75–97 KB (about 250 µs to come back to); next would be ops in the QGEMV's output path, the q/k norm and RoPE merged. Left in Gemma 4's: QGEMV 206, RMSNorm 102, ElementwiseMul 72, GEMV 71 (PLE gate/projection in bf16), SandwichAdd 70, GELU 70, RoPE 50.
+
+### LFM3's cache past 15360 positions, held once (2026-12-20)
+
+**Longer reads in a decode step.** A decode step of `Lfm3Step` reads the attention layer's cache in one
+shim buffer descriptor per lane: `[chunks, rows of a chunk, 2, 128]`, the chunks it reads a per-call repeat
+(`nkv_full_1`). A descriptor iterates at most 64 times (`dma_bd_fits`), so chunks of 256 rows held 16384
+rows, a context of 15360 (the cache has the prompt chunk's 1024 rows more): an export of 32768 failed with
+`Lfm3Step.KV: ... moves by a per-call size, so it must fit one buffer descriptor, and does not`. A chunk can
+be up to 2048 rows (64 × 2048 = 131072 fit, 4096 do not), so a longer cache reads larger chunks
+(`iron_lfm3_layer.kv_chunk`): 256 rows up to 16384, then 512, 1024 and 2048. The kernel counts its blocks by
+the same (`LFM3_KVCHUNK`) and skips the rows of the last chunk past the position, as it did those of a 256
+row chunk. The parameter (`kvchunk`) is given only past 256 and left out of the design's key at 256.
+
+**One cache, not two.** The decode step attends over `kv` (a row the position's keys then its values); a
+prompt chunk attended with IRON's `KVCache` over `keys` and `values`, the same rows again, and the runtime
+copied rows between them (`joinKV`, `splitKV`): the cache was held twice. A prompt chunk now writes and reads
+`kv` itself (`tools/amd/iron_joinedkv.py`): `JoinedKVMHA` is IRON's MHA with K and V one `(rows, 2 × groups,
+head_dim)` array, the values' descriptors `groups` heads after the keys' (its `sequence` with that one
+change); `iron_lfm3.JoinedCache` takes the `KVCache`'s place. A sliding layer's chunk reads its window as
+iron_window's does (the `chunk + window` rows ending at `start + chunk` copied to a staging array, attended
+with the window's mask). The writes take the chunk's every row (a view's rows take no per-call bound): the
+padding past the call's rows is past its positions, written again before anything reads it. Those writes
+took a layer's scratchpad words before, which is what cut a chunk into 11 commands; without them the chunk was
+one command, whose control code the device's heap did not take (`CREATE_BO: resource temporarily
+unavailable`), so a command now starts after each attention (`install_cuts`: 12 commands). The runtime takes a
+`.kv` with no `.keys` beside it as an ordinary cache (rows.go): nothing to copy, and the prompt store, marks
+and rows read it as any cache.
+
+A mistake on the way: the first form gave the sliding layers' chunks the whole cache, not their window. The
+answers stayed right, but prompts read 34 % slower at 23K (42.3 s against 31.6 s), and the result was not
+the model's. Comparing with the export before at temperature 0 is what holds it now.
+
+Checked on a Ryzen AI 9 365 (`--q4`):
+
+- `iron_lfm3_layer.py check --attn --max-seq N --position P` (chunks of 1024 rows): 33792 rows at 300,
+  20000 and 33700, 65536 at 60000, all PASS (cosine ≥ 0.99995); 1024 rows at 300 PASS. (`--rows 3` fails
+  against its reference on main too.) `JoinedKVMHA` alone against its reference (64 queries, 1024 keys):
+  PASS, cosine 0.999996; as fast as IRON's MHA over two arrays (1024 queries over 16384 keys 848 against
+  853 ms, over 32768 1667 against 1660).
+- LFM3-Omni-2B at 12288 against the export before (models.yaml's), at temperature 0: a picture described,
+  a text explained and a passphrase at the start of 9519 tokens: the same answers, word for word.
+- Three turns (a name said in the first, asked in the third), the prompt store across processes (9519
+  tokens read again: 0 new), and a passphrase at the start: Omni at 64512 (59083 tokens) and at 128000
+  (120882 tokens, chunks of 2048 rows), LFM3-1.7B at 64512 (59081): each right.
+
+| Context (export) | Cache | Pinned at load (towers: about 800 MiB more) |
+|---|---|---|
+| 12288, two caches (before) | 560 MiB | 1830 MiB |
+| 12288, one | 286 MiB | about 1553 MiB (from its bank) |
+| 64512, one | 1408 MiB | 2719 MiB (Omni and LFM3-1.7B alike) |
+| 128000, one | 2772 MiB (129024 rows × 11 layers × 2 KiB) | 4135 MiB (Omni) |
+
+The process adds about 0.4 GB. LFM3-1.7B at 64512 is then about 3.3 GB, the 8 GB class's 3 GB per model
+and a little; LFM3-Omni-2B with its towers about 4.1 GB at 64512 and 5.6 GB at 128000 (estimates: the pinned memory measured, the process and the towers added).
+
+| LFM3-Omni-2B, conversation so far | Decode | Prompt read |
+|---|---|---|
+| 277 tokens (any export) | 30–31 tokens/s | 1.4–2.5 s |
+| 23129 tokens | 21.3 tokens/s (two caches: 20.5) | 32.7 s (two caches: 33.1) |
+| 59083 tokens | 14.7 tokens/s (two caches: 14.8) | 118.9 s (two caches: 119.8) |
+| 120882 tokens (128000) | 9.4 tokens/s | 380.3 s (318 tokens/s) |
+
+A step reads the chunks up to the position, so a larger context costs nothing until the conversation is
+long. The exports models.yaml pins are still of 12288 with two caches: a longer one, or one cache, is a new
+version of the recipe and its exports (a 12288 export with one cache is not the same bytes as before).
 
 ## Conversation state
 

@@ -464,13 +464,18 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3dflash, internal/chat/dflashbuild.go]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 6
+      # 7: one cache, the decode step's kv, for the prompt chunks too (--joined-kv, tools/amd/iron_joinedkv.py), and
+      # a context of 64512 (8 GB) or 128000 (16 GB), the decode step reading larger chunks of it
+      # (iron_lfm3_layer.kv_chunk); the export's name has the context (-c64512, -c128000), 2026-12-20
+      version: 7
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [iron_lfm3:Lfm3, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      args: [iron_lfm3:Lfm3, "{in}", "{out}", --max-seq-len, "64512", --q4, --joined-kv]
+      variants:
+        16: [iron_lfm3:Lfm3, "{in}", "{out}", --max-seq-len, "128000", --q4, --joined-kv]
       # xdna1 too: its decode without the resident array (8 columns), its convolution and
       # attention over 4 columns, a prompt's q4 in bf16 (no BFP16 on AIE2). Checked as the same
       # export for npu2 (--device npu2 --cols 4 --per-step --q4-prefill bf16: right answers,
@@ -511,13 +516,18 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 6
+      # 7: one cache, the decode step's kv, for the prompt chunks too (--joined-kv, tools/amd/iron_joinedkv.py), and
+      # a context of 64512 (8 GB) or 128000 (16 GB), the decode step reading larger chunks of it
+      # (iron_lfm3_layer.kv_chunk); the export's name has the context (-c64512, -c128000), 2026-12-20
+      version: 7
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [iron_lfm3vl:Lfm3Vl, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      args: [iron_lfm3vl:Lfm3Vl, "{in}", "{out}", --max-seq-len, "64512", --q4, --joined-kv]
+      variants:
+        16: [iron_lfm3vl:Lfm3Vl, "{in}", "{out}", --max-seq-len, "128000", --q4, --joined-kv]
       extra: *lm-extra
     intel:
       convert: {format: int8}
@@ -563,13 +573,18 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 6
+      # 7: one cache, the decode step's kv, for the prompt chunks too (--joined-kv, tools/amd/iron_joinedkv.py), and
+      # a context of 64512 (8 GB) or 128000 (16 GB), the decode step reading larger chunks of it
+      # (iron_lfm3_layer.kv_chunk); the export's name has the context (-c64512, -c128000), 2026-12-20
+      version: 7
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [iron_lfm3audio:Lfm3Audio, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      args: [iron_lfm3audio:Lfm3Audio, "{in}", "{out}", --max-seq-len, "64512", --q4, --joined-kv]
+      variants:
+        16: [iron_lfm3audio:Lfm3Audio, "{in}", "{out}", --max-seq-len, "128000", --q4, --joined-kv]
       extra: *lm-extra
     intel:
       convert: {format: int8}
@@ -615,13 +630,18 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 6
+      # 7: one cache, the decode step's kv, for the prompt chunks too (--joined-kv, tools/amd/iron_joinedkv.py), and
+      # a context of 64512 (8 GB) or 128000 (16 GB), the decode step reading larger chunks of it
+      # (iron_lfm3_layer.kv_chunk); the export's name has the context (-c64512, -c128000), 2026-12-20
+      version: 7
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [iron_lfm3omni:Lfm3Omni, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      args: [iron_lfm3omni:Lfm3Omni, "{in}", "{out}", --max-seq-len, "64512", --q4, --joined-kv]
+      variants:
+        16: [iron_lfm3omni:Lfm3Omni, "{in}", "{out}", --max-seq-len, "128000", --q4, --joined-kv]
       extra: *lm-extra
     intel:
       convert: {format: int8}

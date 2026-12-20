@@ -29,11 +29,11 @@ Gemma 4 E4B (gemma-4-E4B-it) も同じ `gemma4` で書き出します (文脈 40
 
 ## LFM3-1.7B
 
-LFM3-1.7B は IRON にアプリケーションがないので、BonsaiAI の `tools/amd/iron_lfm3.py` を使います (`lfm3`)。畳み込みの層の状態は、プロンプトの塊の境ごとに残り、BonsaiAI はその位置の分を印に写して巻き戻します。文脈 12288、塊 2048 まではスライディング窓の層がリングにならないので、巻き戻しと prompt store が使えます。`--q4` で MLP と出力の行列を 4 ビット、注意と短い畳み込みの射影を 8 ビット、埋め込みをホストに置くと、Ryzen AI 9 365 で固定されるメモリが 3.75 から 1.64 GiB に、デコードが 1 秒に 8.7 から 11.2 トークン (1 トークン 1.34 → 1.05 J) になり、bf16 との KL は 0.036 nats (最上位の一致 92 %) でした ([docs/amd-npu-models.md](docs/amd-npu-models.md) の 13 節)。プロンプトの速さは変わらず、先頭の 2048 トークンを 2.4 秒、位置 10240 からの 2048 トークンを 12.5 秒で読みます (注意が窓の外も含めて文脈の全体を読むため)。bf16 のままなら `--q4` を外します。
+LFM3-1.7B は IRON にアプリケーションがないので、BonsaiAI の `tools/amd/iron_lfm3.py` を使います (`lfm3`)。畳み込みの層の状態は、プロンプトの塊の境ごとに残り、BonsaiAI はその位置の分を印に写して巻き戻します。スライディング窓の層はリングでなく位置で持つ (`iron_window`) ので、どの文脈でも巻き戻しと prompt store が使えます。models.yaml の書き出しは、8 GB の機械で 64512 位置、16 GB 以上で 128000 位置を持ち、デコードとプロンプトの塊でキャッシュを 1 つにしています (`--joined-kv`。[docs/design/amd-llm.ja.md](docs/design/amd-llm.ja.md))。`--q4` で MLP と出力の行列を 4 ビット、注意と短い畳み込みの射影を 8 ビット、埋め込みをホストに置くと、Ryzen AI 9 365 で固定されるメモリが 3.75 から 1.64 GiB に、デコードが 1 秒に 8.7 から 11.2 トークン (1 トークン 1.34 → 1.05 J) になり、bf16 との KL は 0.036 nats (最上位の一致 92 %) でした ([docs/amd-npu-models.md](docs/amd-npu-models.md) の 13 節)。プロンプトの速さは変わらず、先頭の 2048 トークンを 2.4 秒、位置 10240 からの 2048 トークンを 12.5 秒で読みます (注意が窓の外も含めて文脈の全体を読むため)。bf16 のままなら `--q4` を外します。
 
 ```bash
-python tools/amd/iron_export_lm.py iron_lfm3:Lfm3 ~/.cache/bonsaiai/models/LFM3-1.7B ~/models/LFM3-1.7B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
-go run ./cmd/bonsaiai-chat -m ~/models/LFM3-1.7B.amd-npu2-q4
+python tools/amd/iron_export_lm.py iron_lfm3:Lfm3 ~/.cache/bonsaiai/models/LFM3-1.7B ~/models/LFM3-1.7B.amd-npu2-q4-c64512 --max-seq-len 64512 --q4 --joined-kv
+go run ./cmd/bonsaiai-chat -m ~/models/LFM3-1.7B.amd-npu2-q4-c64512
 go run ./cmd/bonsaiai-agent -m ~/models/LFM3-1.7B.amd-npu2-q4 "go test を通して"
 ```
 
@@ -42,9 +42,9 @@ go run ./cmd/bonsaiai-agent -m ~/models/LFM3-1.7B.amd-npu2-q4 "go test を通し
 LFM3-VL-2B、LFM3-Audio-2B、LFM3-Omni-2B も同じく BonsaiAI の IRON アプリケーションで書き出します (`lfm3vl`、`lfm3audio`、`lfm3omni`)。LFM3-VL は画像を 512 × 512 に引き伸ばして読み (256 トークン)、LFM3-Audio は 41 秒までの音声を読みます (音声での返事は作りません)。LFM3-Omni はその両方です。`--q4` は本体だけを 4 ビットと 8 ビットにし (塔は bf16)、固定されるメモリは VL で 4.12 → 2.00 GiB、Audio で 4.14 → 2.03、Omni で 4.51 → 2.39 GiB になります。
 
 ```bash
-python tools/amd/iron_export_lm.py iron_lfm3vl:Lfm3Vl ~/models/LFM3-VL-2B ~/models/LFM3-VL-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
-python tools/amd/iron_export_lm.py iron_lfm3audio:Lfm3Audio ~/models/LFM3-Audio-2B ~/models/LFM3-Audio-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
-python tools/amd/iron_export_lm.py iron_lfm3omni:Lfm3Omni ~/models/LFM3-Omni-2B ~/models/LFM3-Omni-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
+python tools/amd/iron_export_lm.py iron_lfm3vl:Lfm3Vl ~/models/LFM3-VL-2B ~/models/LFM3-VL-2B.amd-npu2-q4-c64512 --max-seq-len 64512 --q4 --joined-kv
+python tools/amd/iron_export_lm.py iron_lfm3audio:Lfm3Audio ~/models/LFM3-Audio-2B ~/models/LFM3-Audio-2B.amd-npu2-q4-c64512 --max-seq-len 64512 --q4 --joined-kv
+python tools/amd/iron_export_lm.py iron_lfm3omni:Lfm3Omni ~/models/LFM3-Omni-2B ~/models/LFM3-Omni-2B.amd-npu2-q4-c64512 --max-seq-len 64512 --q4 --joined-kv
 go run ./cmd/bonsaiai-server -m ~/models/LFM3-VL-2B.amd-npu2-q4 --listen 127.0.0.1:8080
 ```
 

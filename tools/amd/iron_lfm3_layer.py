@@ -51,6 +51,30 @@ Q8_KB = Q8_KP // QKT  # 13
 CONV_K, WIN = 7, 255
 TOK = 32  # KV tokens per x object (32 * 2 * 128 = 8192 bf16)
 ROW = 2 * G * D  # 1024 bf16 per KV row
+KV_FILLS = 64  # a decode step's read of the cache is one shim descriptor: at most 64 chunks (its iterations)
+
+
+def kv_chunk(kvn: int) -> int:
+    """The rows of a chunk of the cache a decode step reads at once, for a cache of kvn bf16.
+
+    The read is one shim buffer descriptor of up to KV_FILLS chunks (the per-call count is its
+    repeat), so a longer cache reads larger chunks: 256 rows up to 16384 (a context of 15360 with a
+    prompt chunk of 1024: the exports before this, unchanged), then 512, 1024 and 2048 (131072
+    rows, the most one descriptor holds: dma_bd_fits). The kernel takes the same (LFM3_KVCHUNK) and
+    skips the rows of the last chunk past the position, as it skips those of a 256 row chunk.
+    """
+    rows = kvn // ROW
+    for c in (256, 512, 1024, 2048):
+        if rows <= KV_FILLS * c and rows % c == 0:
+            return c
+    raise ValueError(f"a cache of {rows} rows: a decode step reads at most {KV_FILLS} chunks of up to 2048 rows, "
+                     f"whole ones (the context and the prompt chunk together a multiple of the chunk)")
+
+
+def step_args(kvn: int) -> dict:
+    """Lfm3Step's kvchunk for a cache of kvn bf16, given only past 256 (its default)."""
+    c = kv_chunk(kvn)
+    return {} if c == 256 else {"kvchunk": c}
 XO = TOK * 2 * D  # 8192 bf16 (16384 bytes)
 HKB = H // KT  # 8 q4nx k-blocks for lm_head
 VOCAB = 128000
@@ -542,7 +566,7 @@ def step_operator():
     cnt_t = np.ndarray[(12,), np.dtype[np.int32]]
     peer_t = np.ndarray[(MT,), np.dtype[np.float32]]
 
-    def kernels(eps: float, lane: int, core: int, rows: int = 1, has_att: bool = True, has_conv: bool = True, only_att: bool = False):
+    def kernels(eps: float, lane: int, core: int, rows: int = 1, has_att: bool = True, has_conv: bool = True, only_att: bool = False, kvchunk: int = 256):
         kdir = Path(config.aie_kernels_dir())
         here = Path(__file__).resolve().parent / "kernels"
         att = (has_att or only_att) and (lane % 2 == 0)
@@ -552,10 +576,14 @@ def step_operator():
             flags.append("-DLFM3_ATT=1")
             if only_att:
                 flags.append("-DLFM3_ONLY_ATT=1")
+            if kvchunk != 256:
+                flags.append(f"-DLFM3_KVCHUNK={kvchunk}")
+        # an object per chunk (the kernel's symbols keep the tag: the functions below name them)
+        kv = f"_kv{kvchunk}" if (att and kvchunk != 256) else ""
         obj = (
-            f"lfm3_layer_{tag}_{abs(hash(float(eps))) % 10**8}.o"
+            f"lfm3_layer_{tag}{kv}_{abs(hash(float(eps))) % 10**8}.o"
             if (rows == 1 and has_conv and has_att and not only_att)
-            else f"lfm3_layer_r{rows}_{tag}_c{int(has_conv)}_{abs(hash(float(eps))) % 10**8}.o"
+            else f"lfm3_layer_r{rows}_{tag}{kv}_c{int(has_conv)}_{abs(hash(float(eps))) % 10**8}.o"
         )
         common = dict(
             source_file=str(here / "lfm3_layer.cc"),
@@ -602,6 +630,10 @@ def step_operator():
         has_att: bool = param(default=True, array=True)
         has_conv: bool = param(default=True, array=True)
         only_att: bool = param(default=False, array=True)
+        # the rows a decode step reads of the cache at once (kv_chunk): the attention cores' kernel
+        # counts its blocks by it, so it is the array's. Given only past 256 (step_args), so that a
+        # cache of up to 16384 rows builds the very same design as before it was a parameter
+        kvchunk: int = param(default=256, array=True)
         csn: int = param(derive=lambda op: op.slots * (CONV_K - 1) * H)
         crsn: int = param(derive=lambda op: max(1, op.rows - 1) * (CONV_K - 1) * H)
         hn_sz: int = param(derive=lambda op: op.rows * H)
@@ -724,7 +756,7 @@ def step_operator():
                     workers.append(
                         Worker(
                             core,
-                            [w_l1[i][j].cons(), x_l1[i].cons(), y_l1[i][j].prod(), tx_f, rx_f, rtp, Buffer(st_cur), place, *kernels(self.eps, i, j, rows, self.has_att, self.has_conv, self.only_att)],
+                            [w_l1[i][j].cons(), x_l1[i].cons(), y_l1[i][j].prod(), tx_f, rx_f, rtp, Buffer(st_cur), place, *kernels(self.eps, i, j, rows, self.has_att, self.has_conv, self.only_att, self.kvchunk)],
                             tile=tile,
                         )
                     )
@@ -931,9 +963,12 @@ def step_operator():
                 rep = bound(self, "nkv_slide_1")
                 kfs = [self.h.fill(TAP((self.kvn,), (l // 2) * D, [8, TOK, 2, D], [TOK * ROW, ROW, G * D, 1]), lane=l, source=self.KV, offset_parameter=first, repeat_parameter=rep, wait=True, managed=False) for l in even_lanes]
             else:
-                max_chunks = max(1, (self.kvn // ROW) // 256)
+                kc = self.kvchunk
+                if kc != kv_chunk(self.kvn):
+                    raise ValueError(f"Lfm3Step: kvchunk {kc} for a cache that reads chunks of {kv_chunk(self.kvn)} (step_args)")
+                max_chunks = max(1, (self.kvn // ROW) // kc)
                 rep = bound(self, "nkv_full_1")
-                kfs = [self.h.fill(TAP((self.kvn,), (l // 2) * D, [max_chunks, 256, 2, D], [256 * ROW, ROW, G * D, 1]), lane=l, source=self.KV, repeat_parameter=rep, wait=True, managed=False) for l in even_lanes]
+                kfs = [self.h.fill(TAP((self.kvn,), (l // 2) * D, [max_chunks, kc, 2, D], [kc * ROW, ROW, G * D, 1]), lane=l, source=self.KV, repeat_parameter=rep, wait=True, managed=False) for l in even_lanes]
             for f in (*wfs, *kfs, *drains):
                 f.await_()
 
@@ -1218,6 +1253,14 @@ def step_operator():
         def tolerance(self) -> Tolerance:
             return Tolerance.relative(0.03, 1.5e-2, note="q4nx, q8x, conv, attention and exp32")
 
+        def design_key(self):
+            # kvchunk at its default is left out: the designs (and their names in the full ELF) of
+            # a cache of up to 16384 rows stay those of the exports made before it was a parameter
+            cls, own = super().design_key()
+            if self.kvchunk == 256:
+                own = tuple(p for p in own if not (isinstance(p, tuple) and p and p[0] == "kvchunk"))
+            return cls, own
+
     return Lfm3Step
 
 
@@ -1231,7 +1274,7 @@ def _check_step(args) -> int:
     Step = step_operator()
     rng = np.random.default_rng(args.seed)
     pos = args.position
-    max_seq = 1024
+    max_seq = args.max_seq  # the cache's rows: past 16384 a decode step reads larger chunks (kv_chunk)
     slots = 3
     ph = PH_QKV | PH_ATT | PH_OUT | PH_GLU | PH_DN if args.attn else (PH_IN | PH_CONV | PH_OUT | PH_GLU | PH_DN)
     if args.head:
@@ -1283,17 +1326,17 @@ def _check_step(args) -> int:
                     self.Win, self.Wout, self.Wqkv, self.Wgate, self.Wgu, self.Wdn, self.Wh,
                     self.h, self.r_in, self.qkv_in, self.wpost_mix, self.wpre_mix, self.wpost_mlp, self.wpre_mlp,
                     self.taps, self.wqn, self.wkn, self.ang, self.cs, self.crs, self.kv,
-                    kvn=max_seq * ROW, slots=slots, rows=rows, has_att=False, has_conv=False, angn=max_seq * D, phases=PH_QKV,
+                    kvn=max_seq * ROW, **step_args(max_seq * ROW), slots=slots, rows=rows, has_att=False, has_conv=False, angn=max_seq * D, phases=PH_QKV,
                     embed_only=args.embed, sliding=args.sliding, use_o_in=True,
                 )
                 _, _, _, _, _, _, _, y_att, _, _, _, _, _, _ = Step.step(
                     self.Win, self.Wout, self.Wqkv, self.Wgate, self.Wgu, self.Wdn, self.Wh,
                     y_hn, self.r_in, y_qkv, self.wpost_mix, self.wpre_mix, self.wpost_mlp, self.wpre_mlp,
                     self.taps, self.wqn, self.wkn, self.ang, self.cs, self.crs, self.kv,
-                    kvn=max_seq * ROW, slots=slots, rows=rows, has_att=True, has_conv=False, only_att=True, angn=max_seq * D, phases=PH_ATT,
+                    kvn=max_seq * ROW, **step_args(max_seq * ROW), slots=slots, rows=rows, has_att=True, has_conv=False, only_att=True, angn=max_seq * D, phases=PH_ATT,
                     embed_only=args.embed, sliding=args.sliding, use_o_in=True,
                     kw=pos * ROW, apos=pos * D, kfirst_slide=iron.clamp(pos - WIN, lo=0) * ROW,
-                    nkv_full_1=iron.clamp(pos - 1, lo=0) // 256,
+                    nkv_full_1=iron.clamp(pos - 1, lo=0) // kv_chunk(max_seq * ROW),
                     nkv_slide_1=iron.clamp(np_slide - 1, lo=0) // TOK,
                     ntok=pos, nslide=pos,
                 )
@@ -1301,7 +1344,7 @@ def _check_step(args) -> int:
                     self.Win, self.Wout, self.Wqkv, self.Wgate, self.Wgu, self.Wdn, self.Wh,
                     y_att, y_r1, self.qkv_in, self.wpost_mix, self.wpre_mix, self.wpost_mlp, self.wpre_mlp,
                     self.taps, self.wqn, self.wkn, self.ang, self.cs, self.crs, self.kv,
-                    kvn=max_seq * ROW, slots=slots, rows=rows, has_att=False, has_conv=False, angn=max_seq * D, phases=PH_OUT | PH_GLU | PH_DN,
+                    kvn=max_seq * ROW, **step_args(max_seq * ROW), slots=slots, rows=rows, has_att=False, has_conv=False, angn=max_seq * D, phases=PH_OUT | PH_GLU | PH_DN,
                     embed_only=args.embed, sliding=args.sliding, use_o_in=True,
                 )
                 return y_out, y_r2, y_att, y_qkv
@@ -1309,11 +1352,11 @@ def _check_step(args) -> int:
                 self.Win, self.Wout, self.Wqkv, self.Wgate, self.Wgu, self.Wdn, self.Wh,
                 self.h, self.r_in, self.qkv_in, self.wpost_mix, self.wpre_mix, self.wpost_mlp, self.wpre_mlp,
                 self.taps, self.wqn, self.wkn, self.ang, self.cs, self.crs, self.kv,
-                kvn=max_seq * ROW, slots=slots, rows=rows, has_att=(rows == 1 or args.attn), has_conv=(rows == 1 or not args.attn), angn=max_seq * D, phases=ph,
+                kvn=max_seq * ROW, **step_args(max_seq * ROW), slots=slots, rows=rows, has_att=(rows == 1 or args.attn), has_conv=(rows == 1 or not args.attn), angn=max_seq * D, phases=ph,
                 embed_only=args.embed, sliding=args.sliding, use_o_in=args.attn,
                 conv_read=((pos + C - 1) // C) * csz, conv_write=(pos // C + 1) * csz,
                 kw=pos * ROW, apos=pos * D, kfirst_slide=iron.clamp(pos - WIN, lo=0) * ROW,
-                nkv_full_1=iron.clamp(pos - 1, lo=0) // 256,
+                nkv_full_1=iron.clamp(pos - 1, lo=0) // kv_chunk(max_seq * ROW),
                 nkv_slide_1=iron.clamp(np_slide - 1, lo=0) // TOK,
                 ntok=pos, nslide=pos,
             )
@@ -1330,7 +1373,7 @@ def _check_step(args) -> int:
             csz = (CONV_K - 1) * H
             cs0 = np.zeros(slots * (CONV_K - 1) * H, bfloat16)
             kv0 = np.zeros(max_seq * ROW, bfloat16)
-            outs = Step(kvn=max_seq * ROW, slots=slots, rows=rows, angn=max_seq * D, phases=ph,
+            outs = Step(kvn=max_seq * ROW, **step_args(max_seq * ROW), slots=slots, rows=rows, angn=max_seq * D, phases=ph,
                         embed_only=args.embed, sliding=args.sliding, use_o_in=args.attn).reference(
                 win_d, wout_d, wqkv_d, wgate_d, wgu_d, wdn_d, wh_d,
                 h_d, r_d, wp_m, wpr_m, wp_f, wpr_f,
@@ -1439,6 +1482,7 @@ def main() -> int:
     c = sub.add_parser("check")
     c.add_argument("out", type=Path)
     c.add_argument("--position", type=int, default=300)
+    c.add_argument("--max-seq", type=int, default=1024, help="rows of the cache (kv_chunk: 1024 rows a chunk from 33792)")
     c.add_argument("--attn", action="store_true")
     c.add_argument("--sliding", action="store_true")
     c.add_argument("--embed", action="store_true")

@@ -69,6 +69,10 @@ constexpr int L3_CONV_K = 7;     // conv_L_cache
 constexpr int L3_CONV_W = 64;    // channels per core (2048 / 32)
 constexpr int L3_WIN = 255;      // past positions in sliding_window = 256
 constexpr int L3_TOK = 32;       // KV tokens per x object (32 * 2 * 128 bf16 = 8192)
+#ifndef LFM3_KVCHUNK
+#define LFM3_KVCHUNK 256
+#endif
+constexpr int L3_KVCHUNK = LFM3_KVCHUNK; // rows of the cache a decode step's read takes at once (iron_lfm3_layer.kv_chunk)
 constexpr int L3_XO = 8192;      // x object bf16 elements (16384 bytes)
 constexpr int L3_HOUTS = 250;    // lm_head column blocks per column (128000 / 64 / 8)
 constexpr int L3_ROWS = LFM3_ROWS;
@@ -888,7 +892,7 @@ L3_COLD void LFM3_SYM(lfm3_plan)(int32_t *cnt, int32_t ph, int32_t kinds, int32_
     cnt[3] = 4 * L3_ROWS;
     const int np = sliding ? (ntok < L3_WIN ? ntok : L3_WIN) : ntok;
     cnt[10] = np;
-    cnt[4] = sliding ? (np > 0 ? (np - 1) / L3_TOK + 1 : 1) : ((np > 0 ? (np - 1) / 256 + 1 : 1) * 8);
+    cnt[4] = sliding ? (np > 0 ? (np - 1) / L3_TOK + 1 : 1) : ((np > 0 ? (np - 1) / L3_KVCHUNK + 1 : 1) * (L3_KVCHUNK / L3_TOK));
     (void)nslide;
     cnt[5] = 8 * L3_ROWS;
     if (L3_ROWS > 1)

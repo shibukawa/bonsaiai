@@ -51,9 +51,16 @@ func (m *Model) caches() ([]kvCache, error) {
 		}
 	}
 	for name, p := range placed {
-		if prefix, ok := strings.CutSuffix(name, ".kv"); ok {
+		prefix, isKV := strings.CutSuffix(name, ".kv")
+		if isKV {
+			_, _, win := m.gptossWindowLayer(prefix)
+			isKV = win || has(placed, prefix+".keys")
+		}
+		if isKV {
 			// the decode step's own copy of the layer's keys and values (joinKV): not a cache
-			// of the sequence's state, which keys and values hold
+			// of the sequence's state, which keys and values hold. A kv without them is the
+			// layer's one cache, a row its keys then its values, which a prompt chunk reads too
+			// (tools/amd/iron_joinedkv.py: LFM3 from 2026-12-20): an ordinary cache below
 			j := &kvJoin{}
 			j.kv = kvCache{name: name, p: p}
 			joined[prefix] = j
@@ -601,4 +608,10 @@ func (m *Model) SetStateAt(pos int, state []byte) error {
 	}
 	m.ringWrote(pos - 1)
 	return nil
+}
+
+// has reports whether placed names a buffer name.
+func has(placed map[string]Placement, name string) bool {
+	_, ok := placed[name]
+	return ok
 }

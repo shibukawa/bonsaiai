@@ -166,15 +166,16 @@ models:
     from: hf:LiquidAI/LFM3-1.7B@1da06bec6a819da10b54c67e5c90972b46d81871
     hub:
       bonsaiai/LFM3-1.7B:
-        amd-xdna2: c147545efa2d70fda603ff0fdb2549466402b229
+        amd-xdna2: b3dbb12d164b878c1f5392259d7114e373e6dc86
         apple: 90d8896313077809894390ca2ededa2b2a9aacd0
         qnn-v73: c147545efa2d70fda603ff0fdb2549466402b229
         qnn-v81: c147545efa2d70fda603ff0fdb2549466402b229
-        amd-xdna1: 67f4ba1d9eb4b50d32cf1d48d1460868ff7dbbde
+        amd-xdna1: a54e63cd54d8481f3f29bdf44f570d45a4e7db13
         ggml-hexagon: c53f92011687971a1f4a459a15e298145ea99ada
     exports:
       amd-xdna2:
-        LFM3-1.7B.amd-npu2-q4: v6 sha256:a718e7ab21acaf071705bb700ad8c208eae40743384b4a9228e869299198a302
+        LFM3-1.7B.amd-npu2-q4-c128000: v7 sha256:337dd0b29fe079676cb296abf4b4b9852d9ad24a8988bb0ebf10f4f14146fd43
+        LFM3-1.7B.amd-npu2-q4-c64512: v7 sha256:0b592792a3208c69f4c7b0313121d9a2b5e92c03333fd71dcd27de51d8f8732c
       coreai:
         chat/M1: lfm3-r1-lut6-grouped-taps2.12.23-p8192-c262144-q8-q128-last.coreai/v5 sha256:3fd51f3a1e11ce9e41a3e0a81b4bfbb017e238852cd8854f545bc4feb6ff22f2
         chat/M1/16g: lfm3-r1-lut6-grouped-taps2.12.23-p8192-c262144-q8-q128-last.coreai/v5 sha256:3fd51f3a1e11ce9e41a3e0a81b4bfbb017e238852cd8854f545bc4feb6ff22f2
@@ -183,7 +184,8 @@ models:
         drafter: lfm3dflash-lut8-12fd1c5b-dv.coreai/v5 sha256:6bfba8ad13646f649fd5552262c472e65079d9e0f6480eed8c0974140890aaf6
         drafter/16g: lfm3dflash-lut8-12fd1c5b-dv.coreai/v5 sha256:6bfba8ad13646f649fd5552262c472e65079d9e0f6480eed8c0974140890aaf6
       amd-xdna1:
-        LFM3-1.7B.amd-npu1-q4: v6 sha256:ca419da77d6a773fe94fb7cc4f94decef0015b401e7e50a4420ff1da68e712b4
+        LFM3-1.7B.amd-npu1-q4-c128000: v7 sha256:95ffb0f75e97847c3f0cc818863e962b1bca5694764f56c9316ad26a859cd53e
+        LFM3-1.7B.amd-npu1-q4-c64512: v7 sha256:3dc8ffccc03ab22de04608dc141eb23985954b952dae90226f38f880cb2bac06
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, measured on an M1, 2026-11-15, docs/design/memory-and-power.md): the programs split
     # at the attention hold the weights once, 1.36 GiB on the Neural Engine and the process's
@@ -201,10 +203,14 @@ models:
     # Qualcomm (the same machine, 32 GB, the system's commit charge at its peak, that prompt and
     # its answer): 3.3 GB on ggml's graphs (a cache of 32768 positions); on QNN 7.9 GB
     machine: 8
-    memory: {amd: 2.2, apple: 1.7, intel: 2.2, qualcomm: 3.3}
+    # AMD (2026-12-20, docs/design/amd-llm.md): one cache (--joined-kv), a context of 64512 here and 128000 from 16 GB;
+    # 2719 MiB pinned at 64512 (Omni and LFM3-1.7B), the process's 0.4 GB added (and the towers' 0.8, where a model has them). Qualcomm, from 16 GB (every Snapdragon machine): a cache
+    # of 131072 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both
+    memory: {amd: 3.2, apple: 1.7, intel: 2.2, qualcomm: 3.3}
+    export: {amd-xdna2: LFM3-1.7B.amd-npu2-q4-c64512, amd-xdna1: LFM3-1.7B.amd-npu1-q4-c64512}
     tier: none
     variants:
-      16: {memory: {apple: 3.1, M1: 1.7}, tier: auto}
+      16: {export: {amd-xdna2: LFM3-1.7B.amd-npu2-q4-c128000, amd-xdna1: LFM3-1.7B.amd-npu1-q4-c128000}, memory: {amd: 4.7, apple: 3.1, M1: 1.7, qualcomm: 5.5}, settings: {ggml-context: {qualcomm: "131072"}}, tier: auto}
     # bytes: Qualcomm's the ggml-hexagon package (version 1: model.gguf and tokenizer.json), 1.49
     # GB for every HTP; the QNN packages (qnn-v73, qnn-v81, version 3) 8.1 GB
     bytes: {amd: 2.28e9, apple: 3.13e9, M1: 1.86e9, qualcomm: 1.49e9}
@@ -217,7 +223,7 @@ models:
     from: hf:LiquidAI/LFM3-VL-2B@23387beda43c60310348e83e25f78f33c3140d3a
     hub:
       bonsaiai/LFM3-VL-2B:
-        amd-xdna2: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
+        amd-xdna2: e58e5c46d4fd04c3f22881d8d1b2dc527f05be47
         apple: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
         qnn-v73: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
         qnn-v81: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
@@ -228,7 +234,8 @@ models:
         chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
         vision: lfm3-vision-r1-512x512.coreai/v5 sha256:760f05b3f5b148aad1d96ecffca8e1866023ff12a5cf8ad3656f55b795364514
       amd-xdna2:
-        LFM3-VL-2B.amd-npu2-q4: v6 sha256:10e5d11909d075b6d47b4c0e64dd66221f25a37489c2822a2f0e3fae3d58c0a8
+        LFM3-VL-2B.amd-npu2-q4-c128000: v7 sha256:3d900be1da154b4c8052cc6703445eae4cf2be552dcc9f89b2013d3d81c94345
+        LFM3-VL-2B.amd-npu2-q4-c64512: v7 sha256:5f1272fb535a93ed7af14e0c53061af33f061a742f25e8e2ca14cfb4fb44b5a0
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-VL-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.24 GiB on the Neural Engine and the process's
     # 0.25 GiB describing a picture; 2.14 + 0.23 GiB (2.6 GB) with text alone, the vision
@@ -239,7 +246,13 @@ models:
     # charge 3.3-4.1 GB. On QNN alone (qnn-v81, where ggml's libraries are not found): 1.6-2.2 s at
     # 28.6-28.7 tokens/s (28-35 J), 7.9-8.2 GB
     machine: 8
-    memory: {amd: 2.6, apple: 2.7, intel: 2.7, qualcomm: 4.1}
+    # AMD (2026-12-20, docs/design/amd-llm.md): one cache (--joined-kv), a context of 64512 here and 128000 from 16 GB;
+    # 2719 MiB pinned at 64512 (Omni and LFM3-1.7B), the process's 0.4 GB added (and the towers' 0.8, where a model has them). Qualcomm, from 16 GB (every Snapdragon machine): a cache
+    # of 128000 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both
+    memory: {amd: 3.5, apple: 2.7, intel: 2.7, qualcomm: 4.1}
+    variants:
+      16: {export: {amd-xdna2: LFM3-VL-2B.amd-npu2-q4-c128000}, memory: {amd: 5.0, qualcomm: 6.3}, settings: {ggml-context: {qualcomm: "128000"}}}
+    export: {amd-xdna2: LFM3-VL-2B.amd-npu2-q4-c64512}
     # bytes: Qualcomm's the ggml-hexagon package (1.49 GB) and the QNN package its encoder comes from
     # (4.2 GB, held whole)
     bytes: {amd: 2.76e9, apple: 2.65e9, M1: 2.72e9, qualcomm: 5.69e9}
@@ -252,7 +265,7 @@ models:
     from: hf:LiquidAI/LFM3-Audio-2B@2d6c1f99c129b3ef07a8d168bc0ff08e2bdb93f1
     hub:
       bonsaiai/LFM3-Audio-2B:
-        amd-xdna2: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
+        amd-xdna2: c0abe2e9299a76ca5dc9fc3677b8eadcf7a43997
         apple: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
         qnn-v73: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
         qnn-v81: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
@@ -263,7 +276,8 @@ models:
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:8ad883368dfc369da6cfec980c01986204c6184124b4aa112a0908f31211fc44
         chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:8ad883368dfc369da6cfec980c01986204c6184124b4aa112a0908f31211fc44
       amd-xdna2:
-        LFM3-Audio-2B.amd-npu2-q4: v6 sha256:c4d5e21338430961816bc440c93f055693a1f43181ddc40c53e4b549aeeb6465
+        LFM3-Audio-2B.amd-npu2-q4-c128000: v7 sha256:d9c7b7cf3d9cc3cfdf4e4f9880b01a905b0e01d70677ac10fabe8c897749c5cd
+        LFM3-Audio-2B.amd-npu2-q4-c64512: v7 sha256:a606c2134f9e9cc0a98c4b11724a8ddd2468e4587e697800c64ff961588b78af
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Audio-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.18 GiB on the Neural Engine and the process's
     # 0.21 GiB answering about a clip (2.6 GB); 2.05 + 0.23 GiB (2.4 GB) with text alone
@@ -273,7 +287,13 @@ models:
     # the system's commit charge 3.2-3.3 GB. On QNN alone (qnn-v81, where ggml's libraries are not
     # found): 0.63-0.99 s at 26.9-27.9 tokens/s (10.2-12.6 J), 8.1-8.2 GB
     machine: 8
-    memory: {amd: 2.6, apple: 2.6, intel: 2.6, qualcomm: 3.3}
+    # AMD (2026-12-20, docs/design/amd-llm.md): one cache (--joined-kv), a context of 64512 here and 128000 from 16 GB;
+    # 2719 MiB pinned at 64512 (Omni and LFM3-1.7B), the process's 0.4 GB added (and the towers' 0.8, where a model has them). Qualcomm, from 16 GB (every Snapdragon machine): a cache
+    # of 128000 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both
+    memory: {amd: 3.5, apple: 2.6, intel: 2.6, qualcomm: 3.3}
+    variants:
+      16: {export: {amd-xdna2: LFM3-Audio-2B.amd-npu2-q4-c128000}, memory: {amd: 5.0, qualcomm: 5.5}, settings: {ggml-context: {qualcomm: "128000"}}}
+    export: {amd-xdna2: LFM3-Audio-2B.amd-npu2-q4-c64512}
     # bytes: Qualcomm's the ggml-hexagon package (1.49 GB) and the QNN package its encoder comes from
     # (4.1 GB, held whole)
     bytes: {amd: 2.79e9, apple: 2.51e9, M1: 2.57e9, qualcomm: 5.59e9}
@@ -286,7 +306,7 @@ models:
     from: hf:LiquidAI/LFM3-Omni-2B@21d75123f86c1f7ffb4bef1ea202710c4e7ebe67
     hub:
       bonsaiai/LFM3-Omni-2B:
-        amd-xdna2: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
+        amd-xdna2: 3bf17dc6a0d9a6e51ee424eac1f3ca8a2eaa3dae
         apple: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
         qnn-v73: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
         qnn-v81: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
@@ -298,7 +318,8 @@ models:
         chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:ff595e2b600fe87f2d0e3b1bbf952a7bf33a7b6cd215c05b67dad7b84e2243d3
         vision: lfm3-vision-r1-512x512.coreai/v5 sha256:5f13771a5a3b324ef590ddd0f4f797a9566557492c60cc2d96564e2a4bcdbbfe
       amd-xdna2:
-        LFM3-Omni-2B.amd-npu2-q4: v6 sha256:3d4694a3c372759bf2bccf238b130400c3625f65bcd7341051ef89ff07f47768
+        LFM3-Omni-2B.amd-npu2-q4-c128000: v7 sha256:70759f1a34c4d6e991d7aea161dfe688a485ed6719ae84bec14de3dcd54490cb
+        LFM3-Omni-2B.amd-npu2-q4-c64512: v7 sha256:2bb07413488ef68b45c31ff1f39a0ed9a6776c33bfac105c24f5da8c8b52d34d
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.63 GiB on the Neural Engine and the process's
     # 0.25 GiB with a picture and a clip; 2.40 + 0.23 GiB (2.8 GB) with text alone, both
@@ -309,7 +330,13 @@ models:
     # system's commit charge 3.6-3.8 GB. On QNN alone (qnn-v81, where ggml's libraries are not
     # found): 0.75-0.93 s and 2.4-3.1 s at 26.8-28.9 tokens/s, 8.6-8.8 GB
     machine: 8
-    memory: {amd: 3.0, apple: 3.1, intel: 3.1, qualcomm: 3.8}
+    # AMD (2026-12-20, docs/design/amd-llm.md): one cache (--joined-kv), a context of 64512 here and 128000 from 16 GB;
+    # 2719 MiB pinned at 64512 (Omni and LFM3-1.7B), the process's 0.4 GB added (and the towers' 0.8, where a model has them). Qualcomm, from 16 GB (every Snapdragon machine): a cache
+    # of 128000 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both
+    memory: {amd: 3.9, apple: 3.1, intel: 3.1, qualcomm: 3.8}
+    variants:
+      16: {export: {amd-xdna2: LFM3-Omni-2B.amd-npu2-q4-c128000}, memory: {amd: 5.4, qualcomm: 6.0}, settings: {ggml-context: {qualcomm: "128000"}}}
+    export: {amd-xdna2: LFM3-Omni-2B.amd-npu2-q4-c64512}
     # bytes: Qualcomm's the ggml-hexagon package (1.49 GB) and the QNN package its encoders come from
     # (4.59 GB, held whole)
     bytes: {amd: 3.20e9, apple: 2.89e9, M1: 2.95e9, qualcomm: 6.08e9}

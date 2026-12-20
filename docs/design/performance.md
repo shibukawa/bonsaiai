@@ -301,7 +301,7 @@ Cross-cutting speed ideas measured and left out (model-bringing ones are in [new
 - Windows: xrtshim on real hardware, building with MSVC; ReFS / Dev Drive cloning only compiled
 - Sharing on bcachefs, ZFS, NFS
 - The NPU's own power: Linux 7.0 has no sensor (package numbers only; gpt-oss 0.92 J a token)
-- Long contexts: exports have a fixed context (4096 / 12288)
+- Long contexts: exports have a fixed context (4096; LFM3 64512 on 8 GB and 128000 from 16 GB since 2026-12-20, amd-llm.md)
 - gpt-oss: hours-long sessions without the step barrier; `-idle` with the resident array; attention projections below q8 with GPTQ
 - Drafts on Qwen3.5-2B (q6) and 4B (needs a q4 GEMV of a few rows); Gemma 4's shared layers and rings in `--verify`
 - Qwen3.6's prompt attention keeps 1 pipeline (8 not measured)
