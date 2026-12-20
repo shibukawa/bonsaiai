@@ -252,38 +252,52 @@ func (s *Server) speech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logf("%s: %.1f seconds of speech in %.1fs, seed %d", id, float64(len(a.Samples))/float64(a.Rate), a.Stats.Took.Seconds(), a.Stats.Seed)
-	var buf bytes.Buffer
-	switch format {
-	case "pcm":
-		pcm := speechwire.Resample(a.Samples, a.Rate, 24000)
-		b := make([]byte, 2*len(pcm))
-		for i, x := range pcm {
-			binary.LittleEndian.PutUint16(b[2*i:], uint16(int16(math.Round(float64(max(-1, min(1, x)))*32767))))
-		}
-		buf.Write(b)
-		w.Header().Set("Content-Type", "audio/pcm")
-	case "mp3":
-		err = audiofile.WriteMP3(&buf, a.Samples, a.Rate)
-		w.Header().Set("Content-Type", "audio/mpeg")
-	case "flac":
-		err = audiofile.WriteFLAC(&buf, a.Samples, a.Rate)
-		w.Header().Set("Content-Type", "audio/flac")
-	case "opus":
-		err = audiofile.WriteOpus(&buf, a.Samples, a.Rate)
-		w.Header().Set("Content-Type", "audio/ogg")
-	case "aac":
-		err = audiofile.WriteAAC(&buf, a.Samples, a.Rate)
-		w.Header().Set("Content-Type", "audio/aac")
-	default:
-		err = speech.WriteWAV(&buf, a.Samples, a.Rate)
-		w.Header().Set("Content-Type", "audio/wav")
-	}
+	data, ctype, err := encodeSpeech(format, a)
 	if err != nil {
-		w.Header().Del("Content-Type")
 		apiError(w, http.StatusInternalServerError, "server_error", "", err.Error())
 		return
 	}
-	w.Write(buf.Bytes())
+	w.Header().Set("Content-Type", ctype)
+	w.Write(data)
+}
+
+// encodeSpeech is speech in a response_format (mp3, opus, aac, flac, wav, pcm: 16 bit little
+// endian mono at 24 kHz, as OpenAI's) and its content type.
+func encodeSpeech(format string, a speech.Audio) ([]byte, string, error) {
+	var buf bytes.Buffer
+	var err error
+	ctype := ""
+	switch format {
+	case "pcm", "pcm16":
+		buf.Write(pcm16(a))
+		ctype = "audio/pcm"
+	case "mp3":
+		err = audiofile.WriteMP3(&buf, a.Samples, a.Rate)
+		ctype = "audio/mpeg"
+	case "flac":
+		err = audiofile.WriteFLAC(&buf, a.Samples, a.Rate)
+		ctype = "audio/flac"
+	case "opus":
+		err = audiofile.WriteOpus(&buf, a.Samples, a.Rate)
+		ctype = "audio/ogg"
+	case "aac":
+		err = audiofile.WriteAAC(&buf, a.Samples, a.Rate)
+		ctype = "audio/aac"
+	default:
+		err = speech.WriteWAV(&buf, a.Samples, a.Rate)
+		ctype = "audio/wav"
+	}
+	return buf.Bytes(), ctype, err
+}
+
+// pcm16 is speech as 16 bit little endian mono samples at 24 kHz (OpenAI's pcm and pcm16).
+func pcm16(a speech.Audio) []byte {
+	pcm := speechwire.Resample(a.Samples, a.Rate, 24000)
+	b := make([]byte, 2*len(pcm))
+	for i, x := range pcm {
+		binary.LittleEndian.PutUint16(b[2*i:], uint16(int16(math.Round(float64(max(-1, min(1, x)))*32767))))
+	}
+	return b
 }
 
 func cmpOr(s, def string) string {

@@ -55,7 +55,8 @@
 // /image FILE and /audio FILE do; image_url and input_audio parts of the API's user messages
 // are read. With --package, --vision takes vision encoders converted by bonsaiai-dev convert -arch
 // lfm3-vision (a package per image size) and --audio-encoder audio encoders (-arch
-// lfm3-audio-encoder, a package per clip length). Speech output is not supported (see bonsaiai-audio tts).
+// lfm3-audio-encoder, a package per clip length). --speak and --speak-out say the answers with a speech
+// model (--speech: the use speech), which the chat model does not do itself.
 //
 // Every command runs its models in bonsaiaid (cmd/bonsaiaid) through the ai package: bonsaiaid makes the
 // model ready, as the flags define it, and runs it, this process sends the conversation and

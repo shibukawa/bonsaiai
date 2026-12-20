@@ -96,7 +96,7 @@ go run ./cmd/bonsaiai-chat -m LFM3-VL-2B
 - 画像 (または音声) を読まないモデルは、それを含むメッセージを断り、読めるモデルを示します (`chat: media: LFM3-1.7B reads no images; a model that does: LFM3-VL-2B (the use vision), LFM3-Omni-2B`)。画像を文字にして渡すこと (OCR、書き起こし) は自分ではしません。それが要るアプリは、それぞれのモデルを自分で呼びます (`bonsaiai-image ocr`、`bonsaiai-audio transcribe`、[docs/developer-guide.ja.md](docs/developer-guide.ja.md))
 - M3 で grouped 注意 (2026 年 11 月からの既定) なら 1 トークン約 36 ms (以前は 41 ms)。画像の説明中は約 70 ms (投機的デコードの推測が当たらない)。約 300 トークンの画像つきプロンプトの読み込みは 0.7 秒。LFM3-1.7B と同じく 4096 の段階は付きません (2 節の `--tier`)
 - テキスト部は LFM3-1.7B と同じく全注意の層で分けて変換し (`lfm3-lut8-grouped-p8192-c128000-q8.parts.json` と `-q128-last`、7 部分ずつ。11 月 6 日までの `-q64` は消して構いません)、文脈はモデルの上限の 128000 トークンです。キャッシュは会話とともに 1 トークン 12 KiB ずつ増え、128000 で 1.46 GiB。M3 では全部が Neural Engine に載り、2 回目の起動は 1.4 秒と 4.2 秒で、画像の説明、計算、富士山の高さの答えは分けない形 (文脈 16320) と 1 トークンも違わず、生成は 24.0、33.2、36.0 tokens/s (分けない形は 11.9、26.7、29.4)。プロンプトの先頭に置いた合言葉は 16K、64K、120K トークンで正しく答え、読み込みは 20 秒、171 秒、497 秒、その長さでの生成は 25.2、58.6、68.1 ms/token。LFM3-Audio-2B と LFM3-Omni-2B も同じ形で動き (音声の書き起こし、画像の説明)、120K の合言葉を正しく答えました (読み込み 525 秒と 512 秒、プロセスのメモリ 1.7 GB)。2026 年 11 月 4 日、[docs/design/llm-engine.ja.md](docs/design/llm-engine.ja.md)。これは全部の鍵を読んだときで、2 段の注意 (`--sparse`、既定) では 120K の読み込みが VL 431 秒、Audio 516 秒、Omni 501 秒 (同じ日の VL の全部を読む形は 583 秒)、その長さの 1 回の呼び出しは 111〜120 ms (同じく 179 ms) で、3 つとも合言葉を答えました (11 月 6 日、[llm-engine](docs/design/llm-engine.ja.md))。それまでの `lfm3-lut8-grouped-c16320-*` はもう読まれないので消して構いません
-- 返答は文字です。LFM3-Audio の音声出力は `bonsaiai-audio tts` (5 節)
+- `--speak` は、答えを書き終えるごとにスピーカーで読み上げます。`--speak-out FILE` はその音声を書き出します (.wav、.mp3、.flac など。会話では答えごとに上書き)。読み上げるのは `--speech` のモデルです (用途 `speech`: 16 GB 未満は Supertonic 3、16 GB からは LFM3-Audio-2B-TTS。`--voice female` か `male`)。答えは文ごとに、Markdown を除いて (コードブロックは「(code)」) 読み、言語は文字から決めます (日本語、韓国語、中国語。ほかはモデルの英語)。Ctrl-C で読み上げを止めます。`bonsaiai-agent --speak` はタスクごとの最後の答えを読み上げます。答えを書くのはチャットのモデル、読むのは読み上げのモデルで、LFM3-Audio や LFM3-Omni 自身の音声はまだ使いません ([docs/design/multimodal.ja.md](docs/design/multimodal.ja.md))。サーバーも音声で答えます (`modalities`、[SERVER.ja.md](SERVER.ja.md))
 - ほかの画像の大きさやクリップの長さを使うには、エンコーダを自分で変換して `--package`、`--vision`、`--audio-encoder` で渡します (5 節)
 
 ### Gemma 4 E2B を使う
@@ -317,6 +317,7 @@ go run ./cmd/bonsaiai-agent opencode
 - `--` のあとの引数は OpenCode に渡します (例: `bonsaiai-agent opencode -- --continue`、`bonsaiai-agent opencode -- run "main.go のバグを直して"`)。`--listen` を付けるとそのアドレスで開き、`--bin` で OpenCode のコマンドを変えられます
 - `opencode run` は標準入力が閉じるまで待つので、スクリプトから使うときは `< /dev/null` を付けます
 - OpenCode はプロジェクトの `opencode.json` を `OPENCODE_CONFIG` より優先します。プロジェクトに別の `bonsaiai` プロバイダーを書いてあると、そちらのアドレスが使われます
+- 画像か音声を読むモデルでは、設定で OpenCode にツール `bonsaiai_media` も渡します (モデルと同じ場所の `/mcp` の MCP サーバー)。OpenCode の read が断るもの (「Cannot read binary file」) のためのものです。HEIC や AVIF の絵は JPEG で、動画は全体から取った絵で見せます。音声ファイル (WAV、MP3、FLAC、Ogg、M4A、AAC) はモデルに聞かせ、聞き取ったことを文字で返します。OpenCode 1.19.6 はモデルに音声を渡さないためです ([docs/design/multimodal.ja.md](docs/design/multimodal.ja.md))
 
 手で設定するときは、プロジェクトのディレクトリに `opencode.json` を置きます。モデル名は `GET /v1/models` が返す名前にします。
 

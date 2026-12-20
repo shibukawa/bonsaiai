@@ -50,8 +50,9 @@ type openModel struct {
 }
 
 // openCodeConfig is an OpenCode config with the server as the provider bonsaiai, its chat models,
-// and the first of them as the model to use.
-func openCodeConfig(baseURL string, models []openModel) ([]byte, error) {
+// and the first of them as the model to use; with the media tool's MCP server at mcpURL ("" for
+// none: a model that reads no images and no audio).
+func openCodeConfig(baseURL, mcpURL string, models []openModel) ([]byte, error) {
 	ms := map[string]any{}
 	for _, m := range models {
 		// what the model reads, in models.dev's fields (modalities, attachment), for OpenCode to
@@ -72,7 +73,7 @@ func openCodeConfig(baseURL string, models []openModel) ([]byte, error) {
 			"limit":      map[string]any{"context": m.context, "output": min(4096, m.context/4)},
 		}
 	}
-	return json.MarshalIndent(map[string]any{
+	cfg := map[string]any{
 		"$schema": "https://opencode.ai/config.json",
 		"provider": map[string]any{
 			"bonsaiai": map[string]any{
@@ -83,7 +84,14 @@ func openCodeConfig(baseURL string, models []openModel) ([]byte, error) {
 			},
 		},
 		"model": "bonsaiai/" + models[0].name,
-	}, "", "  ")
+	}
+	if mcpURL != "" {
+		// a clip is listened to by the model in the call: longer than OpenCode's 5 seconds
+		cfg["mcp"] = map[string]any{"bonsaiai": map[string]any{
+			"type": "remote", "url": mcpURL, "enabled": true, "oauth": false, "timeout": 600000,
+		}}
+	}
+	return json.MarshalIndent(cfg, "", "  ")
 }
 
 // openCode serves s on addr (a free port from 30000 when empty), writes an OpenCode config for it
@@ -122,7 +130,14 @@ func openCode(s *openai.Server, addr, dir, bin string, args []string) (int, erro
 	for _, e := range s.Chats {
 		models = append(models, openModel{e.Name(), e.Context(), e.Device(), e.Images(), e.Audio()})
 	}
-	cfg, err := openCodeConfig(baseURL, models)
+	// the media tool, for the model OpenCode starts on (opencodemcp.go)
+	media := &mediaTool{model: models[0].name, images: models[0].images, audio: models[0].audio,
+		chatURL: baseURL + "/chat/completions", client: &http.Client{}}
+	mcpURL := ""
+	if media.offered() {
+		mcpURL = fmt.Sprintf("http://%s/mcp", l.Addr())
+	}
+	cfg, err := openCodeConfig(baseURL, mcpURL, models)
 	if err != nil {
 		return 1, err
 	}
@@ -134,7 +149,12 @@ func openCode(s *openai.Server, addr, dir, bin string, args []string) (int, erro
 	// their step, and Shutdown waits for that, so that the models are closed only when no request
 	// runs on them.
 	base, cancel := context.WithCancel(context.Background())
-	srv := &http.Server{Handler: s.Handler(), BaseContext: func(net.Listener) context.Context { return base },
+	mux := http.NewServeMux()
+	if mcpURL != "" {
+		mux.Handle("/mcp", media)
+	}
+	mux.Handle("/", s.Handler())
+	srv := &http.Server{Handler: mux, BaseContext: func(net.Listener) context.Context { return base },
 		ErrorLog: log.New(logFile, "", log.LstdFlags)} // not on OpenCode's screen
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(l) }()

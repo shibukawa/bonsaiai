@@ -234,7 +234,31 @@ In order:
    hash would let it be kept.
 2. **Gemma 4's and Qwen3.5's towers.** Gemma 4 E2B reads images and audio only from a manual AMD export,
    and models.yaml does not list it so. Qwen3.5's vision tower is not converted.
-3. **Output.** No chat answer is an image or speech. Speech comes last: first the server's
-   `modalities: ["text", "audio"]` through the speech model the caller names, then LFM3-Audio's own
-   interleaved speech (`<|mixed_start|>`) and LFM3-Omni's depth decoder. An image answer stays with
-   `imagegen`, which the caller runs; no small chat model makes images.
+3. **Output.** A chat answer is spoken by a speech model the caller names (below, "Spoken answers");
+   LFM3-Audio's own interleaved speech (`<|mixed_start|>`) and LFM3-Omni's depth decoder are not used
+   yet, nor is speech made while the answer is written (the chat model and the speech model take
+   turns). An image answer stays with `imagegen`, which the caller runs; no small chat model makes
+   images.
+
+## Spoken answers
+
+The chat model writes the answer; a speech model the server or the command serves says it
+(`speech.Speak`: Supertonic 3, LFM3-Audio-2B-TTS), as the caller asked: no model is added that it did
+not name or turn on.
+
+- The server: `/v1/chat/completions` with `modalities: ["text", "audio"]` and `audio` (`voice`,
+  `format`, and bonsaiai's `model` and `language`), as OpenAI's (`ai/server/openai/chataudio.go`).
+  Without `stream`, `message.audio` holds the speech (base64) and the answer as its `transcript`, and
+  `content` is null; with it, the answer comes as `audio.transcript` deltas and then each sentence's
+  speech as an `audio.data` delta of `pcm16`. The speech model is taken before the answer is written,
+  so that a request it cannot serve is refused before the chat model runs
+- bonsaiai-chat `--speak` (the speakers, oto, which loads the system's sound library when it plays:
+  the binaries link nothing more) and `--speak-out FILE`; bonsaiai-agent `--speak` says each task's last
+  answer (`internal/chatcli/speak.go`)
+- What is said: the answer without its Markdown (`speech.SpokenText`: code blocks become "(code)",
+  links their text, a table's rows their cells), cut into sentences (`flow.SplitSentences`), each
+  spoken as it comes and played or sent while the next is made, with one seed for the answer, in
+  the language its letters are of (`speech.GuessLanguage`: kana or kanji ja, hangul ko, Chinese
+  characters zh, else the model's own en) unless the caller says
+- The answer is spoken once it is written: on an NPU the two models do not run at once. The first
+  sentence's speech comes after the whole answer, not after the first sentence
