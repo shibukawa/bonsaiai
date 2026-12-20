@@ -56,6 +56,8 @@ type AgentCmd struct {
 	Video   []string `type:"existingfile" placeholder:"FILE" help:"A video to send with the task as --frames pictures spread over it: MP4 or MOV of H.264, HEVC or AV1, or WebM of AV1, with a hardware decoder (a model that reads images). Its sound is not sent: --audio FILE sends it."`
 	Audio   []string `type:"existingfile" placeholder:"FILE" help:"A clip to send with the task: WAV, MP3, FLAC or Ogg Vorbis; Ogg Opus, WebM, M4A or AAC with the system's codecs (a model that reads audio: LFM3-Audio-2B, LFM3-Omni-2B)."`
 	agentFlags
+	// the tasks' last answers said (--speak, --speak-out)
+	chatcli.SpeakFlags
 }
 
 // agentFlags are the coding agent's model and how it works (agent, acp).
@@ -126,6 +128,11 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc, kctx *kong.
 		return err
 	}
 	defer rt.Close()
+	// the speech model that says each task's last answer (--speak, --speak-out)
+	if spoken, err = chatcli.OpenVoice(ctx, &c.LoadFlags, &c.SpeakFlags); err != nil {
+		return err
+	}
+	defer spoken.Close()
 	stop()
 
 	ed := console.NewEditor("agent")
@@ -362,6 +369,9 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 
 // runTask gives the agent one task, showing what it does: the answer and the calls on standard
 // output, the thinking and the tools' results dim, the statistics in gray on standard error.
+// spoken says the tasks' last answers (nil for none: chatcli.SpeakFlags).
+var spoken *chatcli.Voice
+
 func runTask(s *coding.Session, task string, media []text.Media) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -424,9 +434,14 @@ func runTask(s *coding.Session, task string, media []text.Media) error {
 				c.Prompt, c.Prompt-c.Reused, c.Prefill.Seconds(), c.Generated, float64(c.Generated)/max(c.Decode.Seconds(), 1e-9), looped)
 		},
 	}
-	_, err := s.RunMedia(ctx, task, media, ev)
+	last, err := s.RunMedia(ctx, task, media, ev)
 	if thought || answered {
 		fmt.Println()
+	}
+	if err == nil && spoken != nil && strings.TrimSpace(last) != "" {
+		if err := spoken.Say(ctx, last); err != nil {
+			return err
+		}
 	}
 	switch {
 	case errors.Is(err, context.Canceled):
