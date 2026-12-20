@@ -166,11 +166,11 @@ models:
     from: hf:LiquidAI/LFM3-1.7B@1da06bec6a819da10b54c67e5c90972b46d81871
     hub:
       bonsaiai/LFM3-1.7B:
-        amd-xdna2: c147545efa2d70fda603ff0fdb2549466402b229
+        amd-xdna2: b3dbb12d164b878c1f5392259d7114e373e6dc86
         apple: 90d8896313077809894390ca2ededa2b2a9aacd0
         qnn-v73: c147545efa2d70fda603ff0fdb2549466402b229
         qnn-v81: c147545efa2d70fda603ff0fdb2549466402b229
-        amd-xdna1: 67f4ba1d9eb4b50d32cf1d48d1460868ff7dbbde
+        amd-xdna1: a54e63cd54d8481f3f29bdf44f570d45a4e7db13
         ggml-hexagon: c53f92011687971a1f4a459a15e298145ea99ada
     exports:
       amd-xdna2:
@@ -223,7 +223,7 @@ models:
     from: hf:LiquidAI/LFM3-VL-2B@23387beda43c60310348e83e25f78f33c3140d3a
     hub:
       bonsaiai/LFM3-VL-2B:
-        amd-xdna2: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
+        amd-xdna2: e58e5c46d4fd04c3f22881d8d1b2dc527f05be47
         apple: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
         qnn-v73: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
         qnn-v81: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
@@ -265,7 +265,7 @@ models:
     from: hf:LiquidAI/LFM3-Audio-2B@2d6c1f99c129b3ef07a8d168bc0ff08e2bdb93f1
     hub:
       bonsaiai/LFM3-Audio-2B:
-        amd-xdna2: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
+        amd-xdna2: c0abe2e9299a76ca5dc9fc3677b8eadcf7a43997
         apple: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
         qnn-v73: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
         qnn-v81: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
@@ -306,7 +306,7 @@ models:
     from: hf:LiquidAI/LFM3-Omni-2B@21d75123f86c1f7ffb4bef1ea202710c4e7ebe67
     hub:
       bonsaiai/LFM3-Omni-2B:
-        amd-xdna2: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
+        amd-xdna2: 3bf17dc6a0d9a6e51ee424eac1f3ca8a2eaa3dae
         apple: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
         qnn-v73: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
         qnn-v81: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
