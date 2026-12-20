@@ -290,9 +290,9 @@ models:
     # AMD (2026-12-20, docs/design/amd-llm.md): one cache (--joined-kv), a context of 64512 here and 128000 from 16 GB;
     # 2719 MiB pinned at 64512 (Omni and LFM3-1.7B), the process's 0.4 GB added (and the towers' 0.8, where a model has them). Qualcomm, from 16 GB (every Snapdragon machine): a cache
     # of 128000 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both
-    # its own voice between its text (bonsaiai-chat --speak, the server's modalities audio): the depth decoder,
+    # on AMD's NPU, its own voice between its text (bonsaiai-chat --speak, the server's modalities audio): the depth decoder,
     # codec and tables of LFM3-Audio-2B-TTS's export, made ready at the first spoken answer (ai/text/engine speak.go)
-    settings: {speech: LFM3-Audio-2B-TTS}
+    settings: {speech: {amd: LFM3-Audio-2B-TTS}}
     memory: {amd: 3.5, apple: 2.6, intel: 2.6, qualcomm: 3.3}
     variants:
       16: {export: {amd-xdna2: LFM3-Audio-2B.amd-npu2-q4-c128000}, memory: {amd: 5.0, qualcomm: 5.5}, settings: {ggml-context: {qualcomm: "128000"}}}
@@ -336,9 +336,9 @@ models:
     # AMD (2026-12-20, docs/design/amd-llm.md): one cache (--joined-kv), a context of 64512 here and 128000 from 16 GB;
     # 2719 MiB pinned at 64512 (Omni and LFM3-1.7B), the process's 0.4 GB added (and the towers' 0.8, where a model has them). Qualcomm, from 16 GB (every Snapdragon machine): a cache
     # of 128000 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both
-    # its own voice between its text (bonsaiai-chat --speak, the server's modalities audio): the depth decoder,
+    # on AMD's NPU, its own voice between its text (bonsaiai-chat --speak, the server's modalities audio): the depth decoder,
     # codec and tables of LFM3-Omni-2B-TTS's export, made ready at the first spoken answer (ai/text/engine speak.go)
-    settings: {speech: LFM3-Omni-2B-TTS}
+    settings: {speech: {amd: LFM3-Omni-2B-TTS}}
     memory: {amd: 3.9, apple: 3.1, intel: 3.1, qualcomm: 3.8}
     variants:
       16: {export: {amd-xdna2: LFM3-Omni-2B.amd-npu2-q4-c128000}, memory: {amd: 5.4, qualcomm: 6.0}, settings: {ggml-context: {qualcomm: "128000"}}}

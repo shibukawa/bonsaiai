@@ -156,12 +156,12 @@ func TestCompileOnLoad(t *testing.T) {
 func TestSpecOfAMDVariants(t *testing.T) {
 	m := catalog.Model{Name: "x", AMDExport: []string{"lfm2moe", "--expert-places", "16"},
 		Variants: map[int]catalog.Variant{16: {AMDExport: []string{"lfm2moe"}}}}
-	small, big := spec(m.On(8)), spec(m.On(16))
+	small, big := spec(m.On(8), "amd-xdna2"), spec(m.On(16), "amd-xdna2")
 	if small == big {
 		t.Fatalf("the same spec on 8 and 16 GB: %q", small)
 	}
 	plain := catalog.Model{Name: "y", AMDExport: []string{"lfm3"}}
-	if s := spec(plain); s != "" {
+	if s := spec(plain, "amd-xdna2"); s != "" {
 		t.Errorf("a model without such variants: spec %q", s)
 	}
 }
@@ -175,17 +175,24 @@ func TestSpecOfAMDPins(t *testing.T) {
 		Pins:       map[string]map[string]catalog.Pin{"amd-xdna2": {"x-c64512": pin("a"), "x-c128000": pin("b")}},
 		RunExports: map[string]string{"amd-xdna2": "x-c64512"},
 		Variants:   map[int]catalog.Variant{16: {RunExports: map[string]string{"amd-xdna2": "x-c128000"}}}}
-	small, big := spec(m.On(8)), spec(m.On(16))
+	small, big := spec(m.On(8), "amd-xdna2"), spec(m.On(16), "amd-xdna2")
 	if small == big || !strings.Contains(small, "x-c64512") || !strings.Contains(big, "x-c128000") {
 		t.Errorf("on 8 GB %q, on 16 GB %q", small, big)
 	}
 	one := catalog.Model{Name: "y", Pins: map[string]map[string]catalog.Pin{"amd-xdna2": {"y": pin("a")}}}
 	again := catalog.Model{Name: "y", Pins: map[string]map[string]catalog.Pin{"amd-xdna2": {"y": pin("c")}}}
-	if spec(one) == spec(again) {
-		t.Errorf("another pin of its only export, the same spec %q", spec(one))
+	if spec(one, "amd-xdna2") == spec(again, "amd-xdna2") {
+		t.Errorf("another pin of its only export, the same spec %q", spec(one, "amd-xdna2"))
 	}
 	coreai := catalog.Model{Name: "z", Pins: map[string]map[string]catalog.Pin{"coreai": {"z.coreai": pin("a")}}}
-	if s := spec(coreai); s != "" {
+	if s := spec(coreai, "amd-xdna2"); s != "" {
 		t.Errorf("Core AI's pins: spec %q", s)
+	}
+	// the Neural Engine's record of a model pinned for AMD's NPU: a new AMD pin changes nothing it runs
+	if a, b := spec(one, "coreai"), spec(again, "coreai"); a != "" || b != "" {
+		t.Errorf("AMD's pins in Core AI's spec: %q, %q", a, b)
+	}
+	if s := spec(m.On(16), "coreai"); s != "" {
+		t.Errorf("AMD's variant export in Core AI's spec: %q", s)
 	}
 }

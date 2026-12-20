@@ -919,7 +919,7 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 				return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, notInSources(err))
 			}
 			r.learnParts(pctx)
-			rec = &record{Model: it.Model, Role: it.Role, Run: it.model.Run, Spec: spec(it.model), MemoryGB: it.MemoryGB, Files: files,
+			rec = &record{Model: it.Model, Role: it.Role, Run: it.model.Run, Spec: spec(it.model, targetKey(p.npu)), MemoryGB: it.MemoryGB, Files: files,
 				Prepared: time.Now().UTC().Truncate(time.Second), Revision: it.req.role.Revision}
 			// written before the load, so that a compile cut off does not download again
 			if err := p.store.put(ctx, it.req.key(), p.npu, rec); err != nil {

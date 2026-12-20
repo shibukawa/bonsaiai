@@ -280,7 +280,7 @@ func (s Store) find(key string, npu airole.NPU, want catalog.Model, revision int
 			}
 			continue
 		}
-		if r.Model != want.Name || r.Run != want.Run || r.Spec != spec(want) {
+		if r.Model != want.Name || r.Run != want.Run || r.Spec != spec(want, target) {
 			stale = r.Model
 			continue
 		}
@@ -314,7 +314,7 @@ func (s Store) find(key string, npu airole.NPU, want catalog.Model, revision int
 		}
 		for _, other := range slices.Sorted(maps.Keys(m.Targets[target])) {
 			r := m.Targets[target][other]
-			if r.Role != role || r.Model != want.Name || r.Run != want.Run || r.Spec != spec(want) || r.Revision < revision {
+			if r.Role != role || r.Model != want.Name || r.Run != want.Run || r.Spec != spec(want, target) || r.Revision < revision {
 				continue
 			}
 			r = r.clone()
@@ -362,7 +362,7 @@ func (r *record) usable(usable func(airole.Files) error) error {
 func compiledAs(m *manifest, target, key string, want catalog.Model, r *record) {
 	role, _, _ := strings.Cut(key, ":")
 	for other, o := range m.Targets[target] {
-		if other == key || o.Role != role || o.Model != want.Name || o.Run != want.Run || o.Spec != spec(want) || o.Revision < r.Revision {
+		if other == key || o.Role != role || o.Model != want.Name || o.Run != want.Run || o.Spec != spec(want, target) || o.Revision < r.Revision {
 			continue
 		}
 		if at := o.CompiledBy[processName()]; !at.IsZero() {

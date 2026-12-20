@@ -172,9 +172,13 @@ func definitions(defs []Definition) ([]modelstore.Definitions, error) {
 	return out, nil
 }
 
-// spec is what makes two preparations of a model differ beyond its name and its run (record.Run):
-// its device, settings and programs, and the export of AMD's NPU where the machine's memory picks it.
-func spec(m catalog.Model) string {
+// spec is what makes two preparations of a model for target (targetKey) differ beyond its name and
+// its run (record.Run): its device, settings and programs, and for AMD's NPU the export the
+// machine's memory picks and its pin. AMD's exports are not in the spec of another target's
+// record: a new pin for AMD's NPU (LFM3-Omni-2B's v8, 2026-12-20) changes nothing the Neural
+// Engine runs, and would have every Mac prepare the model again.
+func spec(m catalog.Model, target string) string {
+	amd := strings.HasPrefix(target, "amd-")
 	var parts []string
 	for _, v := range slices.Sorted(maps.Keys(m.Device)) {
 		parts = append(parts, "device."+v+"="+m.Device[v])
@@ -189,7 +193,7 @@ func spec(m catalog.Model) string {
 	// experts in places below 16 or 24 GB): what is prepared on a machine of one memory is not
 	// that of another
 	for _, v := range m.Variants {
-		if v.AMDExport != nil {
+		if amd && v.AMDExport != nil {
 			parts = append(parts, "amd.export="+strings.Join(m.AMDExport, " "))
 			break
 		}
@@ -199,7 +203,7 @@ func spec(m catalog.Model) string {
 	// before the pin or the export changed (LFM3's 12288 for its 64512, 2026-12-20) would run the
 	// old one, which no reader of AMD's NPU then fetches again
 	for _, t := range slices.Sorted(maps.Keys(m.Pins)) {
-		if !strings.HasPrefix(t, "amd-") {
+		if !amd || !strings.HasPrefix(t, "amd-") {
 			continue
 		}
 		name := m.RunExports[t]

@@ -60,17 +60,18 @@ func OpenVoice(ctx context.Context, lf *LoadFlags, f *SpeakFlags, speaks bool) (
 	if err != nil {
 		return nil, err
 	}
-	u := speech.Speak(cmp.Or(f.Speech, "speech"))
+	name := cmp.Or(f.Speech, "speech")
+	u := speech.Speak(name)
 	app := ai.NewApp(Name, u)
 	app.Store = st
 	rt, err := OpenAfter(ctx, app, nil, nil, Options(lf, nil, "speech")...)
 	if err != nil {
-		return nil, fmt.Errorf("the speech model %s: %w", f.Speech, err)
+		return nil, fmt.Errorf("the speech model %s: %w", name, err)
 	}
 	sp, err := u.Get(ctx, rt)
 	if err != nil {
 		rt.Close()
-		return nil, fmt.Errorf("the speech model %s: %w", f.Speech, err)
+		return nil, fmt.Errorf("the speech model %s: %w", name, err)
 	}
 	console.Notef("[the answers are said by %s]\n", sp.Model())
 	return &Voice{flags: f, rt: rt, sp: sp}, nil

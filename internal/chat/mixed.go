@@ -241,15 +241,17 @@ func (e *Engine) stepRow(rs rowSession, row []float32) ([]float32, error) {
 func (e *Engine) LogWriter() io.Writer { return e.log }
 
 // textOnly are the tokens a text answer of a model that speaks never picks: the markers that
-// open speech (<|mixed_start|>, <|audio_start|>) and the placeholders that stand for rows (the
-// model cards' suppress_mixed and suppress_audio_out); nil for another model. Asked for text, LFM3-Omni
-// answered a clip with <|mixed_start|> and tags in place of its transcription.
+// open speech (<|mixed_start|>, <|audio_start|>), the end of a block of text between speech
+// (<|text_end|>) and the placeholders that stand for rows (the model cards' suppress_mixed and
+// suppress_audio_out); nil for another model. Asked for text, LFM3-Omni answered a clip with
+// <|mixed_start|> and tags in place of its transcription; with the voice chat's system prompt, it
+// began with <|text_end|> and went on repeating itself.
 func (e *Engine) textOnly() []int32 {
 	mt, ok := e.MixedTokens()
 	if !ok {
 		return nil
 	}
-	out := append([]int32{mt.Start}, mt.Never...)
+	out := append([]int32{mt.Start, mt.TextEnd}, mt.Never...)
 	if ids := e.Tok.Encode("<|audio_start|>"); len(ids) == 1 {
 		out = append(out, ids[0])
 	}
