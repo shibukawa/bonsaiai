@@ -22,6 +22,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // ironSession is the sequence of a model IRON compiled for AMD's NPU (internal/llm/iron). The
@@ -319,6 +320,52 @@ func (s *ironSession) StepTokens(toks []int32) ([]float32, error) {
 	}
 	s.pos += len(toks)
 	s.mtpStart, s.mtpN = s.pos-1, 1 // a decode step's row, or a prompt chunk's last
+	return logits, nil
+}
+
+// HiddenBuffer is the state of an export whose head writes its final norm's output, the last
+// row's of each call (tools/amd/iron_lfm3.py --speech-hidden): LFM3-Audio's and LFM3-Omni's,
+// whose depth decoder reads it for their speech.
+const HiddenBuffer = "bonsaiai_hidden"
+
+// Hidden is the final hidden state the last call left (HiddenBuffer), nil when the export writes
+// none. Every version writes it at the same place of the scratch: the decode step's is read.
+func (s *ironSession) Hidden() []float32 {
+	p, ok := s.m.Buffers("decode")[HiddenBuffer]
+	if !ok {
+		return nil
+	}
+	b, _, err := s.m.Buffer("decode", HiddenBuffer)
+	if err != nil || len(b) < int(p.Bytes) {
+		return nil
+	}
+	h := make([]float32, p.Bytes/2)
+	vecops.BF16ToF32(h, b[:p.Bytes])
+	return h
+}
+
+// StepRow runs the decode step on a row of the model's width in place of a token's embedding
+// (iron.Model.StepRow: an export with the embeddings on the host): the speech's frame fed back.
+func (s *ironSession) StepRow(row []float32) ([]float32, error) {
+	if s.pos+1 > s.Cache() {
+		return nil, fmt.Errorf("%w: a row past %d, the cache holds %d", ErrContext, s.pos, s.Cache())
+	}
+	b := make([]byte, 2*len(row))
+	for i, x := range row {
+		// bf16 to the nearest even (a NaN stays one)
+		bits := math.Float32bits(x)
+		h := uint16((bits + 0x7fff + (bits>>16)&1) >> 16)
+		if bits&0x7fffffff > 0x7f800000 {
+			h = uint16(bits>>16) | 0x40
+		}
+		b[2*i], b[2*i+1] = byte(h), byte(h>>8)
+	}
+	logits, err := s.m.StepRow(context.Background(), b, s.pos)
+	if err != nil {
+		return nil, err
+	}
+	s.pos++
+	s.mtpStart, s.mtpN = s.pos-1, 1
 	return logits, nil
 }
 

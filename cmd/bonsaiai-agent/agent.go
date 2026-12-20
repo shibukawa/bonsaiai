@@ -129,7 +129,7 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc, kctx *kong.
 	}
 	defer rt.Close()
 	// the speech model that says each task's last answer (--speak, --speak-out)
-	if spoken, err = chatcli.OpenVoice(ctx, &c.LoadFlags, &c.SpeakFlags); err != nil {
+	if spoken, err = chatcli.OpenVoice(ctx, &c.LoadFlags, &c.SpeakFlags, false); err != nil {
 		return err
 	}
 	defer spoken.Close()

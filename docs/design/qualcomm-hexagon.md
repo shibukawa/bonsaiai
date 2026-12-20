@@ -156,6 +156,9 @@ Measured on a Snapdragon X2 Plus of 31.6 GB (v81, GenieX b13041), 2026-12-17, wi
 
   The engine's process alone, or other processes alone, did not end it. Neither did the engine's code run in one process (`BONSAIAI_DAEMON=off`), a new process group, or output through a pipe. Since 2026-12-17, `Enumerate` finds the devices once and closes the backend unless a device or a graph holds it (`BONSAIAI_DEV=qnn.enumfree=off` keeps it, as before); a device's `Open` makes it again. bonsaiaid's engine then loaded 131072 three times out of three and read 126161 tokens.
 - **What may still end it:** a QNN model running in the engine beside gpt-oss-20b, while QNN models run in two other processes. That is the row above that ended it. 98304 loaded in the engine with QNN's backends held in it and in two other processes.
+- **LFM3-Omni-2B's cache is 98304 positions** (2026-12-20, an X2 Plus of 32 GB; 128000 before): an engine holding it beside the speech model (LFM3-Audio-2B-TTS) lost its DSP session at the first chat answer at 128000 (`dspqueue_read` 0xd; bonsaiai-server `-m LFM3-Omni-2B,LFM3-Audio-2B-TTS`, 3 of 3 on main too).
+  - Omni alone runs at 128000. Beside the speech model 65536, 81920, 98304 and 114688 ran. LFM3-Audio-2B and LFM3-VL-2B, with one encoder each, ran beside it at 128000. Omni's two QNN encoders are the likely reason the room runs out (the use was not measured).
+  - At 98304 the server's spoken answers ran (with a picture, a clip and a prompt of 58507 tokens too), and so did 8 rounds of loading LFM3-Audio-2B and Omni in turn with speech (at 128000 the engine ended once or twice in 4 rounds, `0xc00000aa` or `0xc0000409`).
 - **The system's commit charge over the rest** (the model and a prompt read):
 
   | cache | a row a position | rings |

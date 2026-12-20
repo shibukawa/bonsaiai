@@ -1066,6 +1066,8 @@ type Stats struct {
 	// Drafted and Accepted count the tokens guessed ahead (speculative decoding) and those the
 	// model confirmed; Calls the runs of the model while generating.
 	Drafted, Accepted, Calls int
+	// Frames are the speech frames of a spoken answer (GenerateMixed).
+	Frames int
 	// Cache is the length of the cache the generation ended on (the tier, Config.Tiers).
 	Cache           int
 	Prefill, Decode time.Duration
@@ -1192,8 +1194,12 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 	// pick changes the logits it is given: a copy, in one array for the whole answer (a clone a
 	// token was 1 MB of garbage a token for 248320 logits, more time than the pick)
 	var mine []float32
+	// a text answer of a model that speaks opens no speech (textOnly): as the model cards'
+	// suppress_mixed and suppress_audio_out
+	ban := e.textOnly()
 	own := func(l []float32) []float32 {
 		mine = append(mine[:0], l...)
+		banned(mine, ban)
 		return mine
 	}
 	// Reusable prefix buffer for drafters (avoids cloning the full prompt history every token).
@@ -1298,6 +1304,9 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 				if len(l) == 0 {
 					empty = true
 					return i + 1
+				}
+				if len(ban) > 0 {
+					l = own(l)
 				}
 				picked = r.pick(l, seen, rng)
 				if i == len(drafts) || picked != drafts[i] {

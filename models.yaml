@@ -265,7 +265,7 @@ models:
     from: hf:LiquidAI/LFM3-Audio-2B@2d6c1f99c129b3ef07a8d168bc0ff08e2bdb93f1
     hub:
       bonsaiai/LFM3-Audio-2B:
-        amd-xdna2: c0abe2e9299a76ca5dc9fc3677b8eadcf7a43997
+        amd-xdna2: fa687dc785536060e5f88c9fb4e0c89e4711134c
         apple: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
         qnn-v73: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
         qnn-v81: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
@@ -276,8 +276,8 @@ models:
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:8ad883368dfc369da6cfec980c01986204c6184124b4aa112a0908f31211fc44
         chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:8ad883368dfc369da6cfec980c01986204c6184124b4aa112a0908f31211fc44
       amd-xdna2:
-        LFM3-Audio-2B.amd-npu2-q4-c128000: v7 sha256:d9c7b7cf3d9cc3cfdf4e4f9880b01a905b0e01d70677ac10fabe8c897749c5cd
-        LFM3-Audio-2B.amd-npu2-q4-c64512: v7 sha256:a606c2134f9e9cc0a98c4b11724a8ddd2468e4587e697800c64ff961588b78af
+        LFM3-Audio-2B.amd-npu2-q4-c128000: v8 sha256:10aaa1fa48b6cfd4785f3247681a52645769b79d06c0020fdae9cc0748e0ede5
+        LFM3-Audio-2B.amd-npu2-q4-c64512: v8 sha256:285e8a2c985e7d2fd540c0e420f89002b45e539c733928d205fb851712176c87
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Audio-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.18 GiB on the Neural Engine and the process's
     # 0.21 GiB answering about a clip (2.6 GB); 2.05 + 0.23 GiB (2.4 GB) with text alone
@@ -290,6 +290,10 @@ models:
     # AMD (2026-12-20, docs/design/amd-llm.md): one cache (--joined-kv), a context of 64512 here and 128000 from 16 GB;
     # 2719 MiB pinned at 64512 (Omni and LFM3-1.7B), the process's 0.4 GB added (and the towers' 0.8, where a model has them). Qualcomm, from 16 GB (every Snapdragon machine): a cache
     # of 128000 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both
+    # on AMD's NPU, its own voice between its text (bonsaiai-chat --speak, the server's modalities audio): the depth decoder,
+    # codec and tables of LFM3-Audio-2B-TTS's export, made ready at the first spoken answer (ai/text/engine speak.go)
+    # one value, not one by vendor: a vendor's would have chat's init ask which NPU is here (TestBuiltinAsksNoVendor)
+    settings: {speech: LFM3-Audio-2B-TTS}
     memory: {amd: 3.5, apple: 2.6, intel: 2.6, qualcomm: 3.3}
     variants:
       16: {export: {amd-xdna2: LFM3-Audio-2B.amd-npu2-q4-c128000}, memory: {amd: 5.0, qualcomm: 5.5}, settings: {ggml-context: {qualcomm: "128000"}}}
@@ -306,7 +310,7 @@ models:
     from: hf:LiquidAI/LFM3-Omni-2B@21d75123f86c1f7ffb4bef1ea202710c4e7ebe67
     hub:
       bonsaiai/LFM3-Omni-2B:
-        amd-xdna2: 3bf17dc6a0d9a6e51ee424eac1f3ca8a2eaa3dae
+        amd-xdna2: 22b90b5f107ed0b8461a0565152cbdc4b34cc5dd
         apple: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
         qnn-v73: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
         qnn-v81: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
@@ -318,8 +322,8 @@ models:
         chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:ff595e2b600fe87f2d0e3b1bbf952a7bf33a7b6cd215c05b67dad7b84e2243d3
         vision: lfm3-vision-r1-512x512.coreai/v5 sha256:5f13771a5a3b324ef590ddd0f4f797a9566557492c60cc2d96564e2a4bcdbbfe
       amd-xdna2:
-        LFM3-Omni-2B.amd-npu2-q4-c128000: v7 sha256:70759f1a34c4d6e991d7aea161dfe688a485ed6719ae84bec14de3dcd54490cb
-        LFM3-Omni-2B.amd-npu2-q4-c64512: v7 sha256:2bb07413488ef68b45c31ff1f39a0ed9a6776c33bfac105c24f5da8c8b52d34d
+        LFM3-Omni-2B.amd-npu2-q4-c128000: v8 sha256:e3cd5c757ca473bb08fc160e1605dd703a7505da09120b997076fd4f6ee389a0
+        LFM3-Omni-2B.amd-npu2-q4-c64512: v8 sha256:63d6b010f3a85a5c159b97afe1ec821392983db180b7d5035b6321c85db1a47c
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.63 GiB on the Neural Engine and the process's
     # 0.25 GiB with a picture and a clip; 2.40 + 0.23 GiB (2.8 GB) with text alone, both
@@ -332,10 +336,16 @@ models:
     machine: 8
     # AMD (2026-12-20, docs/design/amd-llm.md): one cache (--joined-kv), a context of 64512 here and 128000 from 16 GB;
     # 2719 MiB pinned at 64512 (Omni and LFM3-1.7B), the process's 0.4 GB added (and the towers' 0.8, where a model has them). Qualcomm, from 16 GB (every Snapdragon machine): a cache
-    # of 128000 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both
+    # of 98304 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both. Not
+    # 128000: with its two QNN encoders and LFM3-Audio-2B-TTS beside it the DSP's session ended at the
+    # first answer (dspqueue_read 0xd; 114688 ran, docs/design/qualcomm-hexagon.md)
+    # on AMD's NPU, its own voice between its text (bonsaiai-chat --speak, the server's modalities audio): the depth decoder,
+    # codec and tables of LFM3-Omni-2B-TTS's export, made ready at the first spoken answer (ai/text/engine speak.go)
+    # one value, not one by vendor: a vendor's would have chat's init ask which NPU is here (TestBuiltinAsksNoVendor)
+    settings: {speech: LFM3-Omni-2B-TTS}
     memory: {amd: 3.9, apple: 3.1, intel: 3.1, qualcomm: 3.8}
     variants:
-      16: {export: {amd-xdna2: LFM3-Omni-2B.amd-npu2-q4-c128000}, memory: {amd: 5.4, qualcomm: 6.0}, settings: {ggml-context: {qualcomm: "128000"}}}
+      16: {export: {amd-xdna2: LFM3-Omni-2B.amd-npu2-q4-c128000}, memory: {amd: 5.4, qualcomm: 5.3}, settings: {ggml-context: {qualcomm: "98304"}}}
     export: {amd-xdna2: LFM3-Omni-2B.amd-npu2-q4-c64512}
     # bytes: Qualcomm's the ggml-hexagon package (1.49 GB) and the QNN package its encoders come from
     # (4.59 GB, held whole)
@@ -998,6 +1008,32 @@ models:
     # AMD: the export for the NPU unpacked (as Hugging Face holds it; packed in the sources)
     bytes: {amd: 3.20e9, apple: 2.67e9, qualcomm: 5.48e9}
     about: "LFM3-Audio-2B speaking a text (24 kHz WAV): its text model in 8 bit tables, the depthformer and the codec decoder in fp16; shares LFM3-Audio-2B's download"
+  LFM3-Omni-2B-TTS:
+    family: lfm3-omni-tts
+    tag: 2b
+    kind: speech
+    from: hf:LiquidAI/LFM3-Omni-2B@21d75123f86c1f7ffb4bef1ea202710c4e7ebe67
+    hub:
+      bonsaiai/LFM3-Omni-2B-TTS:
+        amd-xdna2: caa66a3e1476b959e033de808786ef937ac8073b
+    exports:
+      amd-xdna2:
+        lfm3-omni-2b-tts.amd-npu2: v1 sha256:aa61f4816f4eff8223f4c18b62bd57d235ef94dbe1bfb17db74c8378198b4c51
+    license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
+    # pinned for the export for AMD's NPU (tools/amd/iron_lfm3speech.py, a key of the sources). Not
+    # tokenizer.json: a pin of it would be in the key of the repository's tokenizer (chat.tokbinModel),
+    # which LFM3-Omni-2B reads too, and change it from the one Hugging Face holds for it
+    sha256:
+      config.json: 17e3792551ef56b37e85bbd1e6e968f70dc5b4b14c96f1339d0be85e0ba46875
+      generation_config.json: 5f069cac2df137d9ac81bdd7aee88d48052a3897f9761cc9ba2f357f93405b85
+      audio_tokenizer/config.json: 04d24ad70085288c0c10a8788e470fabd0a786c27b772bfd90ea1cde1cf3ac6d
+      model.safetensors: 76c0ec2c3e27832fb19f886d5eb0afe37f03c5c32c4a796a7ce08cef119d2763
+      audio_tokenizer/model.safetensors: 45984a872fdcf0b94cd0ec68822bbf26f0c6fcb580cfaba0f7fa3ee60355137f
+    machine: 8
+    # estimates: LFM3-Audio-2B-TTS's, whose text model, depth decoder and codec are of the same sizes
+    memory: {amd: 2.9}
+    bytes: {amd: 3.30e9}
+    about: "LFM3-Omni-2B speaking a text (24 kHz WAV) on AMD's NPU; its depth decoder, codec and tables are also LFM3-Omni-2B's own speech in a chat"
   supertonic-3:
     family: supertonic
     tag: "3"

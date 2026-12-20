@@ -63,9 +63,16 @@ QUANT: dict[str, str] = {}
 # One cache for the decode step and the prompt chunks (--joined-kv, install_q4's joined): the LFM3
 # chat models' recipes. Off, as d1's: their keys and values, and the decode step's kv beside them
 JOINED = [False]
+# The final norm's output (the hidden state LFM3-Audio's and LFM3-Omni's depth decoder reads, for
+# their speech) written to the state bonsaiai_hidden (1, hidden) by the head of each call, a decode
+# step's and a prompt chunk's last row (--speech-hidden, install_q4's speech; iron_lfm3tts's
+# HIDDEN): the chat models that speak. Off: no state, the exports as before
+SPEECH = [False]
+HIDDEN = "bonsaiai_hidden"
 
 
-def install_q4(mlp: str = "q4", attn: str = "q8", conv: str = "q8", head: str = "q4", joined: bool = False) -> None:
+def install_q4(mlp: str = "q4", attn: str = "q8", conv: str = "q8", head: str = "q4", joined: bool = False,
+               speech: bool = False) -> None:
     """Build LFM3 (and the LFM3-VL, Audio and Omni text models) with its projections in these
     formats ("q4", "q8" or "bf16"), F.linear running iron_q4's on them."""
     import iron_hostple
@@ -86,6 +93,7 @@ def install_q4(mlp: str = "q4", attn: str = "q8", conv: str = "q8", head: str = 
 
         iron_joinedkv.install_cuts()
         JOINED[0] = True
+    SPEECH[0] = speech
 
 
 @dataclasses.dataclass(frozen=True)
@@ -389,6 +397,7 @@ class Lfm3(CausalLM):
             rope_scaling=lambda f: np.where(np.arange(f.size) < turned, f, 0),
         )
         rope = Rope(full)
+        self.hidden = iron.state((1, c.hidden_size), bfloat16, name=HIDDEN) if SPEECH[0] else None
         for i, layer in enumerate(self.layers):
             if c.kind(i) == "full_attention":
                 layer.rope = rope
@@ -414,10 +423,19 @@ class Lfm3(CausalLM):
         x, self._pend = w.fused_body(x, pend, call)
         return x
 
+    def keep_hidden(self, xn):
+        """Write the last row of the final norm's output to bonsaiai_hidden (SPEECH)."""
+        if self.hidden is not None:
+            self.hidden[0:1] = xn[xn.shape[0] - 1 :] if xn.shape[0] > 1 else xn
+
     def head(self, x):
         pend, self._pend = getattr(self, "_pend", None), None
         if pend is None:
-            return super().head(x)
+            if self.hidden is None:
+                return super().head(x)
+            xn = self.model.norm(x)
+            self.keep_hidden(xn)
+            return self.lm_head(xn)
         import iron_q4
         import iron_sandwich
 
@@ -425,9 +443,11 @@ class Lfm3(CausalLM):
         norm = self.model.norm
         if id(self.lm_head.weight) in iron_q4._Q4:
             # the last layer's sandwich, its next norm the final norm, made in the head's GEMV
-            logits, _, _ = iron_q4.sandwich_linear(h, x, wpost, norm.weight, norm.eps, self.lm_head.weight)
+            logits, _, xn = iron_q4.sandwich_linear(h, x, wpost, norm.weight, norm.eps, self.lm_head.weight)
+            self.keep_hidden(xn)
             return logits.reshape(1, logits.shape[-1])
         _, xn = iron_sandwich.sandwich_add(h, x, wpost, norm.weight, norm.eps)
+        self.keep_hidden(xn)
         return self.lm_head(xn)
 
     def _resident_eligible(self) -> bool:
@@ -657,6 +677,14 @@ class Lfm3(CausalLM):
                 h_cur = d_outs[12]
             wpost_prev = layer.post_feedforward_layernorm.weight
         last = layers[-1]
+        if self.hidden is not None and rows == 1:
+            # the final norm's output, which the step's head makes inside it (PH_H): made again
+            # beside it for the speech's depth decoder (SPEECH), from the same pending row
+            import iron_sandwich
+
+            _, xn = iron_sandwich.sandwich_add(h_cur.reshape(1, ll.H), r_cur.reshape(1, ll.H), wpost_prev,
+                                               self.model.norm.weight, c.eps)
+            self.keep_hidden(xn)
         crs_head = crs_dummy if rows == 1 else conv0.conv.conv.rows_state.reshape((rows - 1) * csz)
         yh = Step.step(
             conv0.conv.in_x,
@@ -812,6 +840,9 @@ def q4_arguments(ap) -> None:
                     help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
     ap.add_argument("--conv", choices=("q8", "q4", "bf16"), default="q8",
                     help="with --q4, the short convolutions' projections (in_proj, out_proj)")
+    ap.add_argument("--speech-hidden", action="store_true",
+                    help="with --q4, the final norm's output of each call's last row in the state bonsaiai_hidden "
+                         "(LFM3-Audio's and LFM3-Omni's speech: their depth decoder reads it)")
     ap.add_argument("--joined-kv", action="store_true",
                     help="with --q4, one cache for the decode step and the prompt chunks (iron_joinedkv): "
                          "the prompt's attention reads the decode step's kv, with no keys and values beside it")

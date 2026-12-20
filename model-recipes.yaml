@@ -576,15 +576,17 @@ models:
       # 7: one cache, the decode step's kv, for the prompt chunks too (--joined-kv, tools/amd/iron_joinedkv.py), and
       # a context of 64512 (8 GB) or 128000 (16 GB), the decode step reading larger chunks of it
       # (iron_lfm3_layer.kv_chunk); the export's name has the context (-c64512, -c128000), 2026-12-20
-      version: 7
+      # 8: the final norm's output in the state bonsaiai_hidden (--speech-hidden, iron_lfm3.SPEECH), which
+      # the depth decoder of the model's own speech reads (chat answers in text and speech), 2026-12-20
+      version: 8
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [iron_lfm3audio:Lfm3Audio, "{in}", "{out}", --max-seq-len, "64512", --q4, --joined-kv]
+      args: [iron_lfm3audio:Lfm3Audio, "{in}", "{out}", --max-seq-len, "64512", --q4, --joined-kv, --speech-hidden]
       variants:
-        16: [iron_lfm3audio:Lfm3Audio, "{in}", "{out}", --max-seq-len, "128000", --q4, --joined-kv]
+        16: [iron_lfm3audio:Lfm3Audio, "{in}", "{out}", --max-seq-len, "128000", --q4, --joined-kv, --speech-hidden]
       extra: *lm-extra
     intel:
       convert: {format: int8}
@@ -633,15 +635,17 @@ models:
       # 7: one cache, the decode step's kv, for the prompt chunks too (--joined-kv, tools/amd/iron_joinedkv.py), and
       # a context of 64512 (8 GB) or 128000 (16 GB), the decode step reading larger chunks of it
       # (iron_lfm3_layer.kv_chunk); the export's name has the context (-c64512, -c128000), 2026-12-20
-      version: 7
+      # 8: the final norm's output in the state bonsaiai_hidden (--speech-hidden, iron_lfm3.SPEECH), which
+      # the depth decoder of the model's own speech reads (chat answers in text and speech), 2026-12-20
+      version: 8
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [iron_lfm3omni:Lfm3Omni, "{in}", "{out}", --max-seq-len, "64512", --q4, --joined-kv]
+      args: [iron_lfm3omni:Lfm3Omni, "{in}", "{out}", --max-seq-len, "64512", --q4, --joined-kv, --speech-hidden]
       variants:
-        16: [iron_lfm3omni:Lfm3Omni, "{in}", "{out}", --max-seq-len, "128000", --q4, --joined-kv]
+        16: [iron_lfm3omni:Lfm3Omni, "{in}", "{out}", --max-seq-len, "128000", --q4, --joined-kv, --speech-hidden]
       extra: *lm-extra
     intel:
       convert: {format: int8}
@@ -1259,7 +1263,7 @@ models:
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go", "!internal/speech/ggml.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go", "!internal/speech/ggml.go", "!internal/speech/voice.go"]
     amd:
       # 3: text/ without the text model's copy of the tokenizer and the chat's format
       version: 5
@@ -1271,6 +1275,28 @@ models:
       args: ["{in}", "{out}"]
     intel:
       convert: {<<: *lfm3tts-parts, format: int8}
+  LFM3-Omni-2B-TTS:
+    qualcomm:
+      # LFM3-Audio-2B-TTS's integer path; no version: its packages are not shared yet (v0-HASH), not tried
+      convert: *lfm3tts-parts
+    intel:
+      convert: {<<: *lfm3tts-parts, format: int8}
+    apple:
+      # LFM3-Audio-2B-TTS's programs and formats (internal/speech reads LFM3-Omni's layout: lfm3gen.ParseDepth);
+      # not tried on a Mac yet (2026-12-20)
+      convert: {<<: *lfm3tts-parts, format: lut8, quant: kmeans-minmax}
+      version: 5
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go", "!internal/speech/ggml.go", "!internal/speech/voice.go"]
+    amd:
+      # 1: LFM3-Omni-2B's speech on AMD's NPU as LFM3-Audio-2B-TTS's (tools/amd/iron_lfm3speech.py, its
+      # depth decoder under model.depth_decoder and its text model iron_lfm3tts.Lfm3OmniTts; the depthformer
+      # for the CPU beside the graphs, speech.DepthCPU). LFM3-Omni-2B's chat reads its depth decoder,
+      # codec and tables for its own speech (2026-12-20)
+      version: 1
+      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
+      finish: [{tokenizer: [tokenizer.json]}]
+      script: iron_lfm3speech.py
+      args: ["{in}", "{out}"]
   supertonic-3:
     apple:
       # the programs' weights in fp16 (Core ML's packages; moved from internal/supertonic, 2026-12-03)

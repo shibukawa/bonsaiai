@@ -1,6 +1,7 @@
 package chatcli
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -21,46 +22,56 @@ import (
 
 // SpeakFlags say the answers aloud: a speech model (speech.Speak: Supertonic 3, LFM3-Audio-2B-TTS)
 // speaks each answer once it is written, sentence by sentence, its Markdown left out
-// (speech.SpokenText), in the language its letters are of (speech.GuessLanguage).
+// (speech.SpokenText), in the language its letters are of (speech.GuessLanguage); a chat model
+// that speaks in its own voice (text.Chatter.Speaks: LFM3-Audio-2B, LFM3-Omni-2B on AMD's NPU)
+// says it itself while it writes it, when --speech names no speech model.
 type SpeakFlags struct {
 	Speak    bool   `group:"Speech" help:"Say each answer through the speakers once it is written (Ctrl-C stops it)."`
 	SpeakOut string `group:"Speech" type:"path" placeholder:"FILE" help:"Write the answer's speech to FILE, in the format of its extension (.wav, .mp3, .flac, .ogg, .aac, .m4a; in a conversation, each answer's in turn)."`
-	Speech   string `group:"Speech" default:"speech" placeholder:"NAME" help:"The speech model that says the answers (--speak, --speak-out): a name, a use or a family (speech: Supertonic 3 below 16 GB, LFM3-Audio-2B-TTS from there)."`
+	Speech   string `group:"Speech" placeholder:"NAME" help:"The speech model that says the answers (--speak, --speak-out): a name, a use or a family (speech: Supertonic 3 below 16 GB, LFM3-Audio-2B-TTS from there). Default: the chat model's own voice when it has one (LFM3-Audio-2B, LFM3-Omni-2B on AMD's NPU: said while it is written), else speech."`
 	Voice    string `group:"Speech" enum:"female,male" default:"female" help:"The voice: female or male."`
 }
 
 // On reports whether the answers are spoken.
 func (f *SpeakFlags) On() bool { return f.Speak || f.SpeakOut != "" }
 
-// Voice is a speech model loaded, what says the answers.
+// Voice is a speech model loaded, what says the answers; or, own, the chat model's own voice
+// (no speech model: Play and Done take its speech).
 type Voice struct {
 	flags  *SpeakFlags
+	own    bool
 	rt     *ai.Runtime
 	sp     *speech.Speaker
 	player *player // nil until the first answer played (--speak)
 }
 
 // OpenVoice loads the speech model of the flags, from the store of lf (nil when the answers are
-// not spoken). The caller closes it.
-func OpenVoice(ctx context.Context, lf *LoadFlags, f *SpeakFlags) (*Voice, error) {
+// not spoken); with speaks (the chat model speaks in its own voice) and no --speech, none: the
+// model's own voice. The caller closes it.
+func OpenVoice(ctx context.Context, lf *LoadFlags, f *SpeakFlags, speaks bool) (*Voice, error) {
 	if !f.On() {
 		return nil, nil
+	}
+	if speaks && f.Speech == "" {
+		console.Notef("[the answers are said in the model's own voice]\n")
+		return &Voice{flags: f, own: true}, nil
 	}
 	st, _, err := lf.Prepare(ctx)
 	if err != nil {
 		return nil, err
 	}
-	u := speech.Speak(f.Speech)
+	name := cmp.Or(f.Speech, "speech")
+	u := speech.Speak(name)
 	app := ai.NewApp(Name, u)
 	app.Store = st
 	rt, err := OpenAfter(ctx, app, nil, nil, Options(lf, nil, "speech")...)
 	if err != nil {
-		return nil, fmt.Errorf("the speech model %s: %w", f.Speech, err)
+		return nil, fmt.Errorf("the speech model %s: %w", name, err)
 	}
 	sp, err := u.Get(ctx, rt)
 	if err != nil {
 		rt.Close()
-		return nil, fmt.Errorf("the speech model %s: %w", f.Speech, err)
+		return nil, fmt.Errorf("the speech model %s: %w", name, err)
 	}
 	console.Notef("[the answers are said by %s]\n", sp.Model())
 	return &Voice{flags: f, rt: rt, sp: sp}, nil
@@ -74,7 +85,44 @@ func (v *Voice) Close() {
 	if v.player != nil {
 		v.player.close()
 	}
-	v.rt.Close()
+	if v.rt != nil {
+		v.rt.Close()
+	}
+}
+
+// OwnRate is the rate of a chat model's own speech (LFM3-Audio's and LFM3-Omni's codec: 24 kHz).
+const OwnRate = 24000
+
+// Own reports whether the answers are said in the chat model's own voice (text.ChatOptions.Speak):
+// its speech goes to Play as it comes, and the whole to Done.
+func (v *Voice) Own() bool { return v != nil && v.own }
+
+// Play plays the chat model's own speech as it comes (--speak), at rate samples a second.
+func (v *Voice) Play(pcm []float32, rate int) error {
+	if !v.flags.Speak || len(pcm) == 0 {
+		return nil
+	}
+	if v.player == nil {
+		p, err := newPlayer(rate)
+		if err != nil {
+			return fmt.Errorf("no sound output (%w): --speak-out FILE writes the speech", err)
+		}
+		v.player = p
+	}
+	v.player.write(pcm)
+	return nil
+}
+
+// Done waits for the chat model's own speech to be played (ctx ends it: Ctrl-C) and writes it
+// whole (--speak-out).
+func (v *Voice) Done(ctx context.Context, all []float32, rate int) error {
+	if v.player != nil {
+		v.player.drain(ctx)
+	}
+	if v.flags.SpeakOut != "" && len(all) > 0 {
+		return writeSpeech(v.flags.SpeakOut, all, rate)
+	}
+	return nil
 }
 
 // Say speaks an answer: played as each sentence is made (--speak), written whole (--speak-out).

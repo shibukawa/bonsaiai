@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -132,5 +133,55 @@ func TestChatAudioRefused(t *testing.T) {
 	if code, out := post(t, plain, "/v1/chat/completions", `{"messages": [{"role": "user", "content": "hi"}], "modalities": ["text"]}`); code != 200 ||
 		out["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)["content"] != "ok" {
 		t.Errorf("text: %d %v", code, out)
+	}
+}
+
+// talker is a chat model that speaks in its own voice: half a second of speech after its text.
+type talker struct {
+	fake
+	spoken []bool
+}
+
+func (t *talker) Speaks() bool { return true }
+func (t *talker) Reply(ctx context.Context, msgs []text.Message, o text.ChatOptions, fn func(text.Delta) bool) (text.Answer, error) {
+	t.spoken = append(t.spoken, o.Speak)
+	a, err := t.fake.Reply(ctx, msgs, o, fn)
+	if o.Speak {
+		a.Audio, a.AudioRate = make([]float32, 12000), 24000
+		if fn != nil {
+			fn(text.Delta{Audio: make([]float32, 12000)})
+		}
+	}
+	return a, err
+}
+
+// A model that speaks says the answer itself when the request names no speech model: no speech
+// model is asked, the message's audio is its own; with one named, or with tools, the speech model.
+func TestChatAudioOwnVoice(t *testing.T) {
+	chat := &talker{fake: fake{name: "LFM3-Omni-2B", answers: []text.Answer{{Text: "Hi.", Finish: "stop"}, {Text: "Hi.", Finish: "stop"}, {Text: "Hi.", Finish: "stop"}}}}
+	sp := &saying{}
+	srv := server(t, &Server{},
+		&entry{name: "LFM3-Omni-2B", kind: catalog.KindChat, pinned: true, v: chat},
+		&entry{name: "LFM3-Audio-2B-TTS", kind: catalog.KindSpeech, pinned: true, v: sp})
+	code, out := post(t, srv, "/v1/chat/completions", `{"messages": [{"role": "user", "content": "hi"}], "modalities": ["text", "audio"], "audio": {"format": "wav"}}`)
+	msg := out["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)
+	audio, _ := msg["audio"].(map[string]any)
+	data, _ := base64.StdEncoding.DecodeString(audio["data"].(string))
+	if code != 200 || msg["content"] != nil || audio["transcript"] != "Hi." || !bytes.HasPrefix(data, []byte("RIFF")) || len(sp.texts) != 0 || !chat.spoken[0] {
+		t.Fatalf("%d %v, said %q", code, msg, sp.texts)
+	}
+	// the stream's audio.data as the model made it
+	r, err := http.Post(srv.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"stream": true, "messages": [{"role": "user", "content": "hi"}], "modalities": ["text", "audio"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if !strings.Contains(string(body), `"data":"`) || len(sp.texts) != 0 || !chat.spoken[1] {
+		t.Errorf("stream %s", body)
+	}
+	// a speech model named: it says the answer, the model writes text alone
+	if code, _ := post(t, srv, "/v1/chat/completions", `{"messages": [{"role": "user", "content": "hi"}], "modalities": ["text", "audio"], "audio": {"model": "LFM3-Audio-2B-TTS"}}`); code != 200 || len(sp.texts) != 1 || chat.spoken[2] {
+		t.Errorf("a speech model named: %d, said %q, spoken %v", code, sp.texts, chat.spoken)
 	}
 }
