@@ -29,7 +29,7 @@ type Message struct {
 }
 
 // Content is a message's text. The API sends it as a string, null or a list of parts; the text
-// parts are kept, and each image (image_url, a data URL) or audio (input_audio, base64 WAV) part
+// parts are kept, and each image (image_url, a data URL) or audio (input_audio, base64: internal/audio.Decode) part
 // becomes MediaMarker in the text where it was, as llama.cpp's server does, and goes to Media.
 type Content struct {
 	Text  string
@@ -41,7 +41,7 @@ type Content struct {
 // Media is an image or an audio clip of a message.
 type Media struct {
 	Audio bool
-	Data  string // an image's data URL, or a clip's base64 WAV (or data URL)
+	Data  string // an image's data URL, or a clip's base64 (or data URL): WAV, MP3, ... (internal/audio.Decode)
 }
 
 // MediaMarker stands for an image or a clip in a rendered prompt; Engine.Tokens puts its

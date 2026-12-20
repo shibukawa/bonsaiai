@@ -65,11 +65,12 @@ type Message struct {
 
 // Media is an image or an audio clip of a message.
 type Media struct {
-	// Audio makes it a clip, a WAV file; else it is an image file (JPEG, PNG, ...).
+	// Audio makes it a clip (WAV, MP3, FLAC, Ogg; Opus, M4A, WebM, AAC with the system's codecs);
+	// else it is an image file (PNG, JPEG, GIF; HEIC, AVIF with a hardware decoder).
 	Audio bool
 	Data  []byte
-	// URL is the media as a data URL (data:image/png;base64,...), or a clip as base64 WAV, in
-	// place of Data.
+	// URL is the media as a data URL (data:image/png;base64,...), or a clip as base64, in place of
+	// Data.
 	URL string
 }
 
@@ -415,4 +416,64 @@ func init() {
 	airpc.RegisterError("text.ErrContext", ErrContext)
 	airpc.RegisterError("text.ErrState", ErrState)
 	airpc.RegisterErrorType[*FormatError]("text.FormatError")
+}
+
+// MaxMedia is how many images and clips (each a different one) a conversation sent to a chat
+// model may hold: more are text.ErrMedia (KeepMedia drops the oldest).
+const MaxMedia = chatwire.MaxMedia
+
+// KeepMedia is msgs with the images and clips of all but the latest n taken out, each replaced
+// by a note in its text ("[an image no longer shown]"), and how many were taken out; msgs itself is
+// not changed. A conversation that goes on with media (a chat, an agent's reads) keeps under
+// MaxMedia so.
+func KeepMedia(msgs []Message, n int) ([]Message, int) {
+	out := slices.Clone(msgs)
+	kept, dropped := 0, 0
+	note := func(m Media) string {
+		if m.Audio {
+			return "[a clip no longer shown]"
+		}
+		return "[an image no longer shown]"
+	}
+	for i := len(out) - 1; i >= 0; i-- {
+		m := out[i]
+		if len(m.Parts) > 0 {
+			var parts []Part
+			changed := false
+			for j := len(m.Parts) - 1; j >= 0; j-- {
+				p := m.Parts[j]
+				if p.Media != nil {
+					if kept >= n {
+						p, changed = Part{Text: note(*p.Media)}, true
+						dropped++
+					} else {
+						kept++
+					}
+				}
+				parts = append(parts, p)
+			}
+			if changed {
+				slices.Reverse(parts)
+				out[i].Parts = parts
+			}
+			continue
+		}
+		if len(m.Media) == 0 {
+			continue
+		}
+		keep := min(len(m.Media), max(n-kept, 0))
+		// Media go before Text: the last ones are the latest
+		gone := m.Media[:len(m.Media)-keep]
+		if len(gone) > 0 {
+			var notes []string
+			for _, g := range gone {
+				notes = append(notes, note(g))
+			}
+			out[i].Media = slices.Clone(m.Media[len(m.Media)-keep:])
+			out[i].Text = strings.Join(notes, " ") + "\n" + m.Text
+			dropped += len(gone)
+		}
+		kept += keep
+	}
+	return out, dropped
 }

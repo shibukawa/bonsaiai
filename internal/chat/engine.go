@@ -247,8 +247,8 @@ func (im *encoded) count() int {
 	return im.n
 }
 
-// maxImages is how many encoded images and clips are kept.
-var maxImages = 16
+// maxImages is how many encoded images and clips are kept (chatwire.MaxMedia).
+var maxImages = chatwire.MaxMedia
 
 // seq is a sequence of tokens in the cache.
 type seq struct {

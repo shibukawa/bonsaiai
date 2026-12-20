@@ -53,7 +53,9 @@ func fake() {
 		case "tools/call":
 			switch m.Params.Name {
 			case "echo":
-				res(map[string]any{"content": []any{map[string]any{"type": "text", "text": fmt.Sprint(m.Params.Arguments["text"])}, map[string]any{"type": "image", "mimeType": "image/png", "data": "AA"}}})
+				res(map[string]any{"content": []any{map[string]any{"type": "text", "text": fmt.Sprint(m.Params.Arguments["text"])}, map[string]any{"type": "image", "mimeType": "image/png", "data": "AA"},
+					map[string]any{"type": "resource", "resource": map[string]any{"uri": "file:///a.wav", "mimeType": "audio/wav", "blob": "UklG"}},
+					map[string]any{"type": "resource", "resource": map[string]any{"uri": "file:///a.zip", "mimeType": "application/zip", "blob": "UEs="}}}})
 			case "fail":
 				res(map[string]any{"content": []any{map[string]any{"type": "text", "text": "no"}}, "isError": true})
 			case "wait.long": // answered when cancelled
@@ -95,8 +97,13 @@ func TestClient(t *testing.T) {
 		t.Fatalf("tools %+v, %v", ts, err)
 	}
 	out, failed, err := c.Call(ctx, "echo", map[string]any{"text": "hi"})
-	if err != nil || failed || out != "hi\n[image image/png]" {
+	if err != nil || failed || out != "hi\n[image image/png]\nfile:///a.wav [audio/wav]\nfile:///a.zip [application/zip, not shown]" {
 		t.Errorf("echo: %q %v %v", out, failed, err)
+	}
+	// the image and the clip kept, for a model that reads them; the zip only named
+	r, err := c.CallMedia(ctx, "echo", map[string]any{"text": "hi"})
+	if err != nil || len(r.Media) != 2 || r.Media[0].Audio || string(r.Media[0].Data) != "\x00" || !r.Media[1].Audio || string(r.Media[1].Data) != "RIF" {
+		t.Errorf("echo's media: %+v, %v", r.Media, err)
 	}
 	if out, failed, err := c.Call(ctx, "fail", nil); err != nil || !failed || out != "no" {
 		t.Errorf("fail: %q %v %v", out, failed, err)

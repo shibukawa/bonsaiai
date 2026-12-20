@@ -30,7 +30,7 @@ import (
 // For each picture it prints one line of JSON: each object's box (x1, y1, x2, y2 in the
 // picture's pixels), label, class and score. With --draw it also writes NAME.objects.png.
 type DetectCmd struct {
-	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (JPEG or PNG)."`
+	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (JPEG or PNG; HEIC and AVIF with a hardware decoder of HEVC and AV1)."`
 	Model       string   `short:"m" default:"detect" placeholder:"NAME" help:"The model: a name, a use or a family of models.yaml (detect, rtmdet, rtmdet:tiny)."`
 	Score       float32  `default:"0.3" help:"The least score of an object to report."`
 	NMS         float32  `name:"nms" default:"0.65" help:"The overlap (intersection over union) above which the lower of two objects of a class goes."`

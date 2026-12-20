@@ -144,6 +144,9 @@ func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOpt
 		}
 		return a, err
 	}
+	if err := c.checkMedia(msgs); err != nil {
+		return text.Answer{}, err
+	}
 	in, err := chatMessages(msgs)
 	if err != nil {
 		return text.Answer{}, err
@@ -191,6 +194,9 @@ func (c *chatter) Count(ctx context.Context, msgs []text.Message, o text.ChatOpt
 		defer unlock()
 		ids, err := c.e.Tokens(ctx, chat.Begin(c.e.Template)+prompt, nil)
 		return len(ids), err
+	}
+	if err := c.checkMedia(msgs); err != nil {
+		return 0, err
 	}
 	in, err := chatMessages(msgs)
 	if err != nil {

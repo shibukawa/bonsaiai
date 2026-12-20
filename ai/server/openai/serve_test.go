@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -410,5 +411,32 @@ func TestAlias(t *testing.T) {
 	}
 	if d := s.defaultOf(catalog.KindChat); d == nil || d.name != "LFM3-1.7B.amd-npu2-q4" {
 		t.Errorf("the default %+v", d)
+	}
+}
+
+// A conversation of more images than a prompt holds (a client that sends it all each time) goes
+// to the model with the latest text.MaxMedia, the older ones a note, and the log says so.
+func TestKeepMedia(t *testing.T) {
+	f := &fake{name: "LFM3-Omni-2B"}
+	var log strings.Builder
+	srv := server(t, &Server{Log: &log}, &entry{name: f.name, kind: catalog.KindChat, pinned: true, v: f})
+	var msgs []string
+	for i := range text.MaxMedia + 2 {
+		msgs = append(msgs, fmt.Sprintf(`{"role": "user", "content": [{"type": "text", "text": "%d"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,%c"}}]}`, i, 'A'+i))
+	}
+	code, out := post(t, srv, "/v1/chat/completions", `{"messages": [`+strings.Join(msgs, ",")+`]}`)
+	if code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	n := 0
+	for _, m := range f.asked[0] {
+		for _, p := range m.Parts {
+			if p.Media != nil {
+				n++
+			}
+		}
+	}
+	if n != text.MaxMedia || f.asked[0][0].Parts[1].Text != "[an image no longer shown]" || !strings.Contains(log.String(), "2 older images and clips") {
+		t.Errorf("%d images sent, first message %+v, log %q", n, f.asked[0][0], log.String())
 	}
 }

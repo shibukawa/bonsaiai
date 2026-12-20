@@ -32,7 +32,7 @@ go run ./cmd/bonsaiai-chat models
 | `thinking` | 答える前に考える (`reasoning_content`)。`--[no-]think` と `reasoning_effort` で切り替える |
 | `query` | 検索の問いと検索される文書とを別々に埋め込む (`input_type`、4 節) |
 | `vision` | ユーザーのメッセージの画像 (`image_url`) を読む。対話では `/image FILE` |
-| `audio` | ユーザーのメッセージの音声 (`input_audio`、WAV) を読む。対話では `/audio FILE.wav` |
+| `audio` | ユーザーのメッセージの音声 (`input_audio`。WAV、MP3、FLAC、Ogg。Opus、WebM、M4A、AAC はシステムのコーデックで) を読む。対話では `/audio FILE` |
 
 - ターミナルで動かすのは `-m` に指定した 1 つのモデルです。チャットのモデルは `chat` と `bonsaiai-agent` (既定は用途 `agent`。16 GB からの Apple、AMD、Qualcomm では FrogNano-4B、8 GB と Intel では LFM3-1.7B)、埋め込みモデルは `search` で使います。`bonsaiai-server` はいくつでも動かせ (例 `-m LFM3-1.7B,plamo-embedding-1b`)、ほかのモデルも一覧に出します ([SERVER.ja.md](SERVER.ja.md))
 - 用途かファミリーの名前を書くと、機械のメモリに合うモデルを [MODEL.ja.md](MODEL.ja.md) の表のとおりに選びます。`-m translate` は 8 GB と 16 GB の機械で PLaMo 3 Translate 0.8B、24 GB 以上で 8B です (M1 では 8B が遅すぎるので 2B)。`-m chat` は 8 GB で LFM3-1.7B、16 GB 以上で Gemma 4 E2B です。Docker のイメージのようにタグで決めることもできます。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m gemma4:e2b`、`-m chat:e2b`) か、機械のメモリ、つまり MODEL.ja.md の表の列 (`-m chat:24g` は 24 GB の機械で動かすもの、`-m plamo3translate:8g`) です。用途は `chat` (`code`、`agent`)、`vision`、`audio`、`translate`、`embedding` (`embed`、`search`) です。ファミリーとタグ、この機械でどれが選ばれるかは `bonsaiai-chat models list` に出ます。ダウンロードと変換は選ばれたモデルの分だけです。`BONSAIAI_MEMORY=24` で 24 GB の機械と同じに選びます。API のリクエストの `model` も同じ書き方ができます
@@ -92,7 +92,8 @@ go run ./cmd/bonsaiai-chat -m translate "桜が満開です。"
 go run ./cmd/bonsaiai-chat -m LFM3-VL-2B
 ```
 
-- 対話では `/image FILE 質問` で画像を、`/audio FILE.wav 質問` で音声を送れます。引数に質問を書くときは `--image FILE`、`--audio FILE.wav` です (`bonsaiai-chat -m LFM3-VL-2B --image photo.jpg "何が写っている？"`)。サーバーはユーザーのメッセージの `image_url` (data URL) と `input_audio` (base64 の WAV) を読みます
+- 対話では `/image FILE 質問` で画像を、`/audio FILE 質問` で音声を送れます。引数に質問を書くときは `--image FILE`、`--audio FILE` です (`bonsaiai-chat -m LFM3-VL-2B --image photo.jpg "何が写っている？"`)。音声は WAV、MP3、FLAC、Ogg Vorbis と、システムのコーデック (Linux では libopus、libavcodec、libfdk-aac) があれば Ogg Opus、WebM、M4A、AAC です。動画の音声も、MP4 と MOV の AAC か Opus、WebM の Opus なら読みます。画像は PNG、JPEG、GIF と、ハードウェアの HEVC や AV1 のデコーダがあれば HEIC と AVIF です (hwmediacodec。WebP は読みません)。`--video FILE` と `/video FILE 質問` は動画 (H.264、HEVC、AV1 の MP4 と MOV、AV1 の WebM。ハードウェアのデコーダが要る) を、全体に散らした `--frames` 枚 (4 枚) の絵として送ります。音声は送りません (同じファイルを `--audio` で渡すと送る) ([docs/design/multimodal.ja.md](docs/design/multimodal.ja.md))。サーバーはユーザーのメッセージの `image_url` (data URL) と `input_audio` (base64) を読みます。それ以外の種類の部分はエラーです
+- 画像 (または音声) を読まないモデルは、それを含むメッセージを断り、読めるモデルを示します (`chat: media: LFM3-1.7B reads no images; a model that does: LFM3-VL-2B (the use vision), LFM3-Omni-2B`)。画像を文字にして渡すこと (OCR、書き起こし) は自分ではしません。それが要るアプリは、それぞれのモデルを自分で呼びます (`bonsaiai-image ocr`、`bonsaiai-audio transcribe`、[docs/developer-guide.ja.md](docs/developer-guide.ja.md))
 - M3 で grouped 注意 (2026 年 11 月からの既定) なら 1 トークン約 36 ms (以前は 41 ms)。画像の説明中は約 70 ms (投機的デコードの推測が当たらない)。約 300 トークンの画像つきプロンプトの読み込みは 0.7 秒。LFM3-1.7B と同じく 4096 の段階は付きません (2 節の `--tier`)
 - テキスト部は LFM3-1.7B と同じく全注意の層で分けて変換し (`lfm3-lut8-grouped-p8192-c128000-q8.parts.json` と `-q128-last`、7 部分ずつ。11 月 6 日までの `-q64` は消して構いません)、文脈はモデルの上限の 128000 トークンです。キャッシュは会話とともに 1 トークン 12 KiB ずつ増え、128000 で 1.46 GiB。M3 では全部が Neural Engine に載り、2 回目の起動は 1.4 秒と 4.2 秒で、画像の説明、計算、富士山の高さの答えは分けない形 (文脈 16320) と 1 トークンも違わず、生成は 24.0、33.2、36.0 tokens/s (分けない形は 11.9、26.7、29.4)。プロンプトの先頭に置いた合言葉は 16K、64K、120K トークンで正しく答え、読み込みは 20 秒、171 秒、497 秒、その長さでの生成は 25.2、58.6、68.1 ms/token。LFM3-Audio-2B と LFM3-Omni-2B も同じ形で動き (音声の書き起こし、画像の説明)、120K の合言葉を正しく答えました (読み込み 525 秒と 512 秒、プロセスのメモリ 1.7 GB)。2026 年 11 月 4 日、[docs/design/llm-engine.ja.md](docs/design/llm-engine.ja.md)。これは全部の鍵を読んだときで、2 段の注意 (`--sparse`、既定) では 120K の読み込みが VL 431 秒、Audio 516 秒、Omni 501 秒 (同じ日の VL の全部を読む形は 583 秒)、その長さの 1 回の呼び出しは 111〜120 ms (同じく 179 ms) で、3 つとも合言葉を答えました (11 月 6 日、[llm-engine](docs/design/llm-engine.ja.md))。それまでの `lfm3-lut8-grouped-c16320-*` はもう読まれないので消して構いません
 - 返答は文字です。LFM3-Audio の音声出力は `bonsaiai-audio tts` (5 節)
@@ -139,7 +140,8 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 |---|---|---|
 | `-m`、`--model NAME` | `LFM3-1.7B` (`search` は `embedding`) | 動かすモデル: `bonsaiai-chat models` の名前、用途やファミリー (`translate`、`plamo3translate`、`plamo3translate:2b`)、リポジトリ `OWNER/NAME`、書き出したディレクトリ (`/`、`.`、`~` で始まるもの。AMD の NPU では `tools/amd/iron_export_lm.py` の書き出し)。`opencode` はカンマ区切りでいくつでも |
 | `--listen ADDR` | 30000 番からの空きポート | `opencode`: 立てるサーバーのアドレス |
-| `--image FILE`、`--audio FILE.wav` | なし | 引数に質問を書いた `chat`: 一緒に送る画像か音声 |
+| `--image FILE`、`--video FILE`、`--audio FILE` | なし | 引数に質問を書いた `chat`: 一緒に送る画像、動画の絵、音声 |
+| `--frames N` | 4 | 送る動画の絵の数 (`--video`、`/video`) |
 | `--[no-]think` | `true` | 答える前に考えさせる |
 | `--think-budget N` | `1024` | 考えるトークン数の上限。超えたら答えに移らせる (0 は無制限) |
 | `--tier A,B` | モデルの定義、なければ `auto` | `--context` より短いキャッシュ。会話はプロンプトが収まる最も短いもので始まり、伸びたら長いものへ移る (1 ステップの費用は、使った量ではなくキャッシュの容量に比例する)。空で無し。`auto` は 4 ビットの表のモデルなら `4096`、6 と 8 ビットなら無し: Neural Engine はコンパイルしたプログラムを約 4 GiB の独自のキャッシュに持ち、lut6 の LFM3-1.7B のプログラム 4 本 (4.8 GiB) は互いに追い出し合って起動のたびにどれかをコンパイルし直す (4 回続けて起動して 110、92、77、62 秒)。2 本の 2.4 GiB なら残り、起動は 3 秒。Core AI (macOS 27) で注意で分けるモデル (`--paged`) の `auto` は別で、重みの 2 倍が 2.5 GiB に収まるモデル (LFM3-1.7B) は、会話の短いうちだけ注意をプログラムの中に持つ 1 本 (LFM3-1.7B はキャッシュ 2048) で動く (M3 で 8 % 速い)。M1 ではその 1 本の方が遅いので持たない (LFM3-1.7B 33.6 → 39.9 トークン/秒、[docs/design/apple-coreai.ja.md](docs/design/apple-coreai.ja.md))。8 GB の機械では、LFM3-1.7B は既定でこの 1 本を持たない (models.yaml の `tier: none`。重みをもう 1 組持つので、LFM3-1.7B は 1.7 GB が 3.1 GB になる。`--tier auto` で持つ。[memory-and-power](docs/design/memory-and-power.ja.md))。窓の長いモデル (PLaMo 3: 窓 2048) は、代わりに文脈 512 のプログラムで始め、512 トークンを越えたらモデルの文脈のプログラムに移る (PLaMo 3 Translate 2B は M1 で 12.9 → 19.0 トークン/秒、訳文は同じ。[llm-engine](docs/design/llm-engine.ja.md))。`none` で無し |
@@ -275,7 +277,7 @@ go run ./cmd/bonsaiai-chat --package DIR/lfm3vl-q1.parts.json,DIR/lfm3vl-q64.mlp
 
 ### 音声を読む（LFM3-Audio-2B）
 
-`-m LFM3-Audio-2B` (1 節) なら以下を自動で行います。ほかのクリップの長さを使うときは、テキスト部を上と同じに変換し、音声エンコーダを `-arch lfm3-audio-encoder` で変換します（`-frames` は受け付ける最長のメルフレーム数で、10 ms ごと。既定の 3000 は 30 秒）。`--audio-encoder` にカンマで並べると、ユーザーのメッセージの `input_audio`（base64 の WAV）を読みます。対話では `/audio FILE.wav 質問` で送れます。読めるのは WAV だけで、16 kHz 以外は変換します。返答は文字です。読み上げは下の `bonsaiai-audio tts` で行います（[docs/design/llm-models.ja.md](docs/design/llm-models.ja.md)）。
+`-m LFM3-Audio-2B` (1 節) なら以下を自動で行います。ほかのクリップの長さを使うときは、テキスト部を上と同じに変換し、音声エンコーダを `-arch lfm3-audio-encoder` で変換します（`-frames` は受け付ける最長のメルフレーム数で、10 ms ごと。既定の 3000 は 30 秒）。`--audio-encoder` にカンマで並べると、ユーザーのメッセージの `input_audio`（base64）を読みます。対話では `/audio FILE 質問` で送れます。WAV、MP3、FLAC、Ogg Vorbis を読み、システムのコーデックがあれば Ogg Opus、WebM、M4A、AAC も読みます。16 kHz 以外は変換します。返答は文字です。読み上げは下の `bonsaiai-audio tts` で行います（[docs/design/llm-models.ja.md](docs/design/llm-models.ja.md)）。
 
 ```bash
 go run ./cmd/bonsaiai-dev convert -arch lfm3-audio-encoder -frames 3000 -format fp16 -config DIR/config.json -weights DIR/model.safetensors -o DIR/audio-30s.mlpackage
@@ -343,7 +345,7 @@ go run ./cmd/bonsaiai-agent opencode
 }
 ```
 
-- `limit.context` はサーバーの文脈の長さ (起動時の `ready: context N tokens`) に合わせます。OpenCode の要求は system と道具の説明だけで約 7.4K トークンあるので、8K の文脈では 1 往復で要約が始まってしまいます
+- `limit.context` はサーバーの文脈の長さ (起動時の `ready: context N tokens`) に合わせます。OpenCode の要求は system と道具の説明だけで約 7.4K トークンあるので、8K の文脈では 1 往復で要約が始まってしまいます。OpenCode 1.19.6 ではさらに多く、LFM3 で 12.1K トークンあり (AMD、2026 年 12 月 20 日)、AMD の LFM3 の書き出しの 64512 (16 GB から 128000) では絵と答えの余地があり、前の 12288 ではありませんでした ([docs/design/multimodal.ja.md](docs/design/multimodal.ja.md))
 - 1.7B のモデルは見当違いのコマンドを作ることがあります。`bash` は許すコマンドを絞っておくと安全です
 - M3 での例: 「main.go の add 関数のバグを直して」で、ファイルを読み、`a - b` を `a + b` に直し、`go run` で確かめるまでを 12 往復で行いました。最初の要求は 7.4K トークンを 13 秒で読み、2 回目以降はプロンプトの 99% を再利用して 0.1〜0.5 秒で読みます。生成は 1 トークン約 64 ms (約 15 tokens/s) です
 
@@ -359,6 +361,7 @@ go run ./cmd/bonsaiai-agent
 
 - コマンドラインに課題を書くとそれを行って終わります (モデルが答えたら 0、それ以外は 1)。書かなければ端末で課題を受け付け、1 つの会話として続きます (`/reset` か `/clear` でやり直し、`/exit` か `/quit` で終了、`/help` でコマンドの一覧、Ctrl-C で今の課題を止めます)
 - `-C` (既定はカレントディレクトリ) の中で働きます。パスはそこからの相対、コマンドはそこで実行し、その外のファイルには書きません。そこに `AGENTS.md` があれば system prompt に入れます (4000 文字まで)
+- `--image FILE`、`--video FILE`、`--audio FILE` で、引数の課題と一緒に画像、動画の絵 (`--frames`、4 枚)、音声を送ります。端末では `/image FILE 課題`、`/video FILE 課題`、`/audio FILE 課題` です。読めるモデル (`-m vision`、`-m LFM3-Omni-2B`) が要ります。読まないモデルは課題を断って読めるモデルを示し、会話はその課題なしで続きます。`read` で開いた画像や音声と、MCP のツールが返す画像や音声は、読めるモデルにはそのラウンドの結果の後で見せます。読まないモデルには、見せていないことと、見られるモデルを伝えます ([docs/design/multimodal.ja.md](docs/design/multimodal.ja.md))
 - コマンドの実行とファイルの変更の前に端末で確認します。`--yes` なら確認せず、`--allow "go *,ls*,cat *"` ならパターンに合うコマンドは確認なしで実行します (`&&` や `;` でつないだ各部分が合うこと)。端末がなく `--yes` もないときはそれ以外を実行しません (スクリプトからうっかり 1.7B のモデルを野放しにしないため)
 - コマンドが変えられるのは `--yes` でも作業ディレクトリの中のファイルだけです。外のファイルを消す・動かす・書くコマンド (`rm -rf /tmp`、`> ~/.bashrc`) は実行せず、Linux ではどのコマンドも Landlock でディレクトリ、専用の `TMPDIR`、Go のキャッシュの中に閉じ込めます (`--writable PATHS` で足し、`--unconfined` で両方を外す)。「tmp ディレクトリを消して」と頼まれた 1.7B のモデルが、機械の `/tmp` を消したためです
 - 作業を確かめるコマンド (確認) が、ファイルを変えた往復のたびに走ります。モデルはその往復の結果と一緒に確認の結果 (末尾 40 行) を見ます。失敗したまま答えると 1 度だけ差し戻し、直すか、確認が間違っているならその理由を言わせます。確認が失敗したまま課題が終わると、答えが何と言っていてもその旨を出して終了コード 1 で終わります。コマンドは `--check "go test ./..."` で渡せます。渡さなければ作業ディレクトリから見つけ、起動時にどれかを表示します。`go.mod` なら `go test ./...`、`Cargo.toml` なら `cargo test`、`package.json` に test のスクリプトがあれば `npm test`、`test_*.py` か `*_test.py` (そこか `tests` の中) があれば Python の unittest か pytest、Makefile に `test` があれば `make test` です。どれもないか、そのプログラムが入っていなければ確認はありません。見つけたコマンドは、bash のコマンドと同じく最初に走らせる前に尋ねます (`--yes` のときと `--allow` に合うときは尋ねません)。断ったときと 60 秒で終わらなかったときは、それ以降は走らせません (速いコマンドを `--check` で渡してください)。`--no-check` で確認をやめられます。`--tools read,edit,write,bash,check` なら、モデルが課題ごとに自分で確認を登録できます (小さなローカル LLM 向けのハーネス [parmanu](https://github.com/dadwritestech/parmanu) から)。Gemma 4 E2B で Exercism の 44 問を測ると、確認なしではテストが落ちているのに「できた」と答えて終わった課題が 14 問、確認ありでは 0 問でした (15 問は「確認が落ちている」と出して終了)。合格数は同じ 24 問です
@@ -387,7 +390,7 @@ go run ./cmd/bonsaiai-agent
 - エディタで止めると (session/cancel) 課題が止まり、会話はプロンプトの前に戻ります
 - セッションは `~/.config/bonsaiai/sessions` に残します (`--no-keep-sessions` で残さない)。1 つのファイルに会話、モード、エディタに見せたものを入れ、エディタはそれを一覧にし (session/list)、開き直せます (session/load は当時の表示を見せ直し、session/resume は見せずに続けます)。起動し直した後でもできます。エディタでセッションを閉じると MCP サーバーが止まり、削除するとファイルを消します
 - エディタがエージェントのためにファイルを読み書きするとき (Zed はする)、read、edit、write はエディタを通します。エディタで開いているファイルは未保存の変更も含めてエディタの内容を読み、変更はそのバッファに入ります。エディタに変更が見え、保存するかどうかは利用者が決めます
-- プロンプト中のファイルへの言及はそのパス (ディレクトリからの相対) にし、エディタが埋め込んだファイルは本文付きでプロンプトの後ろに付けます。画像は読みません
+- プロンプト中のファイルへの言及はそのパス (ディレクトリからの相対) にし、エディタが埋め込んだファイルは本文付きでプロンプトの後ろに付けます。画像と音声 (貼り付けたもの、画像か音声の種類の埋め込みファイル) はモデルに渡します。読まないモデルはプロンプトを断り、読めるモデルを示します (`-m vision`、`-m LFM3-Omni-2B`)
 - エディタが渡す MCP サーバー (コンテキストサーバー、stdio のもの) はセッションのディレクトリで起動し、その道具をエージェント自身の道具のあとに `SERVER_TOOL` の名前で出します。サーバーが読み取り専用と印を付けていない道具は、コマンドと同じく確認します。起動できないサーバーはログに書いて外します。エディタが接続を閉じると止めます。道具ごとに宣言が毎回の要求に入るので、1.7B のモデルに道具を多く渡すと文脈が減り、選び方も悪くなります。課題に要るサーバーだけを渡してください
 - まだないもの: 設定項目 (モデルの選択など。エージェントは起動時のモデルで動く) とエディタの端末 (エージェントがコマンドを閉じ込めて自分で実行します)
 - ログ (読み込み、セッションとプロンプトごとに 1 行) は標準エラーに出し、エディタが保持します (Zed なら `dev: open acp logs`)。ほかに印字されるものもそちらに回し、標準出力には規約の通信だけが流れます

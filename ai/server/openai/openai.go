@@ -515,6 +515,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	for i, m := range req.Messages {
 		msgs[i] = m.message()
 	}
+	msgs = s.keepMedia(msgs)
 	n, ok := count(w, r, c, msgs, o)
 	if !ok {
 		return
@@ -734,6 +735,18 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		"object": "list", "data": data, "model": emb.Name(),
 		"usage": map[string]any{"prompt_tokens": tokens, "total_tokens": tokens},
 	})
+}
+
+// keepMedia is msgs with the images and clips of all but the latest text.MaxMedia replaced by a
+// note in their message's text (text.KeepMedia): a client such as OpenCode sends the whole
+// conversation each time, and one that has gathered more than a prompt holds would be refused at
+// every request from then on. The log says how many were left out.
+func (s *Server) keepMedia(msgs []text.Message) []text.Message {
+	kept, n := text.KeepMedia(msgs, text.MaxMedia)
+	if n > 0 {
+		s.logf("%d older images and clips of the conversation left out (a prompt holds %d)", n, text.MaxMedia)
+	}
+	return kept
 }
 
 func (s *Server) logf(format string, args ...any) {

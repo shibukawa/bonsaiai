@@ -3,7 +3,9 @@ package acp
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -214,10 +216,65 @@ func TestPrompt(t *testing.T) {
 // The task is the prompt's text with its links as paths and its embedded files after it.
 func TestTask(t *testing.T) {
 	s := &session{cwd: "/w"}
-	got := s.task(prompt(sdk.TextBlock("fix "), sdk.ResourceLinkBlock("m", "file:///w/m.go"), sdk.TextBlock(" and "),
+	got, media, err := s.task(context.Background(), prompt(sdk.TextBlock("fix "), sdk.ResourceLinkBlock("m", "file:///w/m.go"), sdk.TextBlock(" and "),
 		sdk.ResourceBlock(sdk.EmbeddedResourceResource{TextResourceContents: &sdk.TextResourceContents{Uri: "file:///w/x/y.go", Text: "package x\n"}})))
-	if want := "fix m.go and x/y.go\n\nx/y.go:\n```\npackage x\n```"; got != want {
-		t.Errorf("task %q, want %q", got, want)
+	if want := "fix m.go and x/y.go\n\nx/y.go:\n```\npackage x\n```"; got != want || len(media) != 0 || err != nil {
+		t.Errorf("task %q, %d media, %v; want %q", got, len(media), err, want)
+	}
+}
+
+// The prompt's images and clips, its blocks and its embedded blobs of an image or audio type, go
+// with the task; another blob, or data that is not base64, is refused.
+func TestTaskMedia(t *testing.T) {
+	s := &session{cwd: "/w"}
+	png, wav := "image/png", "audio/wav"
+	enc := base64.StdEncoding.EncodeToString
+	got, media, err := s.task(context.Background(), prompt(sdk.TextBlock("what is "), sdk.ImageBlock(enc([]byte("pic")), png),
+		sdk.AudioBlock(enc([]byte("clip")), wav),
+		sdk.ResourceBlock(sdk.EmbeddedResourceResource{BlobResourceContents: &sdk.BlobResourceContents{Uri: "file:///w/a.png", MimeType: &png, Blob: enc([]byte("file"))}})))
+	if err != nil || got != "what is a.png" || len(media) != 3 {
+		t.Fatalf("task %q, %d media, %v", got, len(media), err)
+	}
+	if string(media[0].Data) != "pic" || media[0].Audio || string(media[1].Data) != "clip" || !media[1].Audio || string(media[2].Data) != "file" || media[2].Audio {
+		t.Errorf("media %+v", media)
+	}
+	zip := "application/zip"
+	if _, _, err := s.task(context.Background(), prompt(sdk.ResourceBlock(sdk.EmbeddedResourceResource{BlobResourceContents: &sdk.BlobResourceContents{Uri: "file:///w/a.zip", MimeType: &zip, Blob: enc([]byte("z"))}}))); err == nil {
+		t.Error("a zip file taken")
+	}
+	if _, _, err := s.task(context.Background(), prompt(sdk.ImageBlock("!!", png))); err == nil {
+		t.Error("an image not in base64 taken")
+	}
+}
+
+// blind reads no images: an image refuses the prompt with what the engine says, and the session
+// goes on without it.
+type blind struct{ script }
+
+func (b *blind) Count(ctx context.Context, msgs []text.Message, o text.ChatOptions) (int, error) {
+	for _, m := range msgs {
+		if len(m.Media) > 0 {
+			return 0, fmt.Errorf("%w: blind reads no images; a model that does: LFM3-VL-2B", text.ErrMedia)
+		}
+	}
+	return 100, nil
+}
+
+func TestPromptMedia(t *testing.T) {
+	m := &blind{script{answers: []text.Answer{{Text: "Hi."}}}}
+	a := &Agent{Model: func(context.Context) (coding.Model, error) { return m, nil }}
+	conn, sid := connect(t, a, &client{}, t.TempDir())
+	img := sdk.ImageBlock(base64.StdEncoding.EncodeToString([]byte("pic")), "image/png")
+	_, err := conn.Prompt(context.Background(), sdk.PromptRequest{SessionId: sid, Prompt: prompt(img)})
+	var re *sdk.RequestError
+	if !errors.As(err, &re) || re.Code != -32602 || !strings.Contains(fmt.Sprint(re.Data), "LFM3-VL-2B") {
+		t.Fatalf("an image to a model without vision: %v", err)
+	}
+	if ss, _ := a.session(sid); len(ss.history) != 0 || ss.name != "" {
+		t.Errorf("the refused prompt is kept: %d updates, name %q", len(ss.history), ss.name)
+	}
+	if r, err := conn.Prompt(context.Background(), sdk.PromptRequest{SessionId: sid, Prompt: prompt(sdk.TextBlock("hi"))}); err != nil || r.StopReason != sdk.StopReasonEndTurn {
+		t.Errorf("the next prompt: %+v, %v", r, err)
 	}
 }
 

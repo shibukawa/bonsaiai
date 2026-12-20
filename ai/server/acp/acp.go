@@ -26,7 +26,11 @@
 // and a change goes into its buffer.
 //
 // The prompt's text, its resource links (as the path, relative to the cwd) and its embedded
-// resources (the text with its path) are the task; images and audio are not read.
+// resources (the text with its path) are the task; its images and audio clips (image and audio
+// blocks, and embedded blobs of an image or audio type) go with it to the model, and an embedded
+// video (video/*) as pictures spread over it (internal/mediafile), its sound left out. initialize says
+// both are taken whatever the model, as it answers before the model loads: a model that does not
+// read them refuses the prompt (invalid params), naming models that do.
 //
 // The MCP servers of session/new (stdio; the agent offers no HTTP or SSE ones) are started in
 // the session's cwd (ai/agent/mcp), and their tools offered after the agent's own, named
@@ -38,7 +42,9 @@
 package acp
 
 import (
+	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,6 +61,8 @@ import (
 	sdk "github.com/coder/acp-go-sdk"
 	"github.com/shibukawa/bonsaiai/ai/agent/coding"
 	"github.com/shibukawa/bonsaiai/ai/agent/mcp"
+	"github.com/shibukawa/bonsaiai/ai/text"
+	"github.com/shibukawa/bonsaiai/internal/mediafile"
 )
 
 // Agent serves coding sessions with the protocol.
@@ -145,7 +153,7 @@ func (a *Agent) Initialize(ctx context.Context, p sdk.InitializeRequest) (sdk.In
 	a.fsRead, a.fsWrite = p.ClientCapabilities.Fs.ReadTextFile, p.ClientCapabilities.Fs.WriteTextFile
 	a.mu.Unlock()
 	caps := sdk.AgentCapabilities{
-		PromptCapabilities:  sdk.PromptCapabilities{EmbeddedContext: true},
+		PromptCapabilities:  sdk.PromptCapabilities{EmbeddedContext: true, Image: true, Audio: true},
 		SessionCapabilities: sdk.SessionCapabilities{Close: &sdk.SessionCloseCapabilities{}},
 	}
 	if a.Store != "" {
@@ -277,8 +285,11 @@ func (a *Agent) Prompt(ctx context.Context, p sdk.PromptRequest) (sdk.PromptResp
 	if err != nil {
 		return sdk.PromptResponse{}, err
 	}
-	task := s.task(p.Prompt)
-	if strings.TrimSpace(task) == "" {
+	task, media, err := s.task(ctx, p.Prompt)
+	if err != nil {
+		return sdk.PromptResponse{}, sdk.NewInvalidParams(map[string]any{"error": err.Error()})
+	}
+	if strings.TrimSpace(task) == "" && len(media) == 0 {
 		return sdk.PromptResponse{}, sdk.NewInvalidParams(map[string]any{"error": "the prompt has no text"})
 	}
 	s.stop() // a prompt that is still running (the SDK cancels it too)
@@ -288,6 +299,7 @@ func (a *Agent) Prompt(ctx context.Context, p sdk.PromptRequest) (sdk.PromptResp
 	defer cancel()
 	s.mu.Lock()
 	s.cancel = cancel
+	name, recorded := s.name, len(s.history) // as they were, for a prompt the model refuses
 	if s.name == "" {
 		s.name = oneLine(task, 80)
 	}
@@ -297,10 +309,18 @@ func (a *Agent) Prompt(ctx context.Context, p sdk.PromptRequest) (sdk.PromptResp
 	s.mu.Unlock()
 	defer a.save(s)
 	a.logf("acp: %s: %s", s.id, oneLine(task, 80))
-	_, err = s.s.Run(ctx, task, a.events(ctx, s))
+	_, err = s.s.RunMedia(ctx, task, media, a.events(ctx, s))
 	switch {
 	case ctx.Err() != nil:
 		return sdk.PromptResponse{StopReason: sdk.StopReasonCancelled}, nil
+	case errors.Is(err, text.ErrMedia):
+		// an image or a clip the model does not read: the error names the models that do. The
+		// conversation does not hold the prompt (coding.Session.RunMedia), nor does the session
+		// kept for session/load
+		s.mu.Lock()
+		s.name, s.history = name, s.history[:recorded]
+		s.mu.Unlock()
+		return sdk.PromptResponse{}, sdk.NewInvalidParams(map[string]any{"error": err.Error()})
 	case errors.Is(err, coding.ErrCut):
 		return sdk.PromptResponse{StopReason: sdk.StopReasonMaxTokens}, nil
 	case errors.Is(err, coding.ErrSteps):
@@ -562,11 +582,57 @@ func (s *session) rel(path string) string {
 }
 
 // task is the text of a prompt: its text blocks, the paths of its resource links where they
-// are, and its embedded resources' text after it.
-func (s *session) task(blocks []sdk.ContentBlock) string {
+// are, and its embedded resources' text after it; and its images and clips.
+func (s *session) task(ctx context.Context, blocks []sdk.ContentBlock) (string, []text.Media, error) {
 	var sb, after strings.Builder
+	var media []text.Media
+	add := func(data, mime, what string) error {
+		raw, err := base64.StdEncoding.DecodeString(data)
+		if err != nil {
+			return fmt.Errorf("%s: its data is not base64: %v", what, err)
+		}
+		media = append(media, text.Media{Audio: strings.HasPrefix(mime, "audio/"), Data: raw})
+		return nil
+	}
 	for _, b := range blocks {
 		switch {
+		case b.Image != nil:
+			if err := add(b.Image.Data, "image/", "an image"); err != nil {
+				return "", nil, err
+			}
+		case b.Audio != nil:
+			if err := add(b.Audio.Data, "audio/", "a clip"); err != nil {
+				return "", nil, err
+			}
+		case b.Resource != nil && b.Resource.Resource.BlobResourceContents != nil:
+			r := b.Resource.Resource.BlobResourceContents
+			mime := ""
+			if r.MimeType != nil {
+				mime = *r.MimeType
+			}
+			if strings.HasPrefix(mime, "video/") {
+				// its pictures (mediafile.Pictures), not its sound
+				raw, err := base64.StdEncoding.DecodeString(r.Blob)
+				if err != nil {
+					return "", nil, fmt.Errorf("%s: its data is not base64: %v", s.path(r.Uri), err)
+				}
+				pics, what, err := mediafile.Pictures(ctx, raw, mediafile.DefaultFrames)
+				if err != nil {
+					return "", nil, fmt.Errorf("%s: %v", s.path(r.Uri), err)
+				}
+				for _, p := range pics {
+					media = append(media, text.Media{Data: p})
+				}
+				fmt.Fprintf(&sb, "%s (%s)", s.path(r.Uri), what)
+				continue
+			}
+			if !strings.HasPrefix(mime, "image/") && !strings.HasPrefix(mime, "audio/") {
+				return "", nil, fmt.Errorf("%s is %s: an embedded file is text, an image, a video or a clip", s.path(r.Uri), cmp.Or(mime, "of no type"))
+			}
+			sb.WriteString(s.path(r.Uri))
+			if err := add(r.Blob, mime, s.path(r.Uri)); err != nil {
+				return "", nil, err
+			}
 		case b.Text != nil:
 			sb.WriteString(b.Text.Text)
 		case b.ResourceLink != nil:
@@ -578,7 +644,7 @@ func (s *session) task(blocks []sdk.ContentBlock) string {
 			fmt.Fprintf(&after, "\n\n%s:\n```\n%s\n```", p, strings.TrimRight(r.Text, "\n"))
 		}
 	}
-	return sb.String() + after.String()
+	return sb.String() + after.String(), media, nil
 }
 
 // path is a file:// URI as a path relative to the session's directory (inside it, with / as the
