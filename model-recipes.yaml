@@ -1263,7 +1263,7 @@ models:
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go", "!internal/speech/ggml.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go", "!internal/speech/ggml.go", "!internal/speech/voice.go"]
     amd:
       # 3: text/ without the text model's copy of the tokenizer and the chat's format
       version: 5
@@ -1286,7 +1286,7 @@ models:
       # not tried on a Mac yet (2026-12-20)
       convert: {<<: *lfm3tts-parts, format: lut8, quant: kmeans-minmax}
       version: 5
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go", "!internal/speech/ggml.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go", "!internal/speech/ggml.go", "!internal/speech/voice.go"]
     amd:
       # 1: LFM3-Omni-2B's speech on AMD's NPU as LFM3-Audio-2B-TTS's (tools/amd/iron_lfm3speech.py, its
       # depth decoder under model.depth_decoder and its text model iron_lfm3tts.Lfm3OmniTts; the depthformer

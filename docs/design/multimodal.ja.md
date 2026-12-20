@@ -198,9 +198,9 @@ OpenCode の最初の要求 (ユーザーの言葉の前だけで LFM3 の 12.1K
    トークン ID がプロセスごとに振り直されるためです。ID を中身のハッシュから決めれば残せます。
 2. **Gemma 4 と Qwen3.5 のタワー。** Gemma 4 E2B が画像と音声を読むのは手で作った AMD の書き出しだけで、models.yaml にもそうは書いてありません。
    Qwen3.5 の vision タワーは変換していません。
-3. **出力。** チャットの答えは、呼び出し側が指定した読み上げのモデルで音声にします (下の「音声で答える」)。LFM3-Audio 自身が文と交互に出す音声
-   (`<|mixed_start|>`) と LFM3-Omni の depth decoder はまだ使いません。答えを書きながらの読み上げもしません (チャットのモデルと読み上げの
-   モデルが交互に動く)。画像の答えは呼び出し側が動かす `imagegen` のままにします。画像を作る小さなチャットのモデルはありません。
+3. **出力。** チャットの答えは、呼び出し側が指定した読み上げのモデルで音声にします。AMD の NPU では、LFM3-Audio-2B と LFM3-Omni-2B が自身の
+   声でも答えます (下の「音声で答える」)。Apple と Qualcomm の NPU での自身の声 (チャットのプログラムが隠れ状態を出さない) と、日本語の
+   自身の声 (聞き取れない。下) は残っています。画像の答えは呼び出し側が動かす `imagegen` のままにします。画像を作る小さなチャットのモデルはありません。
 
 ## 音声で答える
 
@@ -217,3 +217,36 @@ OpenCode の最初の要求 (ユーザーの言葉の前だけで LFM3 の 12.1K
   (`flow.SplitSentences`)、文ごとに読みます。次の文を作る間に、前の文を鳴らすか送ります。種は答えで 1 つ。言語は文字から決めます
   (`speech.GuessLanguage`: かなか漢字なら ja、ハングルなら ko、漢字だけなら zh、ほかはモデルの en)。呼び出し側が指定すればそれに従います
 - 読み上げは答えを書き終えてからです。NPU で 2 つのモデルを同時には動かしません。最初の文の音声は、最初の文の後ではなく答え全体の後に出ます
+
+### モデル自身の声 (AMD の NPU の LFM3-Audio-2B、LFM3-Omni-2B)
+
+モデルカードの音声チャット (「Respond with interleaved text and audio.」と `<|mixed_start|>` で始まる答え。チェックポイントの `_generate`) と
+同じく、文の間に音声を書きます。文 6 トークンと 80 ms の音声 12 フレームを交互に作り、`<|text_end|>` で文が終わると、depth decoder の
+終わりのフレームまで音声を続け、そのあと `<|im_end|>` まで答えます。
+
+- 1 フレーム: テキストのモデルの最後の隠れ状態 h から、depth decoder が MaskGIT で 12 個のコードを選びます。h はエクスポートが
+  `bonsaiai_hidden` に書きます (`iron_lfm3 --speech-hidden`、AMD 版 8。プロンプトのチャンク、placed、デコード。デコードは常駐カーネルが
+  head の中で h を作るので、`sandwich_add` 1 つで作り直す)。フレームは、そのコードの `codebook_embedding` の行の和として 1 行でモデルに
+  戻します (`iron.Model.StepRow`)。終わりのフレームも読ませ、音声にはしません
+- 部品: チャットのモデルの `settings.speech` が名指す読み上げのモデル (LFM3-Audio-2B-TTS、LFM3-Omni-2B-TTS。同じチェックポイント) の
+  depth decoder、codec、表。最初の音声の答えで用意します (`speech.Voice`: テキストのモデルのない Synth)
+- `chat.Engine.GenerateMixed`: 文の番はトークンを選び (プレースホルダーは選ばない)、音声の番は h を読んでフレームを選び、読ませます。
+  ドラフトも思考の上限もありません。キャッシュのトークンでは、フレームをトークンでないもの (`frameFed`) として記録し、後のプロンプトが
+  そこより先を共有しないようにします。これらのモデルの文字だけの答えでは、`<|mixed_start|>` と `<|audio_start|>` を選びません
+  (カードの suppress_mixed と suppress_audio_out)。クリップの書き起こしを頼むと、LFM3-Omni が音声で答え、文字にタグが入っていました
+- `text.ChatOptions.Speak`、`text.Chatter.Speaks`、`text.Delta.Audio` (12 フレームごとに、前回からのフレームを codec の look back 付きで
+  復号した音)、`text.Answer.Audio`。サーバーの `modalities` と bonsaiai-chat の `--speak` は、読み上げのモデルの指定 (`audio.model`、
+  `--speech`) がなく、要求にツールも形式もないとき、モデル自身の声を使います。bonsaiai-agent の最後の答えは読み上げのモデルが読みます
+
+Ryzen AI 9 365 で測ったもの (2026 年 12 月 20 日。何と言ったかは LFM3-Omni-2B の ASR):
+
+| モデル、質問 | 音声 | 聞き取り |
+|---|---|---|
+| LFM3-Omni-2B、「What is the tallest mountain in Japan? ...」(bonsaiai-chat) | 9.1 秒、10 秒で作成 | 「The tallest mountain in Japan is Mount Fuji. It rises to about 3,777 meters, making it the country's highest peak.」 |
+| LFM3-Audio-2B、同じ | 9.8 秒 | 「The tallest mountain in Japan is Mount Fuji. Its peak rises to about 3,777 meters, ...」 |
+| LFM3-Omni-2B、「Name two colors ...」(サーバー、stream) | 1.8 秒、最初の音声は 1.0 秒後 | 「Red and blue.」 |
+| LFM3-Omni-2B / LFM3-Audio-2B、日本語 | 12.6 / 16.6 秒 | 言葉にならない: 「洞穴サイコフォームはフシャザマス。…約3777メートル…」/「زندдесь, элла, да, философия…」 |
+
+日本語の TTS は聞き取れ (LFM3-Audio-2B-TTS: 「日本で一番高い山は富士山です。…」)、英語の自身の声も同じコードで聞き取れるので、日本語の
+交互の音声はモデルによるものです (参照実装では試していません)。日本語の答えには読み上げのモデル (`--speech speech`、`audio.model`) を
+使います。版 8 の文字の答えは版 7 と同じ速さです (毎秒 28.1 トークン。同じ日の版 7 は 29.4〜29.9)。

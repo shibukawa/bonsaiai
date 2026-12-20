@@ -64,7 +64,7 @@ func (c *ChatCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 		system: c.System, tr: text.TranslateOptions{To: c.To, From: c.From, Form: c.Form}}
 	t.use(run)
 	defer func() { t.run.close() }() // the model at the end, which /model may have changed
-	if t.voice, err = chatcli.OpenVoice(ctx, &c.LoadFlags, &c.SpeakFlags); err != nil {
+	if t.voice, err = chatcli.OpenVoice(ctx, &c.LoadFlags, &c.SpeakFlags, run.c != nil && run.c.Speaks()); err != nil {
 		return err
 	}
 	defer t.voice.Close()
@@ -164,6 +164,7 @@ type chatter interface {
 	Images() bool
 	Audio() bool
 	Translates() bool
+	Speaks() bool
 	Sampling() text.Sampling
 }
 
@@ -272,7 +273,16 @@ func (t *talker) answer(msg text.Message) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	thought, answered := false, false
+	// the model's own voice: its speech played as it comes (chatcli.Voice.Own)
+	own := t.voice.Own() && t.c != nil && t.tl == nil && t.c.Speaks()
+	if t.voice.Own() && !own && t.tl == nil {
+		console.Notef("[%s does not speak in its own voice: --speech NAME names a speech model]\n", t.name())
+	}
+	var playErr error
 	show := func(d text.Delta) bool {
+		if own && len(d.Audio) > 0 && playErr == nil {
+			playErr = t.voice.Play(d.Audio, chatcli.OwnRate)
+		}
 		if d.Reasoning != "" {
 			fmt.Fprint(os.Stderr, chatcli.Dimmed(d.Reasoning))
 			thought = true
@@ -288,6 +298,8 @@ func (t *talker) answer(msg text.Message) error {
 	}
 	var st text.Stats
 	var err error
+	var ownAudio []float32
+	ownRate := chatcli.OwnRate
 	said := "" // the answer, to be spoken
 	t.last, t.sent = msg, true
 	if t.tl != nil {
@@ -309,8 +321,13 @@ func (t *talker) answer(msg text.Message) error {
 			console.Notef("[%d older images and clips are no longer shown to the model: it holds %d]\n", n, text.MaxMedia)
 			msgs = kept
 		}
-		a, err = t.c.Reply(ctx, msgs, t.options(), show)
+		o := t.options()
+		o.Speak = own
+		a, err = t.c.Reply(ctx, msgs, o, show)
 		st, said = a.Stats, a.Text
+		if own && err == nil {
+			ownAudio, ownRate = a.Audio, a.AudioRate
+		}
 		if err == nil || errors.Is(err, context.Canceled) {
 			t.msgs = append(msgs, text.Message{Role: "assistant", Text: a.Text, Reasoning: a.Reasoning})
 		}
@@ -343,7 +360,16 @@ func (t *talker) answer(msg text.Message) error {
 	}
 	console.Notef("[prompt %d tokens, %d new in %.1fs; %d tokens at %.1f tokens/s%s]\n",
 		st.Prompt, st.Prompt-st.Reused, st.Prefill.Seconds(), st.Generated, st.TokensPerSecond(), cut)
-	if t.voice != nil && err == nil && strings.TrimSpace(said) != "" {
+	switch {
+	case own && err == nil:
+		// the model's own speech played to its end, written whole; Ctrl-C stops it
+		sctx, sstop := signal.NotifyContext(context.Background(), os.Interrupt)
+		serr := t.voice.Done(sctx, ownAudio, ownRate)
+		sstop()
+		if serr = cmp.Or(playErr, serr); serr != nil {
+			return serr
+		}
+	case t.voice != nil && !t.voice.Own() && err == nil && strings.TrimSpace(said) != "":
 		// the answer said once it is written; Ctrl-C stops the speech
 		sctx, sstop := signal.NotifyContext(context.Background(), os.Interrupt)
 		serr := t.voice.Say(sctx, said)

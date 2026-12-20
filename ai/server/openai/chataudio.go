@@ -12,8 +12,14 @@ package openai
 // OpenAI's) the answer comes as audio.transcript deltas, then the speech of each sentence as an
 // audio.data delta of pcm16 (16 bit little endian mono at 24 kHz). An answer of tool calls alone
 // is not spoken.
+//
+// A chat model that speaks in its own voice (text.Chatter.Speaks: LFM3-Audio-2B, LFM3-Omni-2B on
+// AMD's NPU) says the answer itself when audio.model names no speech model and the request has no
+// tools nor response_format: its speech is made between its text (text.ChatOptions.Speak), the
+// stream's audio.data as it comes, not after the answer.
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -25,6 +31,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/ai/flow"
 	"github.com/shibukawa/bonsaiai/ai/speech"
+	"github.com/shibukawa/bonsaiai/ai/text"
 	"github.com/shibukawa/bonsaiai/internal/audiofile"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
@@ -42,6 +49,8 @@ type chatAudio struct {
 // voicing is a request's spoken answer: the speech model, its entry (done when the request is)
 // and the options.
 type voicing struct {
+	// own: the chat model's own voice (ownRate), no speech model (sp and en nil)
+	own    bool
 	sp     speaker
 	en     *entry
 	format string
@@ -55,7 +64,7 @@ func (req *chatRequest) wantsAudio() bool { return slices.Contains(req.Modalitie
 
 // voice checks a request's modalities and audio and takes its speech model; on false the error
 // is answered. A request that asks for no audio is nil, true.
-func (s *Server) voicing(w http.ResponseWriter, r *http.Request, req *chatRequest) (*voicing, bool) {
+func (s *Server) voicing(w http.ResponseWriter, r *http.Request, req *chatRequest, c chatter) (*voicing, bool) {
 	bad := func(msg string) { apiError(w, http.StatusBadRequest, "invalid_request_error", "", msg) }
 	for _, m := range req.Modalities {
 		if m != "text" && m != "audio" {
@@ -88,6 +97,9 @@ func (s *Server) voicing(w http.ResponseWriter, r *http.Request, req *chatReques
 	case format != "wav" && format != "mp3" && format != "flac" && format != "pcm16":
 		bad("audio.format is wav, mp3, flac, opus, aac or pcm16")
 		return nil, false
+	}
+	if sp, ok := c.(interface{ Speaks() bool }); ok && a.Model == "" && len(req.Tools) == 0 && req.ResponseFormat == nil && sp.Speaks() {
+		return &voicing{own: true, format: format, lang: a.Language, id: fmt.Sprintf("audio_%d_%d", time.Now().Unix(), s.n.Add(1))}, true
 	}
 	en, code, _, msg := s.find(a.Model, catalog.KindSpeech)
 	if en == nil {
@@ -162,4 +174,18 @@ func (s *Server) spoken(ctx context.Context, v *voicing, answer string) (map[str
 	s.logf("%s: %s, %.1f seconds of speech", v.id, v.en.name, float64(len(all.Samples))/float64(max(all.Rate, 1)))
 	return map[string]any{"id": v.id, "data": base64.StdEncoding.EncodeToString(data),
 		"expires_at": time.Now().Add(time.Hour).Unix(), "transcript": answer}, nil
+}
+
+// ownRate is the rate of a chat model's own speech (LFM3-Audio's and LFM3-Omni's codec), which
+// the deltas of a stream come at.
+const ownRate = 24000
+
+// ownAudio is the message's audio of a chat model's own speech (without stream).
+func ownAudio(v *voicing, a text.Answer) (map[string]any, error) {
+	data, _, err := encodeSpeech(v.format, speech.Audio{Samples: a.Audio, Rate: cmp.Or(a.AudioRate, ownRate)})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": v.id, "data": base64.StdEncoding.EncodeToString(data),
+		"expires_at": time.Now().Add(time.Hour).Unix(), "transcript": a.Text}, nil
 }

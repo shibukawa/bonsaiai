@@ -38,6 +38,7 @@
 package openai
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -527,12 +528,15 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// the speech model of a spoken answer, taken before the answer is written (chataudio.go)
-	voiced, ok := s.voicing(w, r, &req)
+	voiced, ok := s.voicing(w, r, &req, c)
 	if !ok {
 		return
 	}
-	if voiced != nil {
+	if voiced != nil && voiced.en != nil {
 		defer s.done(voiced.en)
+	}
+	if voiced != nil && voiced.own {
+		o.Speak = true // the model's own voice, made between its text
 	}
 
 	id := fmt.Sprintf("chatcmpl-%d-%d", time.Now().Unix(), s.n.Add(1))
@@ -554,6 +558,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		fn = func(d text.Delta) bool {
 			if d.Reasoning != "" {
 				sse(w, chunk(map[string]any{"reasoning_content": d.Reasoning}, nil))
+			}
+			if len(d.Audio) > 0 && voiced != nil {
+				sse(w, chunk(map[string]any{"audio": map[string]any{"id": voiced.id, "data": base64.StdEncoding.EncodeToString(pcm16(speech.Audio{Samples: d.Audio, Rate: ownRate}))}}, nil))
 			}
 			switch {
 			case d.Text != "" && voiced != nil:
@@ -603,7 +610,15 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if len(calls) > 0 {
 			msg["tool_calls"] = calls
 		}
-		if voiced != nil && strings.TrimSpace(a.Text) != "" {
+		if voiced != nil && voiced.own && len(a.Audio) > 0 {
+			audio, err := ownAudio(voiced, a)
+			if err != nil {
+				apiError(w, http.StatusInternalServerError, "server_error", "", err.Error())
+				return
+			}
+			s.logf("%s: %s's own voice, %.1f seconds of speech", voiced.id, c.Name(), float64(len(a.Audio))/float64(cmp.Or(a.AudioRate, ownRate)))
+			msg["content"], msg["audio"] = nil, audio
+		} else if voiced != nil && !voiced.own && strings.TrimSpace(a.Text) != "" {
 			audio, err := s.spoken(r.Context(), voiced, a.Text)
 			if err != nil {
 				if r.Context().Err() == nil {
@@ -627,7 +642,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		sse(w, chunk(map[string]any{"tool_calls": calls}, nil))
 	}
-	if voiced != nil && strings.TrimSpace(a.Text) != "" {
+	if voiced != nil && voiced.own {
+		s.logf("%s: %s's own voice, %.1f seconds of speech", voiced.id, c.Name(), float64(len(a.Audio))/float64(cmp.Or(a.AudioRate, ownRate)))
+		sse(w, chunk(map[string]any{"audio": map[string]any{"id": voiced.id, "expires_at": time.Now().Add(time.Hour).Unix()}}, nil))
+	} else if voiced != nil && strings.TrimSpace(a.Text) != "" {
 		// the speech of each sentence as it is made
 		seconds := 0.0
 		err := s.speak(r.Context(), voiced, a.Text, func(au speech.Audio) error {

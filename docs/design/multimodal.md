@@ -234,11 +234,11 @@ In order:
    hash would let it be kept.
 2. **Gemma 4's and Qwen3.5's towers.** Gemma 4 E2B reads images and audio only from a manual AMD export,
    and models.yaml does not list it so. Qwen3.5's vision tower is not converted.
-3. **Output.** A chat answer is spoken by a speech model the caller names (below, "Spoken answers");
-   LFM3-Audio's own interleaved speech (`<|mixed_start|>`) and LFM3-Omni's depth decoder are not used
-   yet, nor is speech made while the answer is written (the chat model and the speech model take
-   turns). An image answer stays with `imagegen`, which the caller runs; no small chat model makes
-   images.
+3. **Output.** A chat answer is spoken by a speech model the caller names, or on AMD's NPU by
+   LFM3-Audio-2B and LFM3-Omni-2B in their own voice (below, "Spoken answers"). Their own voice on
+   Apple's and Qualcomm's NPUs (their chat programs give no hidden state), and their own voice in
+   Japanese (it is not understood: below), are left. An image answer stays with `imagegen`, which the
+   caller runs; no small chat model makes images.
 
 ## Spoken answers
 
@@ -262,3 +262,45 @@ not name or turn on.
   characters zh, else the model's own en) unless the caller says
 - The answer is spoken once it is written: on an NPU the two models do not run at once. The first
   sentence's speech comes after the whole answer, not after the first sentence
+
+### The model's own voice (LFM3-Audio-2B, LFM3-Omni-2B on AMD's NPU)
+
+The model writes its speech between its text, as the model cards' voice chat ("Respond with
+interleaved text and audio." and an answer that opens with `<|mixed_start|>`; the checkpoints'
+`_generate`): blocks of 6 text tokens and 12 frames of 80 ms in turn, until `<|text_end|>` closes the
+text; the speech goes on to the depth decoder's end of audio, then the answer to `<|im_end|>`.
+
+- A frame: the depth decoder picks its 12 codes by MaskGIT from the text model's final hidden state
+  h, which the export writes to `bonsaiai_hidden` (`iron_lfm3 --speech-hidden`, AMD version 8: the
+  prompt chunks, the placed chunk and the decode step, whose resident kernel makes h inside its head,
+  so it is made again beside it by one `sandwich_add`); the frame goes back to the model as one row,
+  the sum of its codes' `codebook_embedding` rows (`iron.Model.StepRow`). The end of audio's frame is
+  read too, not spoken
+- The parts: the depth decoder, the codec and the tables of the speech model models.yaml names in the
+  chat model's `settings.speech` (LFM3-Audio-2B-TTS, LFM3-Omni-2B-TTS: the same checkpoint's), made
+  ready at the first spoken answer (`speech.Voice`: Synth without its text model)
+- `chat.Engine.GenerateMixed`: the text slots pick tokens (never the placeholders), the speech slots
+  read h, pick a frame and read it back; no drafts and no thinking budget. The cache's tokens mark a
+  frame as no token (`frameFed`), so that no later prompt is taken to share the cache past it. A text
+  answer of these models never picks `<|mixed_start|>` nor `<|audio_start|>` (the cards' suppress_mixed
+  and suppress_audio_out): asked to transcribe a clip, LFM3-Omni answered in speech, its tags in the text
+- `text.ChatOptions.Speak`, `text.Chatter.Speaks`, `text.Delta.Audio` (the samples decoded every 12
+  frames, the codec over the frames since the last with its look back), `text.Answer.Audio`; the
+  server's `modalities` and bonsaiai-chat `--speak` take the model's own voice when no speech model is
+  named (`audio.model`, `--speech`) and the request has no tools nor format. bonsaiai-agent's last
+  answers are said by a speech model
+
+Measured on the Ryzen AI 9 365 (2026-12-20; what was said by LFM3-Omni-2B's ASR):
+
+| Model, question | Speech | Heard |
+|---|---|---|
+| LFM3-Omni-2B, "What is the tallest mountain in Japan? ..." (bonsaiai-chat) | 9.1 s, made in 10 s | "The tallest mountain in Japan is Mount Fuji. It rises to about 3,777 meters, making it the country's highest peak." |
+| LFM3-Audio-2B, the same | 9.8 s | "The tallest mountain in Japan is Mount Fuji. Its peak rises to about 3,777 meters, ..." |
+| LFM3-Omni-2B, "Name two colors ..." (the server, stream) | 1.8 s, the first audio after 1.0 s | "Red and blue." |
+| LFM3-Omni-2B / LFM3-Audio-2B, in Japanese | 12.6 / 16.6 s | not words: "洞穴サイコフォームはフシャザマス。…約3777メートル…" / "زندдесь, элла, да, философия…" |
+
+Their TTS in Japanese is understood (LFM3-Audio-2B-TTS: "日本で一番高い山は富士山です。…"), and
+their own voice in English is, through the same code: their interleaved speech in Japanese is the
+models' (not tried with the reference implementation). Japanese answers want a speech model
+(`--speech speech`, `audio.model`). A text answer of version 8 runs as version 7's (28.1 tokens/s,
+29.4 to 29.9 for version 7 the same day).

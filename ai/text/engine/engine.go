@@ -73,6 +73,7 @@ type chatter struct {
 	e     *chat.Engine
 	model string
 	def   chat.Model
+	vs    voices // its own voice's speech output (speak.go)
 }
 
 func (c *chatter) Model() string      { return c.model }
@@ -125,6 +126,12 @@ func (c *chatter) OnNPU() bool      { return c.e.OnNPU() }
 func (c *chatter) Device() string   { return c.e.DeviceName() }
 
 func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOptions, fn func(text.Delta) bool) (text.Answer, error) {
+	if o.Speak {
+		if o.Raw {
+			return text.Answer{}, errors.New("text: a raw prompt is not spoken")
+		}
+		return c.speak(ctx, msgs, o, fn)
+	}
 	if o.Raw {
 		prompt, err := rawPrompt(msgs, o)
 		if err != nil {
@@ -221,6 +228,7 @@ func (c *chatter) Count(ctx context.Context, msgs []text.Message, o text.ChatOpt
 func (c *chatter) Close() error {
 	unlock, _ := c.turn.Lock(context.Background(), "", "closing", nil) // after the call running
 	defer unlock()
+	c.closeVoice()
 	return c.e.Close()
 }
 

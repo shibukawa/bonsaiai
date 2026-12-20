@@ -214,6 +214,11 @@ type ChatOptions struct {
 	// tools or thinking; the answer is the text generated after it, its special tokens
 	// included (the completions API of OpenAI's, which continues a text).
 	Raw bool
+	// Speak asks a model that speaks (Chatter.Speaks: LFM3-Audio-2B, LFM3-Omni-2B on AMD's NPU) for
+	// its answer in its own voice besides the text, written between its text in blocks as the
+	// model card's voice chat does: the speech in Answer.Audio, and as it is made in Delta.Audio.
+	// Not with Tools, Format or Raw.
+	Speak bool
 }
 
 // Answer is a chat model's answer.
@@ -229,6 +234,10 @@ type Answer struct {
 	// Prompt is the conversation as the model read it, in its chat format, and Raw the text it
 	// generated with the format's tags: what to look at when an answer is wrong.
 	Prompt, Raw string
+	// Audio is the model's speech of the answer (ChatOptions.Speak): mono samples in [-1, 1] at
+	// AudioRate a second.
+	Audio     []float32
+	AudioRate int
 }
 
 // Stats are what answering took.
@@ -255,9 +264,11 @@ func (s Stats) TokensPerSecond() float64 {
 	return float64(s.Generated) / max(s.Decode.Seconds(), 1e-9)
 }
 
-// Delta is what an answer adds as it is generated: to its thinking and to its text.
+// Delta is what an answer adds as it is generated: to its thinking and to its text, and of a
+// spoken answer (ChatOptions.Speak) its speech, samples at Answer.AudioRate.
 type Delta struct {
 	Reasoning, Text string
+	Audio           []float32
 }
 
 // Chatter answers conversations with a chat model. It runs one request at a time; others wait.
@@ -278,6 +289,7 @@ type chatterImpl interface {
 	Context() int
 	Images() bool
 	Audio() bool
+	Speaks() bool
 	OnNPU() bool
 	Device() string
 	Reply(ctx context.Context, msgs []Message, o ChatOptions, fn func(Delta) bool) (Answer, error)
@@ -336,6 +348,10 @@ func (c *Chatter) Context() int { return airpc.ProxyValue(c.p, "Context", chatte
 func (c *Chatter) Images() bool { return airpc.ProxyValue(c.p, "Images", chatterImpl.Images) }
 
 func (c *Chatter) Audio() bool { return airpc.ProxyValue(c.p, "Audio", chatterImpl.Audio) }
+
+// Speaks reports whether the model answers in its own voice besides the text (ChatOptions.Speak):
+// LFM3-Audio-2B and LFM3-Omni-2B of an export that writes their hidden state, on AMD's NPU.
+func (c *Chatter) Speaks() bool { return airpc.ProxyValue(c.p, "Speaks", chatterImpl.Speaks) }
 
 // OnNPU reports whether the programs were verified to run on the NPU.
 func (c *Chatter) OnNPU() bool { return airpc.ProxyValue(c.p, "OnNPU", chatterImpl.OnNPU) }
