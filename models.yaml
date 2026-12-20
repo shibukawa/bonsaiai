@@ -336,14 +336,16 @@ models:
     machine: 8
     # AMD (2026-12-20, docs/design/amd-llm.md): one cache (--joined-kv), a context of 64512 here and 128000 from 16 GB;
     # 2719 MiB pinned at 64512 (Omni and LFM3-1.7B), the process's 0.4 GB added (and the towers' 0.8, where a model has them). Qualcomm, from 16 GB (every Snapdragon machine): a cache
-    # of 128000 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both
+    # of 98304 positions (ggml-context), 22.5 KB a position over the 32768 measured. Estimates, both. Not
+    # 128000: with its two QNN encoders and LFM3-Audio-2B-TTS beside it the DSP's session ended at the
+    # first answer (dspqueue_read 0xd; 114688 ran, docs/design/qualcomm-hexagon.md)
     # on AMD's NPU, its own voice between its text (bonsaiai-chat --speak, the server's modalities audio): the depth decoder,
     # codec and tables of LFM3-Omni-2B-TTS's export, made ready at the first spoken answer (ai/text/engine speak.go)
     # one value, not one by vendor: a vendor's would have chat's init ask which NPU is here (TestBuiltinAsksNoVendor)
     settings: {speech: LFM3-Omni-2B-TTS}
     memory: {amd: 3.9, apple: 3.1, intel: 3.1, qualcomm: 3.8}
     variants:
-      16: {export: {amd-xdna2: LFM3-Omni-2B.amd-npu2-q4-c128000}, memory: {amd: 5.4, qualcomm: 6.0}, settings: {ggml-context: {qualcomm: "128000"}}}
+      16: {export: {amd-xdna2: LFM3-Omni-2B.amd-npu2-q4-c128000}, memory: {amd: 5.4, qualcomm: 5.3}, settings: {ggml-context: {qualcomm: "98304"}}}
     export: {amd-xdna2: LFM3-Omni-2B.amd-npu2-q4-c64512}
     # bytes: Qualcomm's the ggml-hexagon package (1.49 GB) and the QNN package its encoders come from
     # (4.59 GB, held whole)
