@@ -40,6 +40,7 @@ type ChatCmd struct {
 	chatcli.ConvertFlags
 	chatcli.SamplingFlags
 	chatcli.EncoderFlags
+	chatcli.SpeakFlags
 }
 
 // Run loads the model and answers the prompt, or talks.
@@ -63,6 +64,10 @@ func (c *ChatCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 		system: c.System, tr: text.TranslateOptions{To: c.To, From: c.From, Form: c.Form}}
 	t.use(run)
 	defer func() { t.run.close() }() // the model at the end, which /model may have changed
+	if t.voice, err = chatcli.OpenVoice(ctx, &c.LoadFlags, &c.SpeakFlags); err != nil {
+		return err
+	}
+	defer t.voice.Close()
 	chatcli.Prepared(run.rt)
 	cm.Keep(ctx)
 	stop() // Ctrl-C stops an answer, not the chat
@@ -189,6 +194,7 @@ type talker struct {
 	flags       chatcli.SamplingFlags // the sampling flags, over the model's own (sampling)
 	seed        uint64
 	tr          text.TranslateOptions
+	voice       *chatcli.Voice // what says the answers (--speak, --speak-out; nil for none)
 }
 
 // use makes r the model that answers (nil: none).
@@ -282,6 +288,7 @@ func (t *talker) answer(msg text.Message) error {
 	}
 	var st text.Stats
 	var err error
+	said := "" // the answer, to be spoken
 	t.last, t.sent = msg, true
 	if t.tl != nil {
 		t.lastAt = len(t.pairs)
@@ -289,7 +296,7 @@ func (t *talker) answer(msg text.Message) error {
 		o.History, o.MaxTokens, o.Sampling, o.Seed = t.pairs, t.options().MaxTokens, t.options().Sampling, t.seed
 		var tr text.Translation
 		tr, err = t.tl.Reply(ctx, msg.Text, o, show)
-		st = tr.Stats
+		st, said = tr.Stats, tr.Text
 		if err == nil || errors.Is(err, context.Canceled) {
 			t.pairs = append(t.pairs, text.Pair{Source: msg.Text, Target: tr.Text})
 		}
@@ -303,7 +310,7 @@ func (t *talker) answer(msg text.Message) error {
 			msgs = kept
 		}
 		a, err = t.c.Reply(ctx, msgs, t.options(), show)
-		st = a.Stats
+		st, said = a.Stats, a.Text
 		if err == nil || errors.Is(err, context.Canceled) {
 			t.msgs = append(msgs, text.Message{Role: "assistant", Text: a.Text, Reasoning: a.Reasoning})
 		}
@@ -336,6 +343,15 @@ func (t *talker) answer(msg text.Message) error {
 	}
 	console.Notef("[prompt %d tokens, %d new in %.1fs; %d tokens at %.1f tokens/s%s]\n",
 		st.Prompt, st.Prompt-st.Reused, st.Prefill.Seconds(), st.Generated, st.TokensPerSecond(), cut)
+	if t.voice != nil && err == nil && strings.TrimSpace(said) != "" {
+		// the answer said once it is written; Ctrl-C stops the speech
+		sctx, sstop := signal.NotifyContext(context.Background(), os.Interrupt)
+		serr := t.voice.Say(sctx, said)
+		sstop()
+		if serr != nil {
+			return serr
+		}
+	}
 	if console.Profile {
 		// the steps' profile is of the process that ran them: bonsaiaid's (chatcmd.Profile)
 		if err := chatcmd.Profile(context.Background(), os.Stderr); err != nil {

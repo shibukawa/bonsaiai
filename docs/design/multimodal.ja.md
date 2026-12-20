@@ -198,6 +198,22 @@ OpenCode の最初の要求 (ユーザーの言葉の前だけで LFM3 の 12.1K
    トークン ID がプロセスごとに振り直されるためです。ID を中身のハッシュから決めれば残せます。
 2. **Gemma 4 と Qwen3.5 のタワー。** Gemma 4 E2B が画像と音声を読むのは手で作った AMD の書き出しだけで、models.yaml にもそうは書いてありません。
    Qwen3.5 の vision タワーは変換していません。
-3. **出力。** チャットの答えが画像や音声になることはありません。音声は最後に回します。まずサーバーの `modalities: ["text", "audio"]` を、
-   呼び出し側が指定した読み上げのモデルで返します。次に LFM3-Audio 自身が文と交互に出す音声 (`<|mixed_start|>`) と、LFM3-Omni の
-   depth decoder です。画像の答えは呼び出し側が動かす `imagegen` のままにします。画像を作る小さなチャットのモデルはありません。
+3. **出力。** チャットの答えは、呼び出し側が指定した読み上げのモデルで音声にします (下の「音声で答える」)。LFM3-Audio 自身が文と交互に出す音声
+   (`<|mixed_start|>`) と LFM3-Omni の depth decoder はまだ使いません。答えを書きながらの読み上げもしません (チャットのモデルと読み上げの
+   モデルが交互に動く)。画像の答えは呼び出し側が動かす `imagegen` のままにします。画像を作る小さなチャットのモデルはありません。
+
+## 音声で答える
+
+答えを書くのはチャットのモデルで、読むのはサーバーやコマンドが出す読み上げのモデルです (`speech.Speak`: Supertonic 3、LFM3-Audio-2B-TTS)。
+呼び出し側が頼んだときだけ読み、指定も有効化もされていないモデルを足すことはしません。
+
+- サーバー: `/v1/chat/completions` に `modalities: ["text", "audio"]` と `audio` (`voice`、`format`、bonsaiai の `model` と `language`)。
+  OpenAI と同じ形です (`ai/server/openai/chataudio.go`)。`stream` なしでは `message.audio` に音声 (base64) と、`transcript` として答えを入れ、
+  `content` は null。`stream` では答えを `audio.transcript` の差分で送り、続けて文ごとの音声を `pcm16` の `audio.data` の差分で送ります。
+  読み上げのモデルは答えを書く前に取ります。出せない要求は、チャットのモデルが動く前に断るためです
+- bonsaiai-chat の `--speak` (スピーカー。oto で、鳴らすときにシステムの音のライブラリを読み込むので、実行ファイルのリンクは増えない) と
+  `--speak-out FILE`。bonsaiai-agent の `--speak` はタスクごとの最後の答えを読みます (`internal/chatcli/speak.go`)
+- 読む内容: Markdown を除いた答え (`speech.SpokenText`: コードブロックは「(code)」、リンクはその文字、表の行はセル) を文に切り
+  (`flow.SplitSentences`)、文ごとに読みます。次の文を作る間に、前の文を鳴らすか送ります。種は答えで 1 つ。言語は文字から決めます
+  (`speech.GuessLanguage`: かなか漢字なら ja、ハングルなら ko、漢字だけなら zh、ほかはモデルの en)。呼び出し側が指定すればそれに従います
+- 読み上げは答えを書き終えてからです。NPU で 2 つのモデルを同時には動かしません。最初の文の音声は、最初の文の後ではなく答え全体の後に出ます

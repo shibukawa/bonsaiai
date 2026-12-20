@@ -30,7 +30,8 @@
 // repetition_penalty, seed, stop, reasoning_effort (none, minimal and low turn the thinking off,
 // medium and high on), response_format (json_object, json_schema: the answer is checked, not
 // constrained, text.Format) and chat_template_kwargs (enable_thinking, preserve_thinking, and a
-// translation model's target_lang, source_lang, form, context and glossary). Of the embeddings'
+// translation model's target_lang, source_lang, form, context and glossary), and modalities and
+// audio for an answer spoken too (chataudio.go). Of the embeddings'
 // it reads input (a string or a list of them), encoding_format (float or base64), dimensions (the
 // model's only), and two fields of other embedding APIs: input_type (query, search_query;
 // document, search_document, passage) and truncate.
@@ -49,11 +50,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/speech"
 	"github.com/shibukawa/bonsaiai/ai/text"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"github.com/shibukawa/bonsaiai/internal/chatwire"
@@ -234,7 +237,10 @@ type chatRequest struct {
 	MaxCompletionTokens int `json:"max_completion_tokens"`
 	generation
 	ReasoningEffort string `json:"reasoning_effort"`
-	ResponseFormat  *struct {
+	// Modalities and Audio ask for the answer spoken too (chataudio.go)
+	Modalities     []string   `json:"modalities"`
+	Audio          *chatAudio `json:"audio"`
+	ResponseFormat *struct {
 		Type       string `json:"type"`
 		JSONSchema *struct {
 			Schema json.RawMessage `json:"schema"`
@@ -520,6 +526,14 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// the speech model of a spoken answer, taken before the answer is written (chataudio.go)
+	voiced, ok := s.voicing(w, r, &req)
+	if !ok {
+		return
+	}
+	if voiced != nil {
+		defer s.done(voiced.en)
+	}
 
 	id := fmt.Sprintf("chatcmpl-%d-%d", time.Now().Unix(), s.n.Add(1))
 	created := time.Now().Unix()
@@ -541,7 +555,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			if d.Reasoning != "" {
 				sse(w, chunk(map[string]any{"reasoning_content": d.Reasoning}, nil))
 			}
-			if d.Text != "" {
+			switch {
+			case d.Text != "" && voiced != nil:
+				sse(w, chunk(map[string]any{"audio": map[string]any{"id": voiced.id, "transcript": d.Text}}, nil))
+			case d.Text != "":
 				sse(w, chunk(map[string]any{"content": d.Text}, nil))
 			}
 			flush()
@@ -586,6 +603,17 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if len(calls) > 0 {
 			msg["tool_calls"] = calls
 		}
+		if voiced != nil && strings.TrimSpace(a.Text) != "" {
+			audio, err := s.spoken(r.Context(), voiced, a.Text)
+			if err != nil {
+				if r.Context().Err() == nil {
+					s.logf("%s: %s: %v", id, voiced.en.name, err)
+					apiError(w, http.StatusInternalServerError, "server_error", "", voiced.en.name+": "+err.Error())
+				}
+				return
+			}
+			msg["content"], msg["audio"] = nil, audio
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id": id, "object": "chat.completion", "created": created, "model": c.Name(), "seed": o.Seed,
 			"choices": []map[string]any{{"index": 0, "message": msg, "finish_reason": a.Finish}},
@@ -598,6 +626,26 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			calls[i]["index"] = i
 		}
 		sse(w, chunk(map[string]any{"tool_calls": calls}, nil))
+	}
+	if voiced != nil && strings.TrimSpace(a.Text) != "" {
+		// the speech of each sentence as it is made
+		seconds := 0.0
+		err := s.speak(r.Context(), voiced, a.Text, func(au speech.Audio) error {
+			seconds += float64(len(au.Samples)) / float64(max(au.Rate, 1))
+			sse(w, chunk(map[string]any{"audio": map[string]any{"id": voiced.id, "data": base64.StdEncoding.EncodeToString(pcm16(au))}}, nil))
+			flush()
+			return nil
+		})
+		if err != nil {
+			if r.Context().Err() == nil {
+				s.logf("%s: %s: %v", id, voiced.en.name, err)
+				sse(w, map[string]any{"error": map[string]any{"message": voiced.en.name + ": " + err.Error(), "type": "server_error"}})
+				flush()
+			}
+			return
+		}
+		s.logf("%s: %s, %.1f seconds of speech", voiced.id, voiced.en.name, seconds)
+		sse(w, chunk(map[string]any{"audio": map[string]any{"id": voiced.id, "expires_at": time.Now().Add(time.Hour).Unix()}}, nil))
 	}
 	sse(w, chunk(map[string]any{}, a.Finish))
 	if req.StreamOptions.IncludeUsage {
