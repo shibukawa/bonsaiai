@@ -3,7 +3,9 @@
 An application of amd/IRON kept in bonsaiai, exported by ``iron_export_lm.py iron_lfm3audio:Lfm3Audio``. The
 text model is ``iron_lfm3.Lfm3`` under the checkpoint's ``lfm``; the audio tower writes a clip's
 soft tokens where the placed prompt chunk puts them in place of its ``<|audio|>`` placeholders
-(IRON's ``Multimodal``). The speech output (the depth decoder and the codec) is not built.
+(IRON's ``Multimodal``). The speech output's depth decoder and codec are not in it: they are
+LFM3-Audio-2B-TTS's export (iron_lfm3speech.py); with ``--speech-hidden`` the text model writes
+the final norm's output to ``bonsaiai_hidden`` (iron_lfm3.SPEECH), which they read.
 
 The tower (``Lfm3AudioEncoder`` and ``Lfm3AudioProjector``) takes a clip's log-mel features,
 which the host computes (bonsaiai's lfm3audio features, as its Core ML encoder's input): ``(frames
@@ -487,7 +489,7 @@ def bonsaiai_model(a, name: str):
     import iron_lfm3
 
     if a.q4:
-        iron_lfm3.install_q4(attn=a.attn, conv=a.conv, joined=a.joined_kv)
+        iron_lfm3.install_q4(attn=a.attn, conv=a.conv, joined=a.joined_kv, speech=a.speech_hidden)
     models = {"Lfm3Audio": Lfm3Audio}
     if name not in models:
         raise SystemExit(f"{__name__} makes Lfm3Audio, not {name}")

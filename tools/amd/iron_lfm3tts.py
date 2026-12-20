@@ -13,11 +13,16 @@ audio encoder) as ``Lfm3`` does, with two differences for internal/speech:
 
 The head stays (its logits are not read when speaking): the decode step's version is the
 shared decoder's.
+
+``Lfm3OmniTts`` is LFM3-Omni-2B's text model the same way (``text_config`` of its checkpoint,
+``model.language_model``): the export of LFM3-Omni-2B-TTS (iron_lfm3speech.py picks the class by
+the checkpoint's model_type).
 """
 
 import dataclasses
 
 import iron
+from iron.lm import subtree
 from iron_lfm3 import Lfm3, Lfm3Config
 from ml_dtypes import bfloat16
 
@@ -47,6 +52,26 @@ class Lfm3Tts(Lfm3):
         return self.lm_head(h)
 
 
+@dataclasses.dataclass(frozen=True)
+class Lfm3OmniTtsConfig(Lfm3Config):
+    """``Lfm3Config`` under ``text_config`` (LFM3-Omni's config.json)."""
+
+    json_prefix = "text_config."
+
+
+class Lfm3OmniTts(Lfm3Tts):
+    """LFM3-Omni's text model, its final hidden state out in ``bonsaiai_hidden``."""
+
+    config = Lfm3OmniTtsConfig
+
+    def __init__(self, config: Lfm3OmniTtsConfig, weights):
+        Lfm3.__init__(self, config, subtree(weights, model=weights.model.language_model))
+        self.hidden = iron.state((1, config.hidden_size), bfloat16, name=HIDDEN)
+
+
+MODELS = {"Lfm3Tts": Lfm3Tts, "Lfm3OmniTts": Lfm3OmniTts}
+
+
 def bonsaiai_arguments(ap, name: str) -> None:
     import iron_lfm3
 
@@ -58,22 +83,27 @@ def bonsaiai_model(a, name: str):
     Apple's speech is spoiled by 4 bits)."""
     import iron_lfm3
 
-    if name != "Lfm3Tts":
-        raise SystemExit(f"{__name__} makes Lfm3Tts, not {name}")
+    if name not in MODELS:
+        raise SystemExit(f"{__name__} makes {', '.join(MODELS)}, not {name}")
     if a.q4:
         iron_lfm3.install_q4(attn=a.attn, conv=a.conv, mlp="q8", head="q8")
-    return Lfm3Tts
+    return MODELS[name]
 
 
 def main(argv=None) -> int:
     """iron_export_lm.py iron_lfm3tts:Lfm3Tts CHECKPOINT OUT --q4 ...: this module's model (its
-    hooks above)."""
+    hooks above), Lfm3OmniTts for an LFM3-Omni checkpoint (model_type lfm3_omni)."""
+    import json
     import sys
+    from pathlib import Path
 
     import iron_export_lm
 
     args = list(sys.argv[1:] if argv is None else argv)
-    return iron_export_lm.main(["iron_lfm3tts:Lfm3Tts", *args])
+    name = "Lfm3Tts"
+    if args and json.loads((Path(args[0]) / "config.json").read_text()).get("model_type") == "lfm3_omni":
+        name = "Lfm3OmniTts"
+    return iron_export_lm.main([f"iron_lfm3tts:{name}", *args])
 
 
 if __name__ == "__main__":

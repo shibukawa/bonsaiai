@@ -103,18 +103,43 @@ class DepthConfig:
 
     @classmethod
     def of(cls, cfg: dict) -> "DepthConfig":
-        d = cfg["depthformer"]
-        if cfg.get("model_type") != "lfm3_audio":
-            raise SystemExit(f"model_type {cfg.get('model_type')}: LFM3-Audio's (lfm3_audio) is supported")
+        kind = cfg.get("model_type")
+        if kind == "lfm3_audio":
+            d, codebooks, vocab, text_hidden = cfg["depthformer"], cfg["codebooks"], cfg["audio_vocab_size"], cfg["lfm"]["hidden_size"]
+        elif kind == "lfm3_omni":
+            # LFM3-Omni's depth decoder: the same stack under other keys
+            d, codebooks, vocab, text_hidden = cfg["depth_config"], cfg["num_codebooks"], cfg["codebook_size"], cfg["text_config"]["hidden_size"]
+        else:
+            raise SystemExit(f"model_type {kind}: LFM3-Audio's (lfm3_audio) and LFM3-Omni's (lfm3_omni) are supported")
         if d.get("is_causal") or d.get("use_sandwich_norm") or any(t != "full_attention" for t in d["layer_types"]):
             raise SystemExit("the depthformer: a bidirectional stack of attention layers without sandwich norms")
         c = cls(hidden=d["hidden_size"], mlp=d["intermediate_size"], layers=d["num_hidden_layers"], heads=d["num_attention_heads"],
                 kv_heads=d.get("num_key_value_heads") or d["num_attention_heads"], head_dim=d.get("head_dim") or d["hidden_size"] // d["num_attention_heads"],
-                eps=d.get("norm_eps", 1e-5), theta=d["rope_parameters"]["full_attention"]["rope_theta"], codebooks=cfg["codebooks"],
-                vocab=cfg["audio_vocab_size"], text_hidden=cfg["lfm"]["hidden_size"])
+                eps=d.get("norm_eps", 1e-5), theta=d["rope_parameters"]["full_attention"]["rope_theta"], codebooks=codebooks,
+                vocab=vocab, text_hidden=text_hidden)
         if c.head_dim != 32 or c.codebooks > ROWS or c.vocab > VOCAB_PAD:
             raise SystemExit(f"the depthformer's heads of {c.head_dim}, {c.codebooks} codebooks of {c.vocab}: heads of 32, at most {ROWS} of {VOCAB_PAD}")
         return c
+
+
+@dataclasses.dataclass(frozen=True)
+class Names:
+    """Where the checkpoint keeps the depthformer and the host's tables (lfm3gen.ParseDepth's):
+    LFM3-Audio's at its top, LFM3-Omni's under model.depth_decoder. Not in DepthConfig, which the
+    depth graph's manifest records."""
+
+    stack: str = "depthformer.model."
+    linear: str = "depth_linear."
+    embeddings: str = "depth_embeddings."
+    mask: str = "mask_embedding"
+    feedback: str = "codebook_embedding.weight"
+
+    @classmethod
+    def of(cls, cfg: dict) -> "Names":
+        if cfg.get("model_type") == "lfm3_omni":
+            return cls("model.depth_decoder.model.", "model.depth_decoder.depth_linear.", "model.depth_decoder.depth_embeddings.",
+                       "model.depth_decoder.mask_embedding", "model.codebook_embedding.weight")
+        return cls()
 
 
 def spread(w: np.ndarray, heads: int, d: int = 32) -> np.ndarray:
@@ -132,9 +157,9 @@ def spread_norm(w: np.ndarray, d: int = 32) -> np.ndarray:
 
 
 class DepthLayer(iron.Graph):
-    def __init__(self, c: DepthConfig, w, i: int):
+    def __init__(self, c: DepthConfig, w, i: int, n: Names = Names()):
         self.c = c
-        p = f"depthformer.model.layers.{i}."
+        p = f"{n.stack}layers.{i}."
         g = lambda n: f32(w[p + n])  # noqa: E731
         H, G, D = c.heads, c.kv_heads, c.head_dim
         self.n1, self.n2 = iron.param(bf(g("operator_norm.weight"))), iron.param(bf(g("ffn_norm.weight")))
@@ -171,18 +196,18 @@ class Depth(iron.Graph):
     """One MaskGIT pass: ``x`` (64, hidden) the codebooks' embeddings (rows 0..11), ``h`` (1, text
     hidden); per call ``nk``, the codebooks. Output (codebooks, 2048): each codebook's logits."""
 
-    def __init__(self, c: DepthConfig, w):
+    def __init__(self, c: DepthConfig, w, n: Names = Names()):
         self.c = c
         E, N = c.hidden, c.codebooks
-        self.lin, self.linb = iron.param(bf(w["depth_linear.weight"])), iron.param(bf(w["depth_linear.bias"]))
+        self.lin, self.linb = iron.param(bf(w[n.linear + "weight"])), iron.param(bf(w[n.linear + "bias"]))
         self.proj = iron.state((ROWS, E))
-        self.layers = [DepthLayer(c, w, i) for i in range(c.layers)]
-        self.norm = iron.param(bf(w["depthformer.model.embedding_norm.weight"]))
+        self.layers = [DepthLayer(c, w, i, n) for i in range(c.layers)]
+        self.norm = iron.param(bf(w[n.stack + "embedding_norm.weight"]))
         self.cb_norms, self.tables = [], []
         for cb in range(N):
-            self.cb_norms.append(iron.param(bf(w[f"depth_embeddings.{cb}.embedding_norm.weight"])))
+            self.cb_norms.append(iron.param(bf(w[f"{n.embeddings}{cb}.embedding_norm.weight"])))
             t = np.zeros((VOCAB_PAD, E), np.float32)
-            t[: c.vocab] = f32(w[f"depth_embeddings.{cb}.embedding.weight"])
+            t[: c.vocab] = f32(w[f"{n.embeddings}{cb}.embedding.weight"])
             self.tables.append(iron.param(bf(t)))
         # the angles of positions 0..63, a row per position (RoPE's rows are position-major)
         self.angles = iron.param(bf(rope_table(ROWS, 2 * c.head_dim, c.theta, c.head_dim // 2)))
@@ -338,9 +363,10 @@ class Codec(iron.Graph):
 # --- the export -----------------------------------------------------------------------------
 
 
-def write_tables(out: Path, w, d: DepthConfig) -> None:
-    """tables.safetensors: the host's tables of internal/speech (bf16)."""
-    names = ["codebook_embedding.weight", "mask_embedding"] + [f"depth_embeddings.{cb}.embedding.weight" for cb in range(d.codebooks)]
+def write_tables(out: Path, w, d: DepthConfig, nm: Names = Names()) -> None:
+    """tables.safetensors: the host's tables of internal/speech (bf16), by the checkpoint's names
+    (lfm3gen.Depth's Feedback, MaskEmbedding and Table)."""
+    names = [nm.feedback, nm.mask] + [f"{nm.embeddings}{cb}.embedding.weight" for cb in range(d.codebooks)]
     header, blobs, at = {}, [], 0
     for n in names:
         b = bf(w[n]).tobytes()
@@ -370,6 +396,7 @@ def main(argv=None) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     cfg = json.loads((a.root / "config.json").read_text())
     dc = DepthConfig.of(cfg)
+    names = Names.of(cfg)
     rng = np.random.default_rng(0)
     if "text" in a.only:
         t0 = time.time()
@@ -388,7 +415,7 @@ def main(argv=None) -> int:
     w = (RandomWeights if a.random else Safetensors)(a.root / "model.safetensors")
     if "depth" in a.only:
         t0 = time.time()
-        g = Depth(dc, w)
+        g = Depth(dc, w, names)
         cg = g.compile(x=(ROWS, dc.hidden), h=(1, dc.text_hidden))
         meta = dict(config=dataclasses.asdict(dc), values=dict(nk=dc.codebooks),
                     program=dict(inputs=dict(x=dict(shape=[1, dc.codebooks, dc.hidden]), h=dict(shape=[1, 1, dc.text_hidden])),
@@ -400,7 +427,7 @@ def main(argv=None) -> int:
             x[: dc.codebooks] = rng.standard_normal((dc.codebooks, dc.hidden)) * 0.05
             h = rng.standard_normal((1, dc.text_hidden)).astype(np.float32)
             write_check(g, m, a.out / "depth", dict(x=bf(x), h=bf(h)), dict(nk=dc.codebooks))
-        write_tables(a.out, w, dc)
+        write_tables(a.out, w, dc, names)
     if "codec" in a.only:
         t0 = time.time()
         ccfg = json.loads((a.root / "audio_tokenizer" / "config.json").read_text())

@@ -1,7 +1,9 @@
 """LFM3-Omni (Liquid AI's LFM3-Omni-2B) on IRON: LFM3 with LFM3-VL's vision tower and LFM3-Audio's audio encoder.
 
 An application of amd/IRON kept in bonsaiai, exported by ``iron_export_lm.py iron_lfm3omni:Lfm3Omni``: images
-and audio in, text out (the speech output is not built). The text model is ``iron_lfm3.Lfm3``
+and audio in, text out; with ``--speech-hidden`` the final norm's output in ``bonsaiai_hidden``
+(iron_lfm3.SPEECH) for the speech, whose depth decoder and codec are LFM3-Omni-2B-TTS's export
+(iron_lfm3speech.py). The text model is ``iron_lfm3.Lfm3``
 under ``text_config``, the vision tower ``iron_lfm3vl.VisionTower`` under ``vision_config`` and
 the audio encoder ``iron_lfm3audio.AudioTower`` under ``audio_encoder_config`` (its LFM2 stack
 under ``audio_encoder_config.text_config``). The checkpoint names its parts as transformers'
@@ -155,7 +157,7 @@ def bonsaiai_model(a, name: str):
     import iron_lfm3
 
     if a.q4:
-        iron_lfm3.install_q4(attn=a.attn, conv=a.conv, joined=a.joined_kv)
+        iron_lfm3.install_q4(attn=a.attn, conv=a.conv, joined=a.joined_kv, speech=a.speech_hidden)
     models = {"Lfm3Omni": Lfm3Omni}
     if name not in models:
         raise SystemExit(f"{__name__} makes Lfm3Omni, not {name}")
