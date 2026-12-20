@@ -1010,11 +1010,12 @@ models:
       amd-xdna2:
         lfm3-omni-2b-tts.amd-npu2: v1 sha256:aa61f4816f4eff8223f4c18b62bd57d235ef94dbe1bfb17db74c8378198b4c51
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
-    # pinned for the export for AMD's NPU (tools/amd/iron_lfm3speech.py, a key of the sources)
+    # pinned for the export for AMD's NPU (tools/amd/iron_lfm3speech.py, a key of the sources). Not
+    # tokenizer.json: a pin of it would be in the key of the repository's tokenizer (chat.tokbinModel),
+    # which LFM3-Omni-2B reads too, and change it from the one Hugging Face holds for it
     sha256:
       config.json: 17e3792551ef56b37e85bbd1e6e968f70dc5b4b14c96f1339d0be85e0ba46875
       generation_config.json: 5f069cac2df137d9ac81bdd7aee88d48052a3897f9761cc9ba2f357f93405b85
-      tokenizer.json: 41927bd314d17d7d7fadb44e10cd0919f7b71528d7741596d8cbd15c6945ec44
       audio_tokenizer/config.json: 04d24ad70085288c0c10a8788e470fabd0a786c27b772bfd90ea1cde1cf3ac6d
       model.safetensors: 76c0ec2c3e27832fb19f886d5eb0afe37f03c5c32c4a796a7ce08cef119d2763
       audio_tokenizer/model.safetensors: 45984a872fdcf0b94cd0ec68822bbf26f0c6fcb580cfaba0f7fa3ee60355137f
