@@ -14,8 +14,9 @@ func TestBuiltinVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, ok := Lookup("LFM3-1.7B")
-	// Memory is the largest of the vendors' (Qualcomm's 3.3 on ggml's graphs); Apple's changes with the variant
-	if !ok || m.Run.Tier != "none" || m.Memory != 3.3 || m.MemoryFor("apple") != 1.7 || m.Variants[16].Run.Tier != "auto" {
+	// Memory is the largest of the vendors' (Qualcomm's 3.3 on ggml's graphs); Apple's changes with the variant,
+	// and Qualcomm's (5.5, a cache of 131072 positions)
+	if !ok || m.Run.Tier != "none" || m.Memory != 3.3 || m.Variants[16].Memory["qualcomm"] != 5.5 || m.MemoryFor("apple") != 1.7 || m.Variants[16].Run.Tier != "auto" {
 		t.Fatalf("as defined: %+v", m)
 	}
 	for _, c := range []struct {
@@ -63,9 +64,9 @@ func TestBuiltinTier(t *testing.T) {
 		tier          string
 		m1, m3, other float64 // Apple's M1, an M3, AMD's
 	}{
-		{"LFM3-1.7B", 8, "none", 1.7, 1.7, 2.2},
-		{"LFM3-1.7B", 16, "auto", 1.7, 3.1, 2.2},
-		{"LFM3-1.7B", 64, "auto", 1.7, 3.1, 2.2},
+		{"LFM3-1.7B", 8, "none", 1.7, 1.7, 3.2},
+		{"LFM3-1.7B", 16, "auto", 1.7, 3.1, 4.7},
+		{"LFM3-1.7B", 64, "auto", 1.7, 3.1, 4.7},
 	} {
 		t.Setenv(MemoryEnv, strconv.Itoa(c.machine))
 		got, ok, err := lookupFor(c.name, nil)
@@ -88,8 +89,8 @@ func TestBuiltinTier(t *testing.T) {
 	if _, err := userFiles(t, "version: 1\nmodels:\n  LFM3-1.7B:\n    tier: \"512,2048\"\n    variants:\n      16: {tier: none}\n"); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := Lookup("LFM3-1.7B"); m.Run.Tier != "512,2048" || m.On(16).Run.Tier != "none" || m.On(16).MemoryFor("amd") != 2.2 {
-		t.Errorf("a file of the user's: %+v, on 16 GB %+v", m.Run, m.On(16).Run)
+	if m, _ := Lookup("LFM3-1.7B"); m.Run.Tier != "512,2048" || m.On(16).Run.Tier != "none" || m.On(16).MemoryFor("amd") != 3.2 { // the user's variant in place of the built-in one
+		t.Errorf("a file of the user's: %+v, on 16 GB %+v, AMD's memory %v", m.Run, m.On(16).Run, m.On(16).MemoryFor("amd"))
 	}
 	// codes are the 8 hex digits of a codes directory's hash, given down to the variants
 	for _, bad := range []string{`""`, "abc", "0123456789", "zzzzzzzz"} {

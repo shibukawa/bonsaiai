@@ -328,3 +328,34 @@ func TestCheckAtEnd(t *testing.T) {
 		t.Errorf("Run = %q, %v after %d requests", got, err, len(m.seen))
 	}
 }
+
+// A found check that ran to its end once and then does not finish is the change's (a loop that
+// never ends): it stays, failing, not dropped as too slow.
+func TestCheckFoundHangsAfterRunning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sleep")
+	}
+	// fast while f.txt is not "worse", endless after
+	const check = `grep -q worse f.txt && sleep 5; exit 1`
+	m := &script{answers: []text.Answer{
+		calls(call("read", map[string]any{"path": "f.txt"})),
+		editF("bad", "good"),
+		editF("good", "worse"),
+		said("done"),
+		said("done"),
+	}}
+	s, err := New(m, Config{Dir: checkDir(t), Check: check, CheckFound: true, Timeout: 300 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	ev := Events{Result: func(c Call, o Outcome) {
+		if c.Name == "check" {
+			ran++
+		}
+	}}
+	_, err = s.Run(context.Background(), "make f.txt good", ev)
+	if ran < 2 || strings.Contains(lastTool(m.seen[3]), "does not run again") || !strings.Contains(lastTool(m.seen[3]), "never end") {
+		t.Errorf("%v, ran %d times, %q", err, ran, lastTool(m.seen[3]))
+	}
+}

@@ -429,9 +429,9 @@ func (s *Session) write(ctx context.Context, args map[string]any) Outcome {
 	s.seen[abs] = true
 	change := &Change{Path: abs, Old: string(old), New: content, Created: !existed}
 	if existed {
-		return Outcome{Text: fmt.Sprintf("Replaced %s (%d bytes).", path, len(content)) + syntax(path, content), Change: change}
+		return Outcome{Text: fmt.Sprintf("Replaced %s (%d bytes).", path, len(content)) + syntax(path, content) + jsSyntax(abs), Change: change}
 	}
-	return Outcome{Text: fmt.Sprintf("Wrote %s (%d bytes).", path, len(content)) + syntax(path, content), Change: change}
+	return Outcome{Text: fmt.Sprintf("Wrote %s (%d bytes).", path, len(content)) + syntax(path, content) + jsSyntax(abs), Change: change}
 }
 
 // syntax says, for a result of write and edit, that the file as it is now does not parse, with
@@ -507,7 +507,7 @@ func (s *Session) edit(ctx context.Context, args map[string]any) Outcome {
 	if err := s.files().WriteFile(ctx, abs, []byte(after), info.Mode().Perm()); err != nil {
 		return failed(err.Error())
 	}
-	return Outcome{Text: fmt.Sprintf("Edited %s at line %d.", path, line) + syntax(path, after), Change: &Change{Path: abs, Old: text, New: after}}
+	return Outcome{Text: fmt.Sprintf("Edited %s at line %d.", path, line) + syntax(path, after) + jsSyntax(abs), Change: &Change{Path: abs, Old: text, New: after}}
 }
 
 func (c *Config) bash(ctx context.Context, args map[string]any) Outcome {
@@ -574,13 +574,13 @@ func (c *Config) command(ctx context.Context, command string, timeout time.Durat
 	var exit *exec.ExitError
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		out += fmt.Sprintf("\n[killed after %d seconds]", int(timeout.Seconds()))
+		out += fmt.Sprintf("\n[killed after %d seconds]", int(timeout.Seconds())) + timeoutHint
 	case errors.As(err, &exit):
 		out += fmt.Sprintf("\n[exit status %d]", exit.ExitCode())
 	case err != nil:
 		out += fmt.Sprintf("\n[%v]", err)
 	}
-	return Outcome{Text: out, Failed: err != nil}, true
+	return Outcome{Text: out + c.moduleHint(full), Failed: err != nil}, true
 }
 
 // missing says that a file does not exist, and what the working directory holds.

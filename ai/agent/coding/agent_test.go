@@ -35,7 +35,10 @@ func (s *script) Reply(ctx context.Context, msgs []text.Message, o text.ChatOpti
 	if fn != nil {
 		fn(text.Delta{Reasoning: a.Reasoning, Text: a.Text})
 	}
-	a.Prompt, a.Raw, a.Stats.Generated = "prompt", "generated", 1
+	if a.Raw == "" {
+		a.Raw = "generated"
+	}
+	a.Prompt, a.Stats.Generated = "prompt", 1
 	if a.Finish == "" {
 		a.Finish = "stop"
 	}
@@ -336,7 +339,7 @@ func TestBash(t *testing.T) {
 		t.Errorf("silent: %q", got)
 	}
 	t0 := time.Now()
-	if got := bash(map[string]any{"command": "echo start; sleep 20", "timeout": 1}); got != "start\n[killed after 1 seconds]" {
+	if got := bash(map[string]any{"command": "echo start; sleep 20", "timeout": 1}); got != "start\n[killed after 1 seconds]"+timeoutHint {
 		t.Errorf("timeout: %q", got)
 	}
 	if d := time.Since(t0); d > 5*time.Second {

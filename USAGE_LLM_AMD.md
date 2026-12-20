@@ -29,11 +29,11 @@ Gemma 4 E4B (gemma-4-E4B-it) is exported with the same `gemma4` (context 4096, c
 
 ## LFM3-1.7B
 
-IRON has no application for LFM3-1.7B, so BonsaiAI's `tools/amd/iron_lfm3.py` is used (`lfm3`). The state of the convolution layers is kept at each boundary between prompt chunks, and BonsaiAI copies the state at those positions into marks and rolls back to them. Up to a context of 12288 and chunks of 2048, the sliding window layers do not become rings, so rewinding and the prompt store work. With `--q4`, the MLP and output matrices are 4 bit, the attention and short convolution projections 8 bit, and the embeddings stay on the host. On a Ryzen AI 9 365 this cuts pinned memory from 3.75 to 1.64 GiB and raises decode from 8.7 to 11.2 tokens a second (1.34 → 1.05 J a token). The KL against bf16 was 0.036 nats (the top token matches 92 %) (section 13 of [docs/amd-npu-models.md](docs/amd-npu-models.md)). Prompt speed does not change: it reads the first 2048 tokens in 2.4 seconds and 2048 tokens from position 10240 in 12.5 seconds (because attention reads the whole context, including what is outside the window). To keep bf16, leave out `--q4`.
+IRON has no application for LFM3-1.7B, so BonsaiAI's `tools/amd/iron_lfm3.py` is used (`lfm3`). The state of the convolution layers is kept at each boundary between prompt chunks, and BonsaiAI copies the state at those positions into marks and rolls back to them. The sliding window layers are kept by position, not as rings (`iron_window`), so rewinding and the prompt store work at any context. models.yaml's exports hold 64512 positions on a machine of 8 GB and 128000 from 16 GB, one cache for the decode step and the prompt chunks (`--joined-kv`; [docs/design/amd-llm.md](docs/design/amd-llm.md)). With `--q4`, the MLP and output matrices are 4 bit, the attention and short convolution projections 8 bit, and the embeddings stay on the host. On a Ryzen AI 9 365 this cuts pinned memory from 3.75 to 1.64 GiB and raises decode from 8.7 to 11.2 tokens a second (1.34 → 1.05 J a token). The KL against bf16 was 0.036 nats (the top token matches 92 %) (section 13 of [docs/amd-npu-models.md](docs/amd-npu-models.md)). Prompt speed does not change: it reads the first 2048 tokens in 2.4 seconds and 2048 tokens from position 10240 in 12.5 seconds (because attention reads the whole context, including what is outside the window). To keep bf16, leave out `--q4`.
 
 ```bash
-python tools/amd/iron_export_lm.py iron_lfm3:Lfm3 ~/.cache/bonsaiai/models/LFM3-1.7B ~/models/LFM3-1.7B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
-go run ./cmd/bonsaiai-chat -m ~/models/LFM3-1.7B.amd-npu2-q4
+python tools/amd/iron_export_lm.py iron_lfm3:Lfm3 ~/.cache/bonsaiai/models/LFM3-1.7B ~/models/LFM3-1.7B.amd-npu2-q4-c64512 --max-seq-len 64512 --q4 --joined-kv
+go run ./cmd/bonsaiai-chat -m ~/models/LFM3-1.7B.amd-npu2-q4-c64512
 go run ./cmd/bonsaiai-agent -m ~/models/LFM3-1.7B.amd-npu2-q4 "Make go test pass"
 ```
 
@@ -42,9 +42,9 @@ go run ./cmd/bonsaiai-agent -m ~/models/LFM3-1.7B.amd-npu2-q4 "Make go test pass
 LFM3-VL-2B, LFM3-Audio-2B and LFM3-Omni-2B are also exported with BonsaiAI's IRON applications (`lfm3vl`, `lfm3audio`, `lfm3omni`). LFM3-VL stretches images to 512 × 512 and reads them (256 tokens), and LFM3-Audio reads up to 41 seconds of audio (it does not answer with audio). LFM3-Omni does both. `--q4` makes only the main model 4 bit and 8 bit (the towers stay bf16). Pinned memory goes from 4.12 → 2.00 GiB for VL, 4.14 → 2.03 for Audio and 4.51 → 2.39 GiB for Omni.
 
 ```bash
-python tools/amd/iron_export_lm.py iron_lfm3vl:Lfm3Vl ~/models/LFM3-VL-2B ~/models/LFM3-VL-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
-python tools/amd/iron_export_lm.py iron_lfm3audio:Lfm3Audio ~/models/LFM3-Audio-2B ~/models/LFM3-Audio-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
-python tools/amd/iron_export_lm.py iron_lfm3omni:Lfm3Omni ~/models/LFM3-Omni-2B ~/models/LFM3-Omni-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
+python tools/amd/iron_export_lm.py iron_lfm3vl:Lfm3Vl ~/models/LFM3-VL-2B ~/models/LFM3-VL-2B.amd-npu2-q4-c64512 --max-seq-len 64512 --q4 --joined-kv
+python tools/amd/iron_export_lm.py iron_lfm3audio:Lfm3Audio ~/models/LFM3-Audio-2B ~/models/LFM3-Audio-2B.amd-npu2-q4-c64512 --max-seq-len 64512 --q4 --joined-kv
+python tools/amd/iron_export_lm.py iron_lfm3omni:Lfm3Omni ~/models/LFM3-Omni-2B ~/models/LFM3-Omni-2B.amd-npu2-q4-c64512 --max-seq-len 64512 --q4 --joined-kv
 go run ./cmd/bonsaiai-server -m ~/models/LFM3-VL-2B.amd-npu2-q4 --listen 127.0.0.1:8080
 ```
 
