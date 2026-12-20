@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/airole"
@@ -162,5 +163,29 @@ func TestSpecOfAMDVariants(t *testing.T) {
 	plain := catalog.Model{Name: "y", AMDExport: []string{"lfm3"}}
 	if s := spec(plain); s != "" {
 		t.Errorf("a model without such variants: spec %q", s)
+	}
+}
+
+// The pinned export a model runs on AMD's NPU and its pin are in its spec: a record prepared
+// before models.yaml pinned another (LFM3-Omni-2B's -c128000 from 16 GB, in place of the 12288
+// it had) is prepared again instead of running the old one.
+func TestSpecOfAMDPins(t *testing.T) {
+	pin := func(d string) catalog.Pin { return catalog.Pin{At: "v7", Digest: "sha256:" + d} }
+	m := catalog.Model{Name: "x",
+		Pins:       map[string]map[string]catalog.Pin{"amd-xdna2": {"x-c64512": pin("a"), "x-c128000": pin("b")}},
+		RunExports: map[string]string{"amd-xdna2": "x-c64512"},
+		Variants:   map[int]catalog.Variant{16: {RunExports: map[string]string{"amd-xdna2": "x-c128000"}}}}
+	small, big := spec(m.On(8)), spec(m.On(16))
+	if small == big || !strings.Contains(small, "x-c64512") || !strings.Contains(big, "x-c128000") {
+		t.Errorf("on 8 GB %q, on 16 GB %q", small, big)
+	}
+	one := catalog.Model{Name: "y", Pins: map[string]map[string]catalog.Pin{"amd-xdna2": {"y": pin("a")}}}
+	again := catalog.Model{Name: "y", Pins: map[string]map[string]catalog.Pin{"amd-xdna2": {"y": pin("c")}}}
+	if spec(one) == spec(again) {
+		t.Errorf("another pin of its only export, the same spec %q", spec(one))
+	}
+	coreai := catalog.Model{Name: "z", Pins: map[string]map[string]catalog.Pin{"coreai": {"z.coreai": pin("a")}}}
+	if s := spec(coreai); s != "" {
+		t.Errorf("Core AI's pins: spec %q", s)
 	}
 }
