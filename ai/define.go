@@ -194,6 +194,24 @@ func spec(m catalog.Model) string {
 			break
 		}
 	}
+	// the export of AMD's NPU the model runs of those models.yaml pins, and its pin (as
+	// chat.AMDRunName picks it: export.TARGET, else the only one pinned): a record prepared
+	// before the pin or the export changed (LFM3's 12288 for its 64512, 2026-12-20) would run the
+	// old one, which no reader of AMD's NPU then fetches again
+	for _, t := range slices.Sorted(maps.Keys(m.Pins)) {
+		if !strings.HasPrefix(t, "amd-") {
+			continue
+		}
+		name := m.RunExports[t]
+		if name == "" && len(m.Pins[t]) == 1 {
+			for n := range m.Pins[t] {
+				name = n
+			}
+		}
+		if p, ok := m.Pins[t][name]; ok {
+			parts = append(parts, "export."+t+"="+name+" "+p.String())
+		}
+	}
 	// the developers' rewrites over the recipe's (internal/recipe.RewritesFor): what is prepared
 	// with them is not what is prepared without
 	if v := devenv.Value("rewrite"); v != "" {
