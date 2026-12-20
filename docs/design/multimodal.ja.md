@@ -166,18 +166,26 @@ OpenCode の read はどのモデルにも画像と PDF を読めると伝えま
 (コードから読んだことで、試していません)。作業ディレクトリより上に
 プロジェクトの `opencode.json` があると、bonsaiai-agent opencode が渡す設定より先に読まれます (CHAT.ja.md 6 節)。
 
-AMD の NPU で `bonsaiai-agent opencode` を通して (2026 年 12 月 20 日、OpenCode 1.19.6、`opencode run`):
+AMD の NPU で `bonsaiai-agent opencode` を通して試しました (2026 年 12 月 20 日、OpenCode 1.19.6、`opencode run`)。文脈 12288 の書き出しでは、
+OpenCode の最初の要求 (ユーザーの言葉の前だけで LFM3 の 12.1K トークン。システムプロンプトと 10 個の道具) で埋まり、絵にも答えにも余地がありませんでした:
 
-| モデル、したこと | 起きたこと |
+| モデル、したこと | 12288 で起きたこと |
 |---|---|
 | LFM3-Omni-2B、JPEG を添付 | 断られた: `the prompt does not fit in the context: 12395 tokens, the cache holds 12288` |
-| LFM3-Omni-2B、「Read the file hummingbird.jpg ...」 | モデルが read を呼び、絵を見せられて「The image shows a small hummingbird with its wings spread, hovering in mid-air.」と答えた。そのあと OpenCode がセッションを圧縮して続きを求めることを繰り返し、止めるまで (25 分) 終わらなかった |
-| LFM3-1.7B、JPEG を添付 | 要求には OpenCode の `ERROR: Cannot read "hummingbird.jpg" (this model does not support image input). Inform the user.` があり、モデルはそう伝えようとしたが、答えが文脈の終わりで切れ (`length`)、圧縮された |
+| LFM3-Omni-2B、「Read the file hummingbird.jpg ...」 | モデルが read を呼び、絵を見て答えた。そのあと OpenCode が圧縮と続行を繰り返し、止めるまで (25 分) 終わらなかった |
+| LFM3-1.7B、JPEG を添付 | 要求に OpenCode の `ERROR: Cannot read "hummingbird.jpg" (this model does not support image input). Inform the user.` があり、モデルの答えは文脈の終わりで切れた (`length`) |
 
-OpenCode 1.19.6 の最初の要求は、ユーザーの言葉の前だけで LFM3 の 12.1K トークンあります (システムプロンプトと 10 個の道具)。AMD の LFM3 の書き出しは
-12288 までなので、絵 (約 260 トークン) にも答えにも余地がなく、OpenCode は毎回圧縮します (bonsaiai-agent opencode は出力の上限を文脈の 4 分の 1 と伝える)。
-絵は OpenCode を正しく通ります。止めているのは文脈の長さです。AMD でこれらのモデルに絵を渡すには、エージェント (`bonsaiai-agent`。read だけなら最初の要求は約 400 トークン)
-か ACP を使います。OpenCode には文脈の大きいモデルか、軽い OpenCode のエージェント (道具を減らし、プロンプトを短く) が要りますが、試していません。
+64512 (16 GB から 128000) の書き出し (#646。この機械は 128000) では収まります:
+
+| モデル、したこと | 128000 で起きたこと |
+|---|---|
+| LFM3-Omni-2B、JPEG を添付 | 「The animal in this picture is a **hummingbird**.」(読み込みを含め 24 秒。12288 で断られたのと同じ 12395 トークンの要求) |
+| LFM3-Omni-2B、「Read the file hummingbird.jpg ...」 | read を呼び、「The image shows a vibrant, iridescent hummingbird in flight, ...」(21 秒、圧縮なし) |
+| LFM3-Omni-2B、JPEG を 2 つ添付 | 2 つとも順に説明した (ハチドリ、夕日のサーファー) |
+| LFM3-1.7B、JPEG を添付 | 「I can't view or analyze images — this model doesn't support image input — ...」 |
+| LFM3-Omni-2B、MP3 を添付 | OpenCode が送らない (`Read tool failed ... Cannot read binary file`)。モデルは `file://` の WebFetch を繰り返し、止めた (11 分) |
+
+絵は OpenCode を正しく通ります。音声、HEIC、動画は OpenCode が通さないので、bonsaiai-chat、エージェント、API を使います。
 
 ## まだできていないこと
 

@@ -198,21 +198,28 @@ it stays in the conversation, every later request of it too (read from the code,
 above the working directory comes before the config bonsaiai-agent opencode hands over (CHAT.md
 section 6).
 
-Through `bonsaiai-agent opencode` on AMD's NPU (2026-12-20, OpenCode 1.19.6, `opencode run`):
+Through `bonsaiai-agent opencode` on AMD's NPU (2026-12-20, OpenCode 1.19.6, `opencode run`). With
+the exports of a context of 12288, OpenCode's first request (12.1K tokens of LFM3 before the user's words:
+its system prompt and 10 tools) left no room for a picture or an answer:
 
-| Model, what | What happened |
+| Model, what | What happened at 12288 |
 |---|---|
 | LFM3-Omni-2B, a JPEG attached | refused: `the prompt does not fit in the context: 12395 tokens, the cache holds 12288` |
-| LFM3-Omni-2B, "Read the file hummingbird.jpg ..." | the model called read, was shown the picture and answered "The image shows a small hummingbird with its wings spread, hovering in mid-air."; then OpenCode compacted the session and asked it to go on, again and again, until the run was stopped (25 minutes) |
-| LFM3-1.7B, a JPEG attached | the request held OpenCode's `ERROR: Cannot read "hummingbird.jpg" (this model does not support image input). Inform the user.`; the model began to say so, and its answer was cut at the context's end (`length`), then compacted |
+| LFM3-Omni-2B, "Read the file hummingbird.jpg ..." | the model called read and answered from the picture; then OpenCode compacted the session and asked it to go on, again and again, until the run was stopped (25 minutes) |
+| LFM3-1.7B, a JPEG attached | the request held OpenCode's `ERROR: Cannot read "hummingbird.jpg" (this model does not support image input). Inform the user.`; the model's answer was cut at the context's end (`length`) |
 
-OpenCode 1.19.6's first request is 12.1K tokens of LFM3 before the user's words (its system prompt and
-10 tools), and AMD's exports of LFM3 hold 12288: there is no room for a picture (about 260 tokens) or an
-answer, and OpenCode compacts at every turn (bonsaiai-agent opencode gives it an output limit of a quarter
-of the context). Images pass through OpenCode as they should; the context is what stops them. On AMD
-the agent (`bonsaiai-agent`, whose first request is about 400 tokens with read alone) or ACP is the way
-to give these models pictures. OpenCode wants a model of a larger context, or a leaner OpenCode agent
-(fewer tools, a shorter prompt), which is not tried.
+With the exports of 64512, and 128000 from 16 GB (#646; this machine 128000), it all fits:
+
+| Model, what | What happened at 128000 |
+|---|---|
+| LFM3-Omni-2B, a JPEG attached | "The animal in this picture is a **hummingbird**." (24 s, the model's load included; the request of 12395 tokens that 12288 refused) |
+| LFM3-Omni-2B, "Read the file hummingbird.jpg ..." | read, then "The image shows a vibrant, iridescent hummingbird in flight, ..." (21 s; no compaction) |
+| LFM3-Omni-2B, two JPEGs attached | both described, in order (hummingbird, the surfer at sunset) |
+| LFM3-1.7B, a JPEG attached | "I can't view or analyze images — this model doesn't support image input — ..." |
+| LFM3-Omni-2B, an MP3 attached | OpenCode does not send it (`Read tool failed ... Cannot read binary file`); the model then called WebFetch with `file://` again and again, and was stopped (11 minutes) |
+
+Images pass through OpenCode as they should; audio, HEIC and videos do not (OpenCode's), and need
+bonsaiai-chat, the agent or the API.
 
 ## Not done yet
 
