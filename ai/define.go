@@ -184,6 +184,9 @@ func spec(m catalog.Model, target string) string {
 		parts = append(parts, "device."+v+"="+m.Device[v])
 	}
 	for _, k := range slices.Sorted(maps.Keys(m.Settings)) {
+		if runSettings[k] {
+			continue
+		}
 		parts = append(parts, "settings."+k+"="+m.Settings[k])
 	}
 	for _, k := range slices.Sorted(maps.Keys(m.Programs)) {
@@ -223,6 +226,12 @@ func spec(m catalog.Model, target string) string {
 	}
 	return strings.Join(parts, ";")
 }
+
+// runSettings are the settings that do not change what is prepared, only what the run takes besides
+// it: speech, the speech model of a chat model's own voice (ai/text/engine speak.go), which a Mac
+// or a Snapdragon, whose chat model does not speak, has as well. Out of the spec, a record of before
+// it stays the model's.
+var runSettings = map[string]bool{"speech": true}
 
 // base is the model of the definitions m was made from by the app (Definition.Extends, through the
 // app's definitions made from others), m itself for one it did not make.

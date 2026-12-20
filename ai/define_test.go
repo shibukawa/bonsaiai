@@ -196,3 +196,13 @@ func TestSpecOfAMDPins(t *testing.T) {
 		t.Errorf("AMD's variant export in Core AI's spec: %q", s)
 	}
 }
+
+// The speech model of a chat model's own voice (settings.speech) is not in its spec: it changes
+// what the run takes, not what is prepared, and a Mac's record of before it stays the model's.
+func TestSpecLeavesSpeech(t *testing.T) {
+	plain := catalog.Model{Name: "x", Settings: map[string]string{"format": "lut8"}}
+	voiced := catalog.Model{Name: "x", Settings: map[string]string{"format": "lut8", "speech": "x-TTS"}}
+	if a, b := spec(plain, "coreai"), spec(voiced, "coreai"); a != b {
+		t.Errorf("settings.speech in the spec: %q, %q", a, b)
+	}
+}
