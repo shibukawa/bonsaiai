@@ -147,6 +147,9 @@ func (c *StatusCmd) Run(ctx context.Context) error {
 		how += ", exits when idle"
 	}
 	fmt.Printf("running: pid %d, %s, build %s, protocol %d, %s\n", st.PID, how, st.Build, st.Protocol, cl.Socket)
+	if st.Web != "" {
+		fmt.Printf("web page: %s (bonsaiai ui opens it)\n", st.Web)
+	}
 	if note := daemon.VersionNote(st.Hello); note != "" {
 		fmt.Println("note: " + note)
 	}

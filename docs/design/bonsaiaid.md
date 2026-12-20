@@ -7,7 +7,8 @@ models: it downloads and keeps the converted models, holds the caches, loads the
 them. BonsaiAI's commands (`bonsaiai`, `bonsaiai-chat`, `bonsaiai-image`, `bonsaiai-audio`) and the apps built on
 the `ai` package reach it over a Unix domain socket. They pass what their run needs and draw what
 comes back; they no longer run the NPU or manage the models in their own processes. A command
-starts it when none runs; on Windows too (below, "Started on demand, and Windows").
+starts it when none runs; on Windows too (below, "Started on demand, and Windows"). Its web page
+(`bonsaiai ui`: the status, the models and their downloads) is [bonsaiaid-web.md](bonsaiaid-web.md).
 
 ## Built
 

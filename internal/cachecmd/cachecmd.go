@@ -98,16 +98,36 @@ func run(ctx context.Context, r Request) error { return runTo(ctx, r, os.Stdout,
 
 // runTo is run with its output and its errors' lines to out and errOut.
 func runTo(ctx context.Context, r Request, out, errOut io.Writer) error {
+	return RunWith(ctx, r, out, errOut, terminalAsk())
+}
+
+// RunWith runs r in bonsaiaid (here with BONSAIAI_DAEMON=off), its output and its errors' lines
+// to out and errOut, its question to ask (nil: none, which removes nothing unless r says yes):
+// for a program that shows them its own way (bonsaiaid's web page, internal/webui).
+func RunWith(ctx context.Context, r Request, out, errOut io.Writer, ask func(string) bool) error {
 	s, h, err := dial(ctx)
 	if err != nil {
 		return err
 	}
 	if s == nil {
-		return r.Exec(&Env{Ctx: ctx, Out: out, Err: errOut, Ask: terminalAsk()})
+		return r.Exec(&Env{Ctx: ctx, Out: out, Err: errOut, Ask: ask})
 	}
 	defer s.Close()
 	write := func(w io.Writer) func([]byte) { return func(b []byte) { w.Write(b) } }
-	return airpc.Call0(h, ctx, "Machine", r, write(out), write(errOut), terminalAsk())
+	return airpc.Call0(h, ctx, "Machine", r, write(out), write(errOut), ask)
+}
+
+// RemoteState is bonsaiaid's cache (Host.CacheState; its units read when scan).
+func RemoteState(ctx context.Context, scan bool) (State, error) {
+	s, h, err := dial(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	if s == nil {
+		return State{}, fmt.Errorf("bonsaiai: %s=off: no bonsaiaid to ask", daemon.ModeEnv)
+	}
+	defer s.Close()
+	return airpc.Call1[State](h, ctx, "CacheState", scan)
 }
 
 // dial opens a session with bonsaiaid (nil with BONSAIAI_DAEMON=off, or auto when it does not answer)

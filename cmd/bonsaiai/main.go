@@ -25,6 +25,7 @@
 //	bonsaiai config add model-allowlist +nsfw   # a list: an item at a time
 //	bonsaiai config get model-allowlist         # its items, numbered: 1: +nsfw
 //	bonsaiai config remove model-allowlist 1    # by its number (or the item itself)
+//	bonsaiai ui                                 # bonsaiaid's web page in the browser: the models, their downloads, what it holds
 //
 // The cache is bonsaiai in the user cache directory (~/.cache/bonsaiai, ~/Library/Caches/bonsaiai,
 // %LOCALAPPDATA%\bonsaiai), or BONSAIAI_CACHE. It is held in units, each removed whole: a repository's
@@ -95,6 +96,7 @@ type cli struct {
 	Models  ModelsCmd          `cmd:"" help:"Make models ready ahead of their runs, and keep them current: prepare MODEL... takes them from the sources (bonsaiai config model-source) and compiles them for this machine's NPU, download MODEL... without compiling; outdated lists the conversions of the cache this bonsaiai would not take as they are, update makes them current. A prepared model runs without the network in every command (bonsaiai-chat, bonsaiai-image, bonsaiai-audio, apps made with the ai package); one not prepared is an error."`
 	Config  ConfigCmd          `cmd:"" help:"bonsaiai's settings by key, as git config (model-source, model-allowlist: config keys): set, get and remove; add, get and remove N of a list. Kept in ~/.config/bonsaiai/.env, which bonsaiaid reads and applies at once."`
 	Issue   IssueCmd           `cmd:"" help:"Draft an issue about the last command that failed, with this machine's status (names and secrets hidden), and open it in the browser to check and send."`
+	UI      UICmd              `cmd:"" name:"ui" help:"Open bonsaiaid's web page in the browser: what it holds and does, the models of the definitions, their downloads, preparing and removal, and its log."`
 }
 
 func main() {

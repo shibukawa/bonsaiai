@@ -14,6 +14,7 @@
 //	bonsaiai service status     # what it holds
 //	bonsaiai service restart    # a new executable, the settings as they are now
 //	bonsaiai service start      # not running: start it in the background, until stopped (--foreground: here)
+//	bonsaiai ui                 # its web page: the models, their downloads, what it holds
 //
 // The supervisor (serve) holds the socket and starts the engine (the same executable with
 // "engine"), which loads and runs the models and exits after BONSAIAI_DAEMON_IDLE (5m) without a
@@ -34,6 +35,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/pprof"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,6 +47,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/daemon/engine"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/envfile"
+	"github.com/shibukawa/bonsaiai/internal/webui"
 )
 
 type cli struct {
@@ -74,10 +77,18 @@ type ServeCmd struct {
 	Log       string         `placeholder:"FILE" help:"Append the log to FILE, not the standard error (a supervisor started in the background)."`
 	StartedBy string         `hidden:"" help:"Who started it in the background (daemon.Launch)."`
 	ExitIdle  bool           `hidden:"" help:"Exit after the idle time without a request, as under a service manager."`
+	Web       *string        `placeholder:"ADDR" help:"Serve the web page on ADDR, a loopback address (off: none) (default: BONSAIAI_DAEMON_WEB, else 127.0.0.1:8424); bonsaiai ui opens it."`
 }
 
 func (c *ServeCmd) Run(ctx context.Context) error {
-	s := &daemon.Supervisor{Socket: c.Socket, Idle: idle(c.Idle), StartedBy: c.StartedBy, ExitIdle: c.ExitIdle}
+	s := &daemon.Supervisor{Socket: c.Socket, Idle: idle(c.Idle), StartedBy: c.StartedBy, ExitIdle: c.ExitIdle,
+		Web: webui.Handler, WebAddr: daemon.WebAddr()}
+	if c.Web != nil {
+		s.WebAddr = *c.Web
+		if strings.EqualFold(s.WebAddr, "off") {
+			s.WebAddr = ""
+		}
+	}
 	if c.Log != "" {
 		f, err := daemon.OpenOwnLog(c.Log)
 		if err != nil {

@@ -6,7 +6,7 @@
 キャッシュを持ち、プログラムを読み込んで動かす。BonsaiAI のコマンド (`bonsaiai`、`bonsaiai-chat`、`bonsaiai-image`、`bonsaiai-audio`) と
 `ai` のパッケージで作ったアプリは Unix ドメインソケットでこれにつなぐ。自分の実行に要るものを渡し、返ってきたものを描くだけで、
 自分のプロセスで NPU を動かすこともモデルを管理することもしなくなる。動いていなければコマンドが起動する。Windows でも
-(下の「必要なときの起動と Windows」)。
+(下の「必要なときの起動と Windows」)。Web 画面 (`bonsaiai ui`: 状態、モデルとそのダウンロード) は [bonsaiaid-web.ja.md](bonsaiaid-web.ja.md)。
 
 ## 実装したもの
 
