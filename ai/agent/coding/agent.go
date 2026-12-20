@@ -609,7 +609,7 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 					searches++
 				}
 				if len(media) > 0 {
-					shown = append(shown, shownMedia{at: len(s.msgs), tool: tc.Name, media: media})
+					shown = append(shown, shownMedia{at: len(s.msgs), tool: tc.Name, file: pathArg(tc.Arguments), media: media})
 				}
 			}
 			s.msgs = append(s.msgs, text.Message{Role: "tool", Name: tc.Name, ToolCallID: tc.ID, Text: out})

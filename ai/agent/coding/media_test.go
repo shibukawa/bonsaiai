@@ -80,7 +80,7 @@ func TestReadImage(t *testing.T) {
 	if tool.Role != "tool" || !strings.Contains(tool.Text, "cat.png is an image, image/png") {
 		t.Errorf("the result %+v", tool)
 	}
-	if shown.Role != "user" || len(shown.Media) != 1 || string(shown.Media[0].Data) != string(png) || shown.Text != "Above: the image that read returned." {
+	if shown.Role != "user" || len(shown.Media) != 1 || string(shown.Media[0].Data) != string(png) || shown.Text != "Above: the image of cat.png that read returned." {
 		t.Errorf("the image's message %+v", shown)
 	}
 	if out := s.read(context.Background(), map[string]any{"path": "blob.bin"}); !out.Failed || len(out.Media) > 0 {
@@ -204,6 +204,44 @@ func TestKeepMediaInSession(t *testing.T) {
 	}
 	if n != text.MaxMedia || !strings.Contains(s.msgs[1].Text, "no longer shown") || len(s.msgs[len(s.msgs)-1].Media) != 1 {
 		t.Errorf("%d media kept", n)
+	}
+}
+
+// capped refuses a conversation of more images and clips than a prompt holds, as the engine does.
+type capped struct{ script }
+
+func (c *capped) Count(ctx context.Context, msgs []text.Message, o text.ChatOptions) (int, error) {
+	n := 0
+	for _, m := range msgs {
+		n += len(m.Media)
+	}
+	if n > text.MaxMedia {
+		return 0, fmt.Errorf("%w: %d images and clips, at most %d", text.ErrMedia, n, text.MaxMedia)
+	}
+	return c.script.Count(ctx, msgs, o)
+}
+
+// The image a read returns when the conversation holds text.MaxMedia already is shown, the oldest
+// a note in its place: not the new one refused (an agent reading 18 cards saw 16, 2026-12-20).
+func TestShowOverKept(t *testing.T) {
+	s, err := New(&capped{}, Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range text.MaxMedia {
+		s.msgs = append(s.msgs, text.Message{Role: "user", Media: []text.Media{{Data: []byte{byte(i)}}}})
+	}
+	s.msgs = append(s.msgs, text.Message{Role: "tool", Name: "read", Text: "new.png is an image"})
+	at := len(s.msgs) - 1
+	s.show(context.Background(), []shownMedia{{at: at, tool: "read", media: []text.Media{{Data: []byte("new")}}}}, Events{})
+	n := 0
+	for _, m := range s.msgs {
+		n += len(m.Media)
+	}
+	last := s.msgs[len(s.msgs)-1]
+	if n != text.MaxMedia || len(last.Media) != 1 || string(last.Media[0].Data) != "new" ||
+		!strings.Contains(s.msgs[1].Text, "no longer shown") || strings.Contains(s.msgs[at].Text, "Not shown") {
+		t.Errorf("%d media, the last %+v, the result %q", n, last, s.msgs[at].Text)
 	}
 }
 

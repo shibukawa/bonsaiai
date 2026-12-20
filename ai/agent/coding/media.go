@@ -2,9 +2,10 @@ package coding
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/ai/text"
@@ -13,11 +14,40 @@ import (
 	"github.com/shibukawa/hwmediacodec"
 )
 
-// shownMedia are the images and clips a call returned: at is its result's message.
+// shownMedia are the images and clips a call returned: at is its result's message, file the path
+// it was called with ("" for none).
 type shownMedia struct {
 	at    int
 	tool  string
+	file  string
 	media []text.Media
+}
+
+// pathArg is the path argument of a call's arguments, "" when they have none.
+func pathArg(arguments string) string {
+	var a struct {
+		Path string `json:"path"`
+	}
+	json.Unmarshal([]byte(arguments), &a)
+	return a.Path
+}
+
+// shownText says what a message of shown media holds, by file: the model tells which picture is
+// which by it, also once older ones are notes (text.KeepMedia) and the order alone would mislead it
+// (an agent that had read 18 cards gave card01 the third's number, 2026-12-20).
+func shownText(sms []shownMedia) string {
+	var tools, what []string
+	for _, sm := range sms {
+		if !slices.Contains(tools, sm.tool) {
+			tools = append(tools, sm.tool)
+		}
+		w := "the " + mediaWords(sm.media)
+		if sm.file != "" {
+			w += " of " + sm.file
+		}
+		what = append(what, w)
+	}
+	return "Above: " + strings.Join(what, ", ") + " that " + strings.Join(tools, " and ") + " returned."
 }
 
 // show puts the images and clips of a round's calls in a user message after the round's results:
@@ -25,30 +55,39 @@ type shownMedia struct {
 // request the conversation is counted, which reads them as the request will: those the model does
 // not read (text.ErrMedia, which names the models that do, or a file its decoders refuse) are taken
 // out, and each result whose media are out says why. Nothing turns them into text for the model.
+// The latest are shown over the oldest (text.KeepMedia): a 17th image read is shown, the first
+// becomes a note, rather than the 17th refused for there being more than text.MaxMedia.
 func (s *Session) show(ctx context.Context, shown []shownMedia, ev Events) {
 	var ok []shownMedia
-	try := func(sms []shownMedia) error {
+	// try shows sms (keep) or only counts the conversation with them (the conversation as it was
+	// after); an error of text.ErrMedia leaves it as it was either way
+	try := func(sms []shownMedia, keep bool) error {
 		var media []text.Media
-		var from []string
 		for _, sm := range sms {
 			media = append(media, sm.media...)
-			from = append(from, sm.tool)
 		}
-		s.msgs = append(s.msgs, text.Message{Role: "user", Media: media,
-			Text: fmt.Sprintf("Above: the %s that %s returned.", mediaWords(media), strings.Join(from, " and "))})
+		before := s.msgs
+		msgs, dropped := text.KeepMedia(append(slices.Clip(s.msgs), text.Message{Role: "user", Media: media, Text: shownText(sms)}), text.MaxMedia)
+		s.msgs = msgs
 		_, err := s.Count(ctx)
-		if errors.Is(err, text.ErrMedia) {
-			s.msgs = s.msgs[:len(s.msgs)-1]
-			return err
+		if errors.Is(err, text.ErrMedia) || !keep {
+			s.msgs = before
+			if errors.Is(err, text.ErrMedia) {
+				return err
+			}
+			return nil
+		}
+		if dropped > 0 {
+			s.warn("%d older images and clips are no longer shown to the model (it holds %d)", dropped, text.MaxMedia)
 		}
 		return nil // shown (another error, of the context, is fit's to handle)
 	}
-	if try(shown) == nil {
+	if try(shown, true) == nil {
 		return
 	}
 	// one by one: a file the model cannot read leaves the others shown
 	for _, sm := range shown {
-		if err := try([]shownMedia{sm}); err != nil {
+		if err := try([]shownMedia{sm}, false); err != nil {
 			why := strings.TrimPrefix(err.Error(), text.ErrMedia.Error()+": ")
 			s.msgs[sm.at].Text += "\n(Not shown to you: " + why + ". Tell the user so.)"
 			if ev.Note != nil {
@@ -56,11 +95,10 @@ func (s *Session) show(ctx context.Context, shown []shownMedia, ev Events) {
 			}
 			continue
 		}
-		s.msgs = s.msgs[:len(s.msgs)-1]
 		ok = append(ok, sm)
 	}
 	if len(ok) > 0 {
-		try(ok)
+		try(ok, true)
 	}
 }
 

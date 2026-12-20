@@ -89,8 +89,11 @@ same way (`mcp.Client.CallMedia`). Its text keeps a word where each was (`[image
 kept (no data, another type) says `not shown`.
 
 The engine takes media in user messages alone (`Engine.Tokens`: `they go in user messages`). So after a
-round's results the agent adds one user message with the round's media: `Above: the image that read
-returned.` Before the next request it counts the conversation, which reads the media as the request will:
+round's results the agent adds one user message with the round's media, named by file: `Above: the image of
+card17.png, the images of clip.mp4 that read returned.` (by the order alone, once older ones are
+notes, the model mislabels them: having read 18 cards it gave card01 the third's number). Before the next
+request it drops the oldest beyond 16 (`text.KeepMedia`), so that the new ones are shown, and counts the
+conversation, which reads the media as the request will:
 
 - a model that reads them answers from them;
 - media the model does not read (`text.ErrMedia`: a model without the feature, or a file its decoder
