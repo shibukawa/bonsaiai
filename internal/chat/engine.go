@@ -1258,7 +1258,7 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 				seq := append(seqBuf, next)
 				if pol == nil {
 					drafts = e.drafter(seq, min(k, room))
-				} else if drafts, match = lookupDraft(seq, min(k, room)); len(drafts) > 0 && !pol.take(match, len(drafts)) {
+				} else if drafts, match = lookupDraft(seq, pol.limit(min(k, room))); len(drafts) > 0 && !pol.take(match, len(drafts)) {
 					// rarely right behind so short a match: a step costs less
 					pol.leave(match, drafts)
 					drafts = nil

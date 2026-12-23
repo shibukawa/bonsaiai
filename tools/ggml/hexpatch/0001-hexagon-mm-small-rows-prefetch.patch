@@ -1,0 +1,111 @@
+diff --git a/ggml/src/ggml-hexagon/htp/matmul-hvx.c b/ggml/src/ggml-hexagon/htp/matmul-hvx.c
+index a66437b..51ce0fe 100644
+--- a/ggml/src/ggml-hexagon/htp/matmul-hvx.c
++++ b/ggml/src/ggml-hexagon/htp/matmul-hvx.c
+@@ -147,6 +147,56 @@ static void hvx_mm_2d_tiled(const htp_thread_t * th, unsigned int nth, unsigned
+         return;
+     }
+ 
++    // a few rows (a check of drafts): keep up to n_prefetch weight tiles in flight, as the matrix-vector
++    // path does, the 4 KB output stage split into one buffer of the rows' 128 bytes per tile in flight.
++    // The queue is popped in the order pushed: W0..W(P-1), then per tile D(i), W(i+P).
++    if (act_nrows <= 16 && act_nrows >= 2) {
++        const uint32_t n_buf = 32 / act_nrows;
++        const uint32_t P     = MIN(n_prefetch, n_buf);
++        const uint32_t tile_row_transfer_size_aligned = n_k_tiles_w * aligned_tile_size;
++        const uint32_t n_ct  = ct_end - ct_start;
++        for (uint32_t d = 0; d < P && d < n_ct; d++) {
++            dma_queue_push(dma_q, dma_make_data(vtcm_src0_ptr + d * tile_row_transfer_size_aligned,
++                           src0_row + (dma_addr_t) (ct_start + d) * tile_row_stride), aligned_tile_size, tile_size, tile_size, n_k_tiles_w);
++        }
++        for (uint32_t i = 0; i < n_ct; i++) {
++            const uint32_t ct = ct_start + i;
++            if (i >= P) {
++                dma_queue_pop(dma_q); // D(i-P): its buffer is free again
++            }
++            uint8_t * w_slot = (uint8_t *) dma_queue_pop(dma_q).dst;
++            const float * w_scale_ptr = mmctx->vtcm_scale ? (mmctx->vtcm_scale + (size_t) ct * mmctx->scale_ct_stride) : NULL;
++            int valid_rows = (int)ne0 - (int)(ct * 32);
++            valid_rows = MIN(32, MAX(0, valid_rows));
++            const size_t ct_dst_off = (size_t) ct * 32 * dst_elem_size;
++            const size_t row_bytes  = (size_t) valid_rows * dst_elem_size;
++            uint8_t * restrict obuf = vtcm_dst_ptr + (size_t) (i % n_buf) * act_nrows * 128;
++
++            htp_trace_event_start(tr, HTP_TRACE_EVT_HVX_COMP, ct);
++            uint32_t r = 0;
++            for (; r + 1 < act_nrows; r += 2) {
++                mmctx->vec_dot_32x2(ne10, obuf + (size_t) r * 128, obuf + (size_t) (r + 1) * 128, w_slot,
++                                    act_data + (r + 0) * act_stride, act_data + (r + 1) * act_stride,
++                                    valid_rows, w_scale_ptr, w_scale_ptr, mmctx->store_row);
++            }
++            for (; r < act_nrows; ++r) {
++                mmctx->vec_dot_32x1(ne10, obuf + (size_t) r * 128, w_slot, act_data + r * act_stride, valid_rows, w_scale_ptr, mmctx->store_row);
++            }
++            htp_trace_event_stop(tr, HTP_TRACE_EVT_HVX_COMP, ct);
++
++            dma_queue_push(dma_q, dma_make_data(dst->data + (dma_addr_t) cur_m_start * dst_row_size + ct_dst_off, obuf),
++                           dst_row_size, 128, row_bytes, act_nrows);
++            if (i + P < n_ct) {
++                dma_queue_push(dma_q, dma_make_data(w_slot, src0_row + (dma_addr_t) (ct + P) * tile_row_stride),
++                               aligned_tile_size, tile_size, tile_size, n_k_tiles_w);
++            }
++        }
++        for (uint32_t i = (n_ct > P ? n_ct - P : 0); i < n_ct; i++) {
++            dma_queue_pop(dma_q); // the last D's
++        }
++        return;
++    }
++
+     dma_queue_push(dma_q, dma_make_data(vtcm_src0_ptr, src0_row + (dma_addr_t) ct_start * tile_row_stride),
+                    aligned_tile_size, tile_size, tile_size, n_k_tiles_w);
+ 
+@@ -380,6 +430,49 @@ static void hvx_mm_nx_2d_tiled(const htp_thread_t * th, unsigned int nth, unsign
+             }
+             const size_t copy_bytes = (size_t) (MIN(end_row, dst->ne[0]) - start_row) * dst_elem_size;
+             dma_sync_write(dma_q, dst->data + (size_t) start_row * dst_elem_size, vtcm_dst_ptr, copy_bytes);
++        } else if (act_nrows <= 16) {
++            // a few rows: up to n_prefetch weight tiles in flight (hvx_mm_2d_tiled's small-rows loop)
++            const uint32_t n_buf = 32 / act_nrows;
++            const uint32_t P     = MIN(n_prefetch, n_buf);
++            const uint32_t n_ct  = ct_end - ct_start;
++            for (uint32_t d = 0; d < P && d < n_ct; d++) {
++                dma_queue_push(dma_q, dma_make_data(vtcm_weight_ptr + d * tile_row_transfer_size_aligned,
++                               src_w_row + (dma_addr_t) (ct_start + d) * tile_row_stride), aligned_tile_size, tile_size, tile_size, n_k_tiles_w);
++            }
++            for (uint32_t i = 0; i < n_ct; i++) {
++                const uint32_t ct = ct_start + i;
++                if (i >= P) {
++                    dma_queue_pop(dma_q); // D(i-P)
++                }
++                uint8_t * w_slot = (uint8_t *) dma_queue_pop(dma_q).dst;
++                const float * w_scale_ptr = w_scale_base ? (w_scale_base + (size_t) ct * w_scale_ct_stride) : NULL;
++                int valid_rows = (int)dst->ne[0] - (int)(ct * 32);
++                valid_rows = MIN(32, MAX(0, valid_rows));
++                const size_t ct_dst_off = (size_t) ct * 32 * dst_elem_size;
++                const size_t row_bytes  = (size_t) valid_rows * dst_elem_size;
++                uint8_t * restrict obuf = vtcm_dst_ptr + (size_t) (i % n_buf) * act_nrows * 128;
++
++                htp_trace_event_start(tr, HTP_TRACE_EVT_HVX_COMP, ct);
++                uint32_t r = 0;
++                for (; r + 1 < act_nrows; r += 2) {
++                    mmctx->vec_dot_32x2_nx[widx](ne10, obuf + (size_t) r * 128, obuf + (size_t) (r + 1) * 128, w_slot,
++                                                 act_data + (r + 0) * act_stride, act_data + (r + 1) * act_stride,
++                                                 valid_rows, w_scale_ptr, w_scale_ptr, store_row);
++                }
++                for (; r < act_nrows; ++r) {
++                    mmctx->vec_dot_32x1_nx[widx](ne10, obuf + (size_t) r * 128, w_slot, act_data + r * act_stride, valid_rows, w_scale_ptr, store_row);
++                }
++                htp_trace_event_stop(tr, HTP_TRACE_EVT_HVX_COMP, ct);
++
++                dma_queue_push(dma_q, dma_make_data(dst->data + ct_dst_off, obuf), dst_row_size, 128, row_bytes, act_nrows);
++                if (i + P < n_ct) {
++                    dma_queue_push(dma_q, dma_make_data(w_slot, src_w_row + (dma_addr_t) (ct + P) * tile_row_stride),
++                                   aligned_tile_size, tile_size, tile_size, n_k_tiles_w);
++                }
++            }
++            for (uint32_t i = (n_ct > P ? n_ct - P : 0); i < n_ct; i++) {
++                dma_queue_pop(dma_q);
++            }
+         } else {
+             dma_queue_push(dma_q, dma_make_data(vtcm_weight_ptr, src_w_row + (dma_addr_t) ct_start * tile_row_stride),
+                            aligned_tile_size, tile_size, tile_size, n_k_tiles_w);

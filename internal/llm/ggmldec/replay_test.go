@@ -2,6 +2,7 @@ package ggmldec
 
 import (
 	"context"
+	"fmt"
 	"hash/fnv"
 	"os"
 	"strings"
@@ -75,9 +76,24 @@ func lookupReplay(t *testing.T, m checker, tok *tokenizer.Tokenizer, chat string
 	ctx := context.Background()
 	seq := append(append([]int32(nil), prompt...), first)
 	done, calls, drafted, kept := 1, 0, 0, 0
+	// BONSAIAI_TEST_REPLAY_GROW=R: the drafts' length as the chat's draftGrow, from R rows, doubled
+	// after a check that kept all, back to R after one that did not
+	lo := envInt("BONSAIAI_TEST_REPLAY_GROW", 0) - 1
+	most := m.CheckRows() - 1
+	if lo > 0 {
+		most = min(lo, most)
+	}
+	// BONSAIAI_TEST_REPLAY_TRACE=FILE: a line a call, "ROWS KEPT" (a step: 1 1), for a cost model
+	var trace *os.File
+	if p := os.Getenv("BONSAIAI_TEST_REPLAY_TRACE"); p != "" {
+		if trace, err = os.Create(p); err != nil {
+			t.Fatal(err)
+		}
+		defer trace.Close()
+	}
 	t0 = time.Now()
 	for done < n {
-		drafts := lookupDrafts(seq, m.CheckRows()-1)
+		drafts := lookupDrafts(seq, most)
 		if len(drafts) > n-done-1 {
 			drafts = drafts[:n-done-1]
 		}
@@ -89,6 +105,9 @@ func lookupReplay(t *testing.T, m checker, tok *tokenizer.Tokenizer, chat string
 			}
 			seq = append(seq, answer[done])
 			done++
+			if trace != nil {
+				fmt.Fprintln(trace, 1, 1)
+			}
 			continue
 		}
 		if err := m.Check(ctx, toks); err != nil {
@@ -103,6 +122,20 @@ func lookupReplay(t *testing.T, m checker, tok *tokenizer.Tokenizer, chat string
 		}
 		drafted += len(drafts)
 		kept += a
+		if trace != nil {
+			fmt.Fprintln(trace, len(toks), a+1)
+		}
+		if lo > 0 {
+			if a < len(drafts) {
+				most = min(lo, m.CheckRows()-1)
+			} else if len(drafts) >= most {
+				// BONSAIAI_TEST_REPLAY_JUMP=1: straight to the most rows
+				most = min(2*(most+1)-1, m.CheckRows()-1)
+				if os.Getenv("BONSAIAI_TEST_REPLAY_JUMP") != "" {
+					most = m.CheckRows() - 1
+				}
+			}
+		}
 		seq = append(seq, answer[done:done+a+1]...)
 		done += a + 1
 	}

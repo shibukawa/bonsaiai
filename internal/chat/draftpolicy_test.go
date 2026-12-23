@@ -83,3 +83,27 @@ func TestDraftPolicy(t *testing.T) {
 		t.Fatalf("one of two drafts kept: %.0f right, %.0f ended", p.ok[b], p.bad[b])
 	}
 }
+
+func TestDraftGrow(t *testing.T) {
+	g := newDraftGrow(7, 31)
+	p := &draftPolicy{grow: g}
+	for _, c := range []struct{ n, right, want int }{
+		{7, 7, 31},   // all kept: 8 rows -> 32
+		{31, 31, 31}, // at most hi
+		{31, 30, 7},  // one wrong: back to 8 rows
+		{3, 3, 7},    // a short lookup kept whole: no longer
+		{7, 6, 7},
+		{7, 7, 31},
+	} {
+		g.checked(c.n, c.right)
+		if g.n != c.want {
+			t.Fatalf("after %d of %d kept: %d drafts, want %d", c.right, c.n, g.n, c.want)
+		}
+	}
+	if p.limit(40) != 31 || p.limit(5) != 5 {
+		t.Fatalf("limit %d, %d", p.limit(40), p.limit(5))
+	}
+	if (&draftPolicy{}).limit(40) != 40 {
+		t.Fatal("no grow: limit is k")
+	}
+}

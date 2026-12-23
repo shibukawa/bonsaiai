@@ -225,11 +225,16 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 		if !fs.drafter {
 			// drafts from the prompt and the answer, only those that pay: a check costs about
 			// two steps on ggml-hexagon, of 8 rows as of 4 on the dense models (FP16 HMX for 5 to
-			// 16 rows, ggmldec.smallRowsF32) and on FrogNano (W8A8), a check that keeps fewer more
-			// (the kept rows read again); Qwen4's checks stay at 4 (8 rows 3.3 steps)
+			// 32 rows, ggmldec.smallRowsF32) and on FrogNano (W8A8), 32 rows a little more; a check
+			// that keeps fewer more (the kept rows read again); Qwen4's checks stay at 4 (8 rows 3.3
+			// steps)
 			e.drafter = LookupDraft
 			e.policy = newDraftPolicy()
 			e.policy.cost = fs.checkCost
+			// checks of ggml.draftgrow rows, of up to d drafts after one that kept all (draftGrow)
+			if lo := devenv.Int("ggml.draftgrow", ggmlDraftGrowRows) - 1; lo > 0 && lo < d {
+				e.policy.grow = newDraftGrow(lo, d)
+			}
 		}
 		logf("ready: context %d tokens, up to %d tokens per call, drafts of %d checked per call (%s; %s)", e.Context(), e.sess.Q(), d, how, device)
 	} else {
