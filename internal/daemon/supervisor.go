@@ -45,6 +45,12 @@ type Supervisor struct {
 	// ExitIdle has it exit after the idle time without an engine or a request, as one the service
 	// manager started does (ByClient).
 	ExitIdle bool
+	// Web makes the handler of the web page (docs/design/bonsaiaid-web.md), served on WebAddr;
+	// nil for none (internal/webui's, which cmd/bonsaiaid gives: this package imports no package
+	// of models).
+	Web func(WebHost) http.Handler
+	// WebAddr is where the web page is served (WebAddr(), a loopback address); "" for none.
+	WebAddr string
 
 	mu       sync.Mutex
 	child    *child
@@ -61,6 +67,11 @@ type Supervisor struct {
 	// environ is the environment of the next engine (and its .env files): the base and the files
 	// as they are now; tests give their own
 	environ func() ([]string, []string, error)
+
+	logs     *logRing     // the log's last, for the web page (nil without one)
+	watching atomic.Int64 // the web page's open streams (WebHost.Watch)
+	webURL   string       // where the web page is (Hello.Web), on mu
+	webSrv   *http.Server
 }
 
 type child struct {
@@ -77,6 +88,10 @@ var ErrRestart = errors.New("bonsaiaid: restart")
 func (s *Supervisor) Run(ctx context.Context) error {
 	if s.Log == nil {
 		s.Log = os.Stderr
+	}
+	if s.Web != nil && s.WebAddr != "" {
+		s.logs = newLogRing(WebLogBytes)
+		s.Log = io.MultiWriter(s.Log, s.logs)
 	}
 	if s.Socket == "" {
 		s.Socket = SocketPath()
@@ -187,6 +202,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 	fmt.Fprintf(s.Log, "bonsaiaid %s (protocol %d, pid %d): %s on %s\n", Build(), Protocol, os.Getpid(), how, s.Socket)
 
+	if s.Web != nil {
+		s.serveWeb()
+	}
 	errs := make(chan error, len(lns))
 	for _, ln := range lns {
 		go func() { errs <- s.srv.Serve(sameUser{ln, s.Log}) }()
@@ -231,7 +249,7 @@ func (s *Supervisor) watch(ctx context.Context, launched bool, stop chan struct{
 		case <-t.C:
 		}
 		s.reload(0)
-		if !ends || s.active.Load() > 0 || s.engineRunning() {
+		if !ends || s.active.Load() > 0 || s.watching.Load() > 0 || s.engineRunning() {
 			continue
 		}
 		since := time.Since(time.Unix(0, s.last.Load()))
@@ -292,6 +310,12 @@ func (s *Supervisor) shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	s.stopEngine()
+	s.mu.Lock()
+	web := s.webSrv
+	s.mu.Unlock()
+	if web != nil {
+		web.Close() // its pages' streams end at once: they would hold Shutdown
+	}
 	s.srv.Shutdown(ctx)
 }
 
@@ -321,6 +345,7 @@ func (s *Supervisor) hello() Hello {
 		h.SettingsError = err.Error()
 	}
 	s.mu.Lock()
+	h.Web = s.webURL
 	if s.child != nil {
 		h.Engine = s.child.cmd.Process.Pid
 		h.Pending = changed(s.running, watched(env))
@@ -374,6 +399,9 @@ func (s *Supervisor) ensureEngine(ctx context.Context, socket string) error {
 		cmd := exec.Command(s.exe, "engine", "--socket", socket, "--idle", s.Idle.String())
 		cmd.Stdout, cmd.Stderr, cmd.Env = s.Log, s.Log, withoutActivation(env)
 		cmd.SysProcAttr = engineAttr()
+		// the log through the web page's copy is a pipe: what the engine started and left
+		// holding it does not keep Wait from returning once the engine has ended
+		cmd.WaitDelay = 2 * time.Second
 		if err := cmd.Start(); err != nil {
 			s.mu.Unlock()
 			return fmt.Errorf("bonsaiaid: starting the engine: %w", err)

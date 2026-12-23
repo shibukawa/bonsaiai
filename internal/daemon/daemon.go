@@ -210,6 +210,9 @@ type Hello struct {
 	Pending []string `json:"pending,omitempty"`
 	// SettingsError is what was wrong with a .env file.
 	SettingsError string `json:"settings_error,omitempty"`
+	// Web is where the supervisor serves its web page (WebEnv), "" when it does not: bonsaiai ui
+	// opens it with the token (WebToken, WebURL).
+	Web string `json:"web,omitempty"`
 }
 
 // Definitions is the hash of the model definitions and recipes built in (models.yaml and

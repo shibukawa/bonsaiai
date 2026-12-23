@@ -26,7 +26,7 @@ bonsaiai-chat models                    # 選べるモデルと、このマシ�
 bonsaiai-dev report -o report.md        # この機械の NPU で bonsaiai が動くかを確かめる
 ```
 
-コマンドはモデルを bonsaiaid の中で動かします ([docs/design/bonsaiaid.ja.md](docs/design/bonsaiaid.ja.md))。動いていなければコマンドが起動します。`bonsaiai service install` でシステムと一緒に起動します。Windows には [リリース](https://github.com/shibukawa/bonsaiai/releases) にインストーラー (`.msi`。ユーザーごと、管理者権限は不要) と zip が、Linux には `.deb` と `.rpm` (`/usr/bin` に入れる) と tar.gz があります。Mac のアーカイブは署名していないので、ブラウザでダウンロードしたら、展開したフォルダーに `xattr -dr com.apple.quarantine` を実行してから使います (Homebrew なら不要)。
+コマンドはモデルを bonsaiaid の中で動かします ([docs/design/bonsaiaid.ja.md](docs/design/bonsaiaid.ja.md))。動いていなければコマンドが起動します。`bonsaiai service install` でシステムと一緒に起動します。`bonsaiai ui` で bonsaiaid の Web 画面 (モデル、ダウンロード、保持中のもの: [docs/design/bonsaiaid-web.ja.md](docs/design/bonsaiaid-web.ja.md)) を開きます。Windows には [リリース](https://github.com/shibukawa/bonsaiai/releases) にインストーラー (`.msi`。ユーザーごと、管理者権限は不要) と zip が、Linux には `.deb` と `.rpm` (`/usr/bin` に入れる) と tar.gz があります。Mac のアーカイブは署名していないので、ブラウザでダウンロードしたら、展開したフォルダーに `xattr -dr com.apple.quarantine` を実行してから使います (Homebrew なら不要)。
 
 導入の手順は [Apple](INSTALL_APPLE.ja.md)、[Intel](INSTALL_INTEL.ja.md)、[AMD](INSTALL_AMD.ja.md)、[Qualcomm](docs/design/qualcomm.md) にあります。
 

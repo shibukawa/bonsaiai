@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bonsaiaid</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1><span class="mark" aria-hidden="true">🌳</span> bonsaiaid</h1>
+  <nav id="tabs" role="tablist">
+    <button role="tab" data-tab="overview" aria-selected="true" data-t="tab.overview">Overview</button>
+    <button role="tab" data-tab="models" data-t="tab.models">Models</button>
+    <button role="tab" data-tab="jobs" data-t="tab.jobs">Jobs <span id="jobs-badge" class="badge" hidden></span></button>
+    <button role="tab" data-tab="cache" data-t="tab.cache">Cache</button>
+    <button role="tab" data-tab="log" data-t="tab.log">Log</button>
+  </nav>
+  <span id="conn" class="conn" title=""></span>
+</header>
+
+<main>
+  <section id="overview" class="tab">
+    <div id="note" class="note" hidden></div>
+    <div class="cards">
+      <div class="card"><h3 data-t="ov.daemon">bonsaiaid</h3><dl id="ov-daemon"></dl></div>
+      <div class="card"><h3 data-t="ov.engine">Engine</h3><dl id="ov-engine"></dl></div>
+    </div>
+    <div class="card"><h3 data-t="ov.held">Models held</h3><div id="ov-held"></div></div>
+    <div class="card"><h3 data-t="ov.settings">Settings</h3><div id="ov-settings"></div></div>
+  </section>
+
+  <section id="models" class="tab" hidden>
+    <div class="toolbar">
+      <input id="m-search" type="search" data-tp="m.search" placeholder="Search models">
+      <select id="m-kind"><option value="" data-t="m.allkinds">All kinds</option></select>
+      <label class="check"><input id="m-here" type="checkbox"> <span data-t="m.hereonly">Downloaded only</span></label>
+      <button id="m-reload" class="ghost" data-t="m.reload">Reload</button>
+      <span id="m-summary" class="muted"></span>
+    </div>
+    <div id="m-error" class="error" hidden></div>
+    <table class="models">
+      <thead><tr>
+        <th data-t="m.name">Model</th><th data-t="m.kind">Kind</th><th data-t="m.uses">Picked for</th>
+        <th class="num" data-t="m.download">Download</th><th class="num" data-t="m.disk">On disk</th>
+        <th class="num" data-t="m.memory">Memory</th><th data-t="m.license">License</th><th data-t="m.state">State</th><th></th>
+      </tr></thead>
+      <tbody id="m-rows"><tr><td colspan="9" class="muted" data-t="loading">Loading…</td></tr></tbody>
+    </table>
+  </section>
+
+  <section id="jobs" class="tab" hidden>
+    <div id="j-list"></div>
+  </section>
+
+  <section id="cache" class="tab" hidden>
+    <div class="toolbar"><button id="c-reload" class="ghost" data-t="m.reload">Reload</button></div>
+    <div id="c-body"></div>
+  </section>
+
+  <section id="log" class="tab" hidden>
+    <div class="toolbar">
+      <label class="check"><input id="l-follow" type="checkbox" checked> <span data-t="l.follow">Follow</span></label>
+      <span id="l-where" class="muted"></span>
+    </div>
+    <pre id="l-text" class="log"></pre>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog">
+    <h2 id="dlg-title"></h2>
+    <div id="dlg-body"></div>
+    <menu>
+      <button value="cancel" class="ghost" data-t="cancel">Cancel</button>
+      <button id="dlg-ok" value="ok" class="primary">OK</button>
+    </menu>
+  </form>
+</dialog>
+</body>
+</html>

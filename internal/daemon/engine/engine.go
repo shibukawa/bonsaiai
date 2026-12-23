@@ -251,11 +251,15 @@ func (e *Engine) Handler() http.Handler {
 		e.server(nil, r).Handler().ServeHTTP(w, r)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e.active.Add(1)
-		defer func() {
-			e.last.Store(time.Now().UnixNano())
-			e.active.Add(-1)
-		}()
+		// a look at the status is no use of the models: the web page's, every few seconds while
+		// it is open, would otherwise keep them loaded for good
+		if !(r.Method == http.MethodGet && r.URL.Path == "/bonsaiaid/v1/status") {
+			e.active.Add(1)
+			defer func() {
+				e.last.Store(time.Now().UnixNano())
+				e.active.Add(-1)
+			}()
+		}
 		if c := daemon.ClientOf(r.Header); c != "" {
 			r = r.WithContext(context.WithValue(r.Context(), clientKey{}, c))
 		}
@@ -295,7 +299,7 @@ func (e *Engine) status(w http.ResponseWriter, r *http.Request) {
 	} else if b, ok := mem.DRMMemory(); ok {
 		st.NPUBytes = b
 	}
-	// this request is one: the idle time is since the one before
+	// the idle time is since the last request of the models (a status is none)
 	st.Idle = time.Since(time.Unix(0, e.last.Load())).Round(time.Second).String()
 	daemon.WriteJSON(w, http.StatusOK, st)
 }

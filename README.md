@@ -26,7 +26,7 @@ bonsaiai-chat models                              # the models, and which one th
 bonsaiai-dev report -o report.md                  # check that bonsaiai runs this machine's NPU
 ```
 
-The commands run their models in bonsaiaid ([docs/design/bonsaiaid.md](docs/design/bonsaiaid.md)), which a command starts when none runs; `bonsaiai service install` starts it with the system. On Windows the [releases](https://github.com/shibukawa/bonsaiai/releases) have an installer (`.msi`, for the user, no administrator) and a zip; on Linux a `.deb` and an `.rpm` (into `/usr/bin`) and a tar.gz. Their Mac archive is not signed: after a browser download, `xattr -dr com.apple.quarantine` on the unpacked folder lets macOS run it (Homebrew needs nothing).
+The commands run their models in bonsaiaid ([docs/design/bonsaiaid.md](docs/design/bonsaiaid.md)), which a command starts when none runs; `bonsaiai service install` starts it with the system, and `bonsaiai ui` opens its web page (the models, their downloads, what it holds: [docs/design/bonsaiaid-web.md](docs/design/bonsaiaid-web.md)). On Windows the [releases](https://github.com/shibukawa/bonsaiai/releases) have an installer (`.msi`, for the user, no administrator) and a zip; on Linux a `.deb` and an `.rpm` (into `/usr/bin`) and a tar.gz. Their Mac archive is not signed: after a browser download, `xattr -dr com.apple.quarantine` on the unpacked folder lets macOS run it (Homebrew needs nothing).
 
 Setup: [Apple](INSTALL_APPLE.md), [Intel](INSTALL_INTEL.md), [AMD](INSTALL_AMD.md), [Qualcomm](docs/design/qualcomm.md).
 
