@@ -223,8 +223,10 @@ func loadGGML(ctx context.Context, c Config) (*Engine, error) {
 			}
 		}
 		if !fs.drafter {
-			// drafts from the prompt and the answer, only those that pay: a check of 4 rows costs
-			// about a step, a check that keeps fewer a step more (the kept rows read again)
+			// drafts from the prompt and the answer, only those that pay: a check costs about
+			// two steps on ggml-hexagon, of 8 rows as of 4 on the dense models (FP16 HMX for 5 to
+			// 16 rows, ggmldec.smallRowsF32) and on FrogNano (W8A8), a check that keeps fewer more
+			// (the kept rows read again); Qwen4's checks stay at 4 (8 rows 3.3 steps)
 			e.drafter = LookupDraft
 			e.policy = newDraftPolicy()
 			e.policy.cost = fs.checkCost

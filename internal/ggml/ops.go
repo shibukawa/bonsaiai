@@ -220,6 +220,10 @@ func (o *ops) bind(base *dl.Library) error {
 type Ctx struct {
 	L *Lib
 	C Context
+	// MatPrec, when set, is the accumulation every MulMat and MulMatID of the context asks for
+	// (ggml_prec_set_acc). PrecF32 keeps ggml-hexagon's matrix products of more than 4 rows off
+	// its W8A8 kernels (int8 activations): its FP16 HMX kernels, closer and faster for a few rows.
+	MatPrec Prec
 }
 
 // NewCtx makes a context for up to tensors tensors and one graph of up to nodes nodes.
@@ -251,8 +255,14 @@ func (c *Ctx) Add(a, b Tensor) Tensor               { return c.L.add(c.C, a, b) 
 func (c *Ctx) Scale(a Tensor, s float32) Tensor     { return c.L.scale(c.C, a, s) }
 
 // ScaleBias is ggml_scale_bias: a times s, plus b.
-func (c *Ctx) ScaleBias(a Tensor, s, b float32) Tensor       { return c.L.scaleBias(c.C, a, s, b) }
-func (c *Ctx) MulMat(a, b Tensor) Tensor                     { return c.L.mulMat(c.C, a, b) }
+func (c *Ctx) ScaleBias(a Tensor, s, b float32) Tensor { return c.L.scaleBias(c.C, a, s, b) }
+func (c *Ctx) MulMat(a, b Tensor) Tensor {
+	t := c.L.mulMat(c.C, a, b)
+	if c.MatPrec != 0 {
+		c.L.precSetAcc(t, c.MatPrec)
+	}
+	return t
+}
 func (c *Ctx) View1D(a Tensor, n0 int64, off uintptr) Tensor { return c.L.view1D(c.C, a, n0, off) }
 func (c *Ctx) View2D(a Tensor, n0, n1 int64, nb1, off uintptr) Tensor {
 	return c.L.view2D(c.C, a, n0, n1, nb1, off)
@@ -380,7 +390,13 @@ func (c *Ctx) FlashAttnSinks(q, k, v, mask, sinks Tensor, scale float32) Tensor 
 
 // MulMatID is ggml_mul_mat_id: as (a stack of matrices, one an expert) times b's rows, each
 // row's matrices those of its ids (I32, ids.Ne[0] a row).
-func (c *Ctx) MulMatID(as, b, ids Tensor) Tensor { return c.L.mulMatID(c.C, as, b, ids) }
+func (c *Ctx) MulMatID(as, b, ids Tensor) Tensor {
+	t := c.L.mulMatID(c.C, as, b, ids)
+	if c.MatPrec != 0 {
+		c.L.precSetAcc(t, c.MatPrec)
+	}
+	return t
+}
 
 // AddID is ggml_add_id: a plus the rows of b its ids pick (each expert's bias).
 func (c *Ctx) AddID(a, b, ids Tensor) Tensor { return c.L.addID(c.C, a, b, ids) }

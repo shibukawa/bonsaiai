@@ -31,6 +31,9 @@ type shape struct {
 	// KVFrom is each layer's source of keys and values when it reads another's and writes none
 	// (Gemma 4's shared layers); nil or -1 for its own
 	KVFrom []int
+	// CheckRows is the most tokens a check of drafts reads, 0 for decoderCheckRows's default
+	// (gpt-oss: each row's experts are its own, so 8 rows cost 4 steps)
+	CheckRows int
 }
 
 // kvFrom is the layer whose keys and values layer il reads, -1 its own.
@@ -80,8 +83,10 @@ type decoder struct {
 	conv   map[int]ggml.Tensor // [ConvW*Hidden] f32: (ConvW, Hidden), the rows before
 	// a check's convolution inputs, the window before its rows and its rows (ConvW+rows,
 	// Hidden), for Commit to keep a prefix
-	pend  map[int]ggml.Tensor
-	check checked
+	pend map[int]ggml.Tensor
+	// checkRows is the most tokens a check reads (CheckRows)
+	checkRows int
+	check     checked
 	// keepLast is the graph that sets the windows after a check's first rows (Commit)
 	keepLast *dKeep
 
@@ -102,7 +107,8 @@ func (m *decoder) statsRef() *Stats { return &m.Stats }
 // weights are the decoder's).
 func openDecoder(l *ggml.Lib, be ggml.Backend, f *gguf.File, ctx int, sh shape, skip func(string) bool) (*decoder, error) {
 	m := &decoder{sh: sh, l: l, be: be, ctx: ctx, file: f,
-		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, pend: map[int]ggml.Tensor{}}
+		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, pend: map[int]ggml.Tensor{},
+		checkRows: decoderCheckRows(sh.CheckRows)}
 	if r := ringRows(sh.Window); swaRings && sh.SWARing && slices.Contains(sh.SWA, true) && r < ctx {
 		m.ring = r
 	}
@@ -173,7 +179,7 @@ func (m *decoder) makeState() error {
 		if sh.Conv[il] {
 			w := int64(sh.ConvW)
 			m.conv[il] = c.New1D(ggml.F32, w*int64(sh.Hidden))
-			m.pend[il] = c.New1D(ggml.F32, (w+CheckRowsN)*int64(sh.Hidden))
+			m.pend[il] = c.New1D(ggml.F32, (w+int64(m.checkRows))*int64(sh.Hidden))
 		} else if kv := int64(sh.KVDim[il]); kv > 0 && sh.kvFrom(il) < 0 {
 			rows := int64(m.ctx)
 			if m.ringLayer(il) {
@@ -450,8 +456,11 @@ func (m *decoder) graph(n int, all, dec, hid bool) (*dGraph, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	if smallRowsF32(n) {
+		c.MatPrec = ggml.PrecF32
+	}
 	g := c.Graph(graphNodes)
-	b := &dBuilder{m: m, c: c, g: g, n: n, kv: kv, swaLen: m.swaRows(n, kv), saveRows: all && n <= CheckRowsN, dec: dec, hid: hid}
+	b := &dBuilder{m: m, c: c, g: g, n: n, kv: kv, swaLen: m.swaRows(n, kv), saveRows: all && n <= m.checkRows, dec: dec, hid: hid}
 	logits := m.arch.build(b, all)
 	c.Expand(g, c.Output(logits))
 	if m.last != nil {
@@ -847,17 +856,17 @@ func (m *decoder) SetState(pos int, st []byte) error {
 	return nil
 }
 
-// CanCheck: drafts are checked in one call of up to CheckRowsN rows.
+// CanCheck: drafts are checked in one call of up to CheckRows rows.
 func (m *decoder) CanCheck() bool { return true }
 
 // CheckRows is the most tokens a check reads.
-func (m *decoder) CheckRows() int { return CheckRowsN }
+func (m *decoder) CheckRows() int { return m.checkRows }
 
 // Check reads toks (the next token, then drafts) in one call and keeps every row's logits and
 // the convolutions' inputs (decoder.pend) for Commit.
 func (m *decoder) Check(_ context.Context, toks []int32) error {
-	if len(toks) > CheckRowsN {
-		return fmt.Errorf("ggmldec: a check of %d rows (%d at most)", len(toks), CheckRowsN)
+	if len(toks) > m.checkRows {
+		return fmt.Errorf("ggmldec: a check of %d rows (%d at most)", len(toks), m.checkRows)
 	}
 	pos := m.pos
 	lg, err := m.Forward(toks, true)

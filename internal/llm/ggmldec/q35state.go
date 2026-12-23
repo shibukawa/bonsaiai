@@ -139,6 +139,11 @@ func (m *Q35) SetState(pos int, st []byte) error {
 // draft 4).
 const CheckRowsN = 4
 
+// q35CheckRowsN is the most tokens a check of drafts of FrogNano (Q35) reads: on ggml-hexagon
+// 8 rows cost what 4 do (FrogNano-4B: a step 28.9 ms, 4 rows 60.7, 8 rows 60.0, W8A8 both;
+// docs/design/qualcomm-hexagon.md).
+const q35CheckRowsN = 8
+
 // checked is a check of drafts in flight: where it started, its tokens and every row's logits.
 type checked struct {
 	pos    int
@@ -149,15 +154,18 @@ type checked struct {
 
 var errNoDrafter = errors.New("ggmldec: no drafter")
 
-// CanCheck: drafts are checked in one call of up to CheckRowsN rows.
+// CanCheck: drafts are checked in one call of up to CheckRows rows.
 func (m *Q35) CanCheck() bool { return true }
 
 // CheckRows is the most tokens a check reads.
-func (m *Q35) CheckRows() int { return CheckRowsN }
+func (m *Q35) CheckRows() int { return m.checkRows }
 
 // Check reads toks (the next token, then drafts) in one call and keeps every row's logits; the
 // windows and states before them are copied aside on the device for Commit.
 func (m *Q35) Check(_ context.Context, toks []int32) error {
+	if len(toks) == 0 || len(toks) > m.checkRows {
+		return fmt.Errorf("ggmldec: a check of %d rows (1 to %d)", len(toks), m.checkRows)
+	}
 	for _, il := range m.recurrentLayers() {
 		m.l.Copy(m.conv[il], m.bconv[il])
 		m.l.Copy(m.ssm[il], m.bssm[il])
@@ -207,7 +215,7 @@ func (m *Q35) Commit(n int) error {
 	return nil
 }
 
-// pendRows are a check's rows into a Gated DeltaNet layer's recurrence, CheckRowsN at most.
+// pendRows are a check's rows into a Gated DeltaNet layer's recurrence, checkRows at most.
 type pendRows struct{ q, k, v, g, beta, qkv ggml.Tensor }
 
 // replay runs the recurrences of the check's first n rows from the states put back.
