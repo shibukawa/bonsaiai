@@ -166,20 +166,34 @@ M1 16 GB, Core ML, `--prefill off`, temp 0, tokens/s (accepted / drafted), with 
 ## Block drafters
 
 A model whose recipe (model-recipes.yaml's `apple.convert`) names a drafter drafts with a small
-model that guesses 7 tokens in one call from the model's layers' features (DFlash-style). Core AI
-only. A model with an MTP layer uses that instead.
+model that guesses a block of tokens in one call from the model's layers' features (DFlash-style),
+of which a call of the model checks 7. Core AI only. A model with an MTP layer uses that instead.
 
 | Model | Drafter | Features it reads | Output layer | Neural Engine |
 |---|---|---|---|---|
-| LFM3-1.7B | `Lottolabs/LFM3-1.7B-DFlash-Drafter@12fd1c5b` (LFM Open License, 0.16 B, `internal/llm/lfm3dflash`) | the outputs of layers 2 / 12 / 23 (from 0, after the FFN's residual), RMS-normalised without weights | the model's embedding cut to 65536 tokens (`draft_vocab.json`) | +0.24 GiB |
+| LFM3-1.7B | `LiquidAI/LFM3-1.7B-DFlash2@2e542886` (LFM Open License, Liquid AI's own DFlash2, 0.34 B, a block of 16, `internal/llm/dflash2`'s Liquid checkpoints; since 2026-12-23) | the outputs of layers 2 / 6 / 10 / 18 / 22 (from 0, the residual after the layer) | the model's embedding over `dv2` (40464 of 128000 rows) | +0.30 GiB |
 | Gemma 4 E2B | `rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2` (Apache-2.0, vLLM speculators' DFlash2, 0.32 B, `internal/llm/dflash2`) | the states entering layers 3 / 13 / 23 / 33 (the outputs of layers 2 / 12 / 22 / 32, after the PLE and `layer_scalar`) | the model's embedding, the whole vocabulary (`drafter_vocab: all`: `dv2` keeps 22 % and misses code and English) | +0.47 GiB |
 
-Neither drafter is official.
+Gemma 4's drafter is not official. Until 2026-12-23 LFM3-1.7B drafted with Lottolabs'
+(`Lottolabs/LFM3-1.7B-DFlash-Drafter@12fd1c5b`, 0.16 B, `internal/llm/lfm3dflash`: the outputs of
+layers 2 / 12 / 23 RMS-normalised without weights, the embedding cut to 65536 tokens, +0.24 GiB),
+which the measurements below up to "LFM3-1.7B with Liquid AI's drafter" are of.
+
+Liquid AI's checkpoint is DFlash2 under LFM's names (`mlp.w1`/`w3`/`w2`, `out_proj`,
+`q_layernorm`), with RoPE on pairs of adjacent dims, every layer full attention seeing the whole
+block, and no mask token in its config (LFM3's `<|pad|>`, 124893: lfm3-metal's `lfm.py`).
+`dflash2.LiquidWeights` reads it under sglang's names, each head's query and key rows (and norms)
+reordered from pairs to halves, which gives the same scores with the program's neox rotation
+(`TestLiquidAgainstFP64` against a float64 reference that rotates pairs, as lfm3-metal's
+`rope_il`). Its context is cut to the last 2048 positions (the ring; lfm3-metal keeps them all).
+Liquid's runtimes check a tree of 15 drafts (5.9 tokens a check on their benchmarks with thinking);
+here a call checks a chain of 7.
 
 ### Conversion (`internal/chat/dflashbuild.go`)
 
 - The recipe: `drafter: OWNER/NAME@COMMIT` (pinned to a commit), `drafter_head` (when the model's
-  output layer is not where the drafter expects it), `drafter_vocab: all`
+  output layer is not where the drafter expects it), `drafter_vocab: all` (else a DFlash2
+  drafter's output layer is over `dv2`)
 - With drafts (`--draft` 2 or more), `--mtp` not `off`, no MTP layer and not
   `BONSAIAI_DEV=dflash=0`, `planChat` fetches the drafter's `config.json` from the sources and gives
   the model's export the Arch param `taps` (named `-taps2.12.23` and so on). Each part outputs
@@ -191,7 +205,8 @@ Neither drafter is official.
   from the drafter's checkpoint and the model's output layer
 - Pins: an export that records `taps` needs a pin of the slot `drafter[/FORM]` too (`takePinned`);
   without one the run builds. LFM3-1.7B and Gemma 4 E2B pin their exports with `taps` and their
-  drafters (2026-12-09: `chat/M1` to `chat/M2/16g`, `drafter`, `drafter/16g`). The chat
+  drafters (2026-12-09: `chat/M1` to `chat/M2/16g`, `drafter`, `drafter/16g`; LFM3-1.7B again
+  with Liquid AI's drafter on 2026-12-23, its Core AI version 6). The chat
   (`bonsaiai-chat`) and the agent (`bonsaiai-agent`) go through the daemon's `ai/text/engine`, which
   passes `Config.Drafter` on
 - Without `taps`, the programs' bytes are as before (compared with main on small LFM3 and Gemma 4
@@ -298,6 +313,47 @@ At 400 tokens the mean goes 38.0 → 53.1 (Japanese 0 37.9 → 34.5, 1 37.7 → 
   back on English too (69.4 → 50.0). Carrying the means from trial to trial kept it held back after a
   story's opening (40.7 → 33.5). Trials of 8 held it back on English by mistake (50.1 → 37.8). Today's
   (16 a trial, from 32 rows of context, below 90 %) holds it back on neither English nor code
+
+### LFM3-1.7B with Liquid AI's drafter (2026-12-23)
+
+M3 16 GB, macOS 27.3, the load average under 4 (other sessions' tests slowed every call a third
+before: 23.5 to 33 ms). The same 6 prompts, 150 tokens, greedy, no thinking; the build path in
+one session for the three, the pinned exports (from the sources, `BONSAIAI_TEST_DRAFTER_CHIP=M3`)
+for the rest. Tokens/s (tokens a check advanced).
+
+| | prompt drafts | Lottolabs' drafter | Liquid AI's (two rounds) |
+|---|---|---|---|
+| Japanese 0 | 62.0 (1.44) | 54.5 (1.46) | 70.5 / 69.1 (2.31) |
+| Japanese 1 | 51.4 (1.18) | 52.8 (1.52) | 58.3 / 56.6 (1.88) |
+| English 2 | 49.6 (1.15) | 67.5 (1.95) | 81.0 / 81.3 (2.63) |
+| English 3 | 43.5 (1.01) | 53.2 (1.53) | 63.1 / 56.5 (2.05) |
+| code 4 | 46.6 (1.09) | 62.5 (1.83) | 94.7 / 87.4 (3.19) |
+| code 5 | 50.9 (1.18) | 90.5 (2.59) | 105.6 / 98.4 (3.41) |
+| mean 0-5 | 50.7 | 63.5 | **78.9 / 74.9** |
+
+- A check of 8 rows 23.3-24.3 ms with either drafter's features or none (the five taps cost
+  nothing); a block of Liquid AI's 9.0-10.8 ms (its program 7.7-8.8) against Lottolabs' 5.8-6.0.
+  Over the whole vocabulary (`drafter_vocab: all`) a block took 18-22 ms (the host's top 16 of 15
+  rows of 128000 logits, and a larger output layer), slower than Lottolabs' in all
+- A check of 16 rows (`BONSAIAI_TEST_DRAFTER_DRAFT=16`) advanced as far (code 5: 3.41 → 3.95, the
+  others within 0.05) for 25-27 ms a check: a chain past 7 drafts is rarely kept
+- The Neural Engine holds 2.61 GiB without a drafter (the export without taps), 2.92 GiB with it
+  (Lottolabs' 2.84-2.86); the 8 GB form 1.64 GiB
+- Other conditions (the pinned exports; the prompt's drafts on the drafter's export → the drafter;
+  means of the 6 prompts):
+
+  | Condition | Liquid AI's | (Lottolabs', 2026-12-10) |
+  |---|---|---|
+  | 150 tokens, and the summary of 2020 tokens (6) | 48.0 → **74.0**; summary 50.3 → **53.2** | 52.0 → 65.3; 52.8 → 53.5 |
+  | thinking (a budget of 1024), 400 tokens | 52.3 → **79.2** | 54.4 → 69.0 |
+  | temperature 0.7, 150 tokens | 49.8 → **65.2** | 50.3 → 57.8 |
+  | after a prompt of 6020 tokens: the 6 prompts; the 300 tokens after it | 49.4 → **75.6**; 41.0 → 37.3 | 45.0 → 43.0 |
+  | an 8 GB machine's form (`m.On(8)`), 150 tokens | 41.3 → **67.3** | 46.0 → 60.6 |
+
+  In the 300 tokens after 6020, past the drafter's ring of 2048, its blocks are 32 of 219 chances
+  (the gate holds it back at 160, a long lookup match takes 27): 1.37 tokens a check in all, 9 %
+  short of the prompt's drafts alone. Not measured on chips
+  other than the M3
 
 ## Think budget (`chat.ThinkLimit`, `chat.Request.Think`)
 

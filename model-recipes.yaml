@@ -441,17 +441,20 @@ models:
       ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      # drafter: Lottolabs' block drafter (internal/llm/lfm3dflash, internal/chat/dflashbuild.go): 3
-      # layers on LFM3's residual after layers 2, 12 and 23, 7 drafts a call. M3 16 GB, 6 prompts
-      # of 150 tokens (2026-12-10): 45.5 tokens/s with the programs of a token a call, 52.0 with the
-      # prompt's drafts alone, 65.3 with the drafter's and its gate (Japanese 5-11 % below the
-      # prompt's drafts: its trials); a check of 8 rows 22.5-22.9 ms against 22.0-22.5 for one,
-      # the drafter 5.6-5.9 ms a block, 0.24 GiB more on the Neural Engine
-      # (docs/design/llm-decoding.md, block drafters)
-      convert: {format: lut6, quant: kmeans-minmax, drafter: "Lottolabs/LFM3-1.7B-DFlash-Drafter@12fd1c5b851d49b0b474ca60d52e79d8db912fff"}
+      # drafter: Liquid AI's DFlash2 drafter (internal/llm/dflash2's Liquid checkpoints,
+      # internal/chat/dflashbuild.go): 5 layers on LFM3's residual after layers 2, 6, 10, 18 and 22,
+      # a block of 16 of which a call checks 7 drafts, its output layer over draft-vocab's dv2
+      # (40464 of the 128000 rows). M3 16 GB, 6 prompts of 150 tokens, the load average under 4
+      # (2026-12-23): 50.7 tokens/s with the prompt's drafts alone, 63.5 with Lottolabs' drafter
+      # (Lottolabs/LFM3-1.7B-DFlash-Drafter, version 5's), 74.9-78.9 with this one (Japanese too
+      # above the prompt's drafts: 69-71 and 57-58 against 62.0 and 51.4); 1.9-3.4 tokens a call
+      # against Lottolabs' 1.5-2.6, the drafter 9-10 ms a block against 6; a check of 16 rows took
+      # as many drafts and cost more (docs/design/llm-decoding.md, block drafters)
+      convert: {format: lut6, quant: kmeans-minmax, drafter: "LiquidAI/LFM3-1.7B-DFlash2@2e5428869729d8afd7824b06d88c531d06593a92", drafter_head: model.embed_tokens.weight}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      # 6: Liquid AI's drafter in place of Lottolabs' (the programs' taps 2.6.10.18.22, 2026-12-23)
+      version: 6
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # prebuilt for the M1 alone (2026-11-27, version 2's export, the attention left to the
@@ -461,7 +464,7 @@ models:
       # user prefers (2026-11-27). The other chips' programs are not checked yet
       prebuilt: true
       archs: [h13g]
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3dflash, internal/chat/dflashbuild.go]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/dflash2, internal/chat/dflashbuild.go]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       # 7: one cache, the decode step's kv, for the prompt chunks too (--joined-kv, tools/amd/iron_joinedkv.py), and

@@ -206,6 +206,10 @@ func convertDrafterProgram(out string, files map[string]string, target llm.Weigh
 		return "", err
 	}
 	defer own.Close()
+	if s.d2 != nil {
+		// a Liquid AI drafter's tensors under the names the program reads (dflash2.LiquidWeights)
+		own = s.d2.LiquidWeights(own)
+	}
 	var ids []int32
 	if s.l3 != nil {
 		b, err := os.ReadFile(files["draft_vocab.json"])
