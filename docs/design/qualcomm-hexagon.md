@@ -446,3 +446,67 @@ The MXFP4 package takes 14.1–14.5 GB of commit at 32768 positions, so 16 GB ma
   - With the indexer forced on within the dense context the logits are dense attention's (KL 0.000).
   - A password at the start of a prompt is found at 8K tokens (read at 213 tokens/s, then 12.6 generated) and at 24K (136 tokens/s, 11.5). QNN read 2.5K tokens at 17 tokens/s.
   - The cache is 32768 positions (`context: 32768`). The caches past 8192 positions take the weights' room on the HTP (`Qwen4HTPBytes`), so 7 layers run on the CPU, not 6.
+
+### Calls of a few rows: why a check of drafts costs two steps, and FP16 HMX for them (2026-12-23, Snapdragon X2 Plus)
+
+Measured with GenieX's signed bundle (b13041) and `GGML_HEXAGON_PROFILE` (`internal/llm/ggmldec`'s `TestLFM3RowCost`, `TestGemma4RowCost`: a call of k rows after a prompt, every row's logits, 20 runs' median; `TestLFM3RowKL`, `TestGemma4RowKL`: prompts of 96 to 470 tokens of `tools/ggml/calib` and 8 rows after them, KL against the CPU device).
+
+- **ggml-hexagon's matrix products change kernels at 5 rows** (`HTP_MM_HMX_MIN_NROWS` 4). Up to 4 rows they run on HVX (`hvx-tiled`), which takes a 32-row tile of weights against the activations 2 rows at a time (`vec_dot_32x2`): each row costs about a quarter of a step more (LFM3-1.7B: 1 row 15.9 ms, 2 21.1, 4 27.1). From 5 they run on HMX's W8A8 kernels, which rescale every weight block to int8 each call (`hmx_w8a8_rescale_weight_*`, with an FWHT for Q8_0): the trace puts most of the time in `HVX_W_DEQUANT`, `HMX_COMP` a fortieth of it. A call costs about two steps whatever its rows (LFM3 5 to 16 rows 30.5–33.5 ms, Gemma 4 E2B 8 rows 54–56 against 26.2). The output layer is a small part (LFM3's 8 rows with every row's logits 32.0 ms, the last row's 29.1).
+- **The switches of the bundle as it is:** `GGML_HEXAGON_MM_FWHT=0` takes Gemma 4's 8 rows to 42 ms but its KL from 0.021 to 0.051 (LFM3); `GGML_HEXAGON_MM_SELECT=2` (FP16 HMX for every product) gives 8 rows 30.2 ms on LFM3 and 46.7 on Gemma 4, and much closer logits (LFM3 check rows KL 0.021 → 0.003, Gemma 4 0.091 → 0.022), but prompts of 2048 tokens slow down (LFM3 0.24 → 0.44 s, Gemma 4 0.26 → 0.33). Upstream master (2026-12-22) has the same kernels and threshold.
+- **Per call, from our graphs:** ggml-hexagon leaves W8A8 for a product that asks for f32 accumulation (`htp-kparams.cpp`: `ggml_prec_get_acc(dst) != GGML_PREC_F32`). `ggml.Ctx.MatPrec` sets it on every `MulMat` and `MulMatID` of a graph, and `decoder.graph` sets it for calls of 5 to 16 rows (`smallRowsF32`, `BONSAIAI_DEV=ggml.f16rows=N`; 0 for none). Prompts keep W8A8.
+
+  | | 8 rows | 16 rows | 2048-token prompt | check rows' KL | top-1 |
+  |---|---|---|---|---|---|
+  | LFM3-1.7B, W8A8 | 32.0 ms (1.97 steps) | 33.5 | 238 ms | 0.0214 | 83/96 |
+  | LFM3-1.7B, FP16 for 5–16 rows | 28.6 ms (1.76) | 31.4 | 237 ms | 0.0175 | 89/96 |
+  | Gemma 4 E2B, W8A8 | 54.1 ms (2.03) | 58.7 | 262 ms | 0.0914 | 91/96 |
+  | Gemma 4 E2B, FP16 for 5–16 rows | 44.5 ms (1.67) | 49.0 | 266 ms | 0.0448 | 91/96 |
+  | PLaMo 3 Translate 0.8B, W8A8 | 17.2 ms (1.88) | 18.1 | | 0.0486 | 89/96 |
+  | PLaMo 3 Translate 0.8B, FP16 | 14.2 ms (1.55) | 15.4 | | 0.0324 | 93/96 |
+  | gpt-oss-20b, W8A8 | 135.7 ms (4.32) | 184.1 | | 0.0327 | 83/96 |
+  | gpt-oss-20b, FP16 | 120.0 ms (3.80) | 162.6 | | 0.0267 | 85/96 |
+
+- **Checks of 8 rows:** with that, 8 rows cost what 4 did, so the dense models on `decoder`'s graphs check up to 7 drafts a call (`decoderCheckRowsN`, `BONSAIAI_DEV=ggml.checkrows=N`); gpt-oss keeps 4 (`shape.CheckRows`: each row's experts are its own). `TestLFM3Check8` and `TestGemma4Check8`: the rows before a wrong draft at row 5 match stepping, and so does the step after a commit of 5. `TestLFM3LookupReplay` and `TestGemma4LookupReplay` answer a prompt a step at a time, then make the same 400 tokens again with the prompt's drafts (`chat.LookupDraft`), so every setting does the same work (two rounds within 1 %):
+
+  | tokens/s | LFM3, a code edit | Gemma 4, a code edit | LFM3, a summary | Gemma 4, a summary |
+  |---|---|---|---|---|
+  | steps alone | 60.3 | 37.0 | 58.9 | 36.8 |
+  | checks of 4, W8A8 (before) | 76.7 | 75.2 | 55.5 | 35.3 |
+  | checks of 8, W8A8 | 82.3 | 117.7 | 50.4 | 31.5 |
+  | checks of 8, FP16 for 5–16 rows (now) | 88.8 | 148.0 | 53.7 | 35.3 |
+
+  The replay checks every draft; the chat's `draftPolicy` leaves those that do not pay, and in bonsaiai-chat (LFM3-1.7B, greedy, 2 rounds) a summary, a Go program and a Japanese answer ran at 59–65 tokens/s in all three settings. Its code edit varied from run to run (64–152 tokens/s: the answer itself changes), so the replay is the measure.
+- **Not changed:** prompts on W8A8 part from the CPU more than the files' own quantization does (Gemma 4's prompt KL 0.055 against 0.009 in FP16; gpt-oss's 160-row `TestGptOssAgainstCPU` fails at KL 0.19 before and after this change). FP16 for them costs Gemma 4 a quarter more time and LFM3 four fifths, so prompts stay on W8A8 for their speed (decided 2026-12-23). FrogNano and Qwen4 (`Q35`, `Qwen4`: graphs of their own) were measured on their own, below.
+- **FrogNano and Qwen4** (`TestQ35RowCostK`, `TestQwen4RowCost`; every row's logits, ms):
+
+  | | 1 row | 2 | 4 | 6 | 8 | 12 | 16 |
+  |---|---|---|---|---|---|---|---|
+  | FrogNano-4B, W8A8 | 28.9 | 43.4 | 60.7 | 62.0 | 60.0 (2.07 steps) | 63.0 | 63.7 |
+  | FrogNano-4B, FP16 for 5–16 rows | 29.6 | 43.3 | 60.6 | 65.6 | 64.2 | 67.6 | 69.2 |
+  | Qwen4-35B-A3B, W8A8 | 45.9 | 74.0 | 93.2 (2.03) | 147.5 | 150.9 (3.29) | | |
+  | Qwen4-35B-A3B, FP16 for 5–16 rows | 44.5 | 84.2 | 102.5 | 210.2 | 234.3 (5.26) | | |
+
+  - FP16 does not pay on either, so neither asks for it (`smallRowsF32` is the decoder's alone). FrogNano's 4 rows already cost its 8 or 16, W8A8 or not. Qwen4's experts are each row's own, so more rows read more experts, and FP16 for `MUL_MAT_ID` costs more than W8A8.
+  - **FrogNano checks 8 rows** (`q35CheckRowsN`; its recurrences' saved rows, `pendRows`, sized by it), W8A8 kept. Prompt-lookup replay of 400 tokens (stepping 34 tokens/s): an edit 57.7 → 111.5 tokens/s (3.76 → 7.53 tokens a call); a summary 26.4 → 28.4, both under stepping as before without the chat's policy. `TestQ35Check8`, `TestQ35Check`, `TestQ35MTP`, `TestQ35Chunks`, `TestQ35Greedy` pass. Its MTP drafts stay at most 3 (`MaxMTPDrafts`).
+  - **Qwen4 keeps checks of 4** (`CheckRowsN`): 8 rows cost 3.3 steps. Both read `BONSAIAI_DEV=ggml.checkrows=N` as the decoder's models do.
+- **Checks of more than 8** (`ggml.checkrows` up to 32, `maxCheckRows`; FP16 to 32 rows with `ggml.f16rows=32`). A call costs, in steps, at 8 / 16 / 32 rows: LFM3 1.69 / 1.86 / 2.04, Gemma 4 1.58 / 1.76 / 1.98, FrogNano 2.11 / 2.18 / 2.32. Prompt-lookup replay of 400 tokens (tokens/s, checks of 8 / 16 / 32 rows):
+
+  | | edit | summary | generation |
+  |---|---|---|---|
+  | LFM3-1.7B | 89.9 / 94.8 / 94.3 (24 rows: 98.2) | 55.2 / 53.7 / 50.4 | 58.4 / 57.9 / 55.9 |
+  | Gemma 4 E2B | 154.3 / 244.6 / 366.9 | 35.9 / 35.3 / 33.5 | 32.2 / 31.6 / 30.5 |
+  | FrogNano-4B | 116.5 / 207.6 / 382.3 | 28.7 / 29.1 / 28.7 | 27.2 / 27.0 / 26.6 (24 rows) |
+
+  In `bonsaiai-chat` (LFM3, the draft policy on, 2 rounds) the prompts that do not copy ran at 60–66 tokens/s with 8, 16 and 32 rows (the summary 63–65 with 8, 60–61 with 32); the edit's answers differ between runs (84.6, 79.8 with 8; 69.8, 153.0 with 32). Long checks pay where the answer copies the prompt; elsewhere every check reads all its rows, about 5 % lost. The default stays 8 until the drafts' length follows what was accepted.
+- **ggml-hexagon's HVX kernels for 2 to 4 rows** (2026-12-23; a build of llama.cpp 56354d9 with a patch, its HTP skel test-signed with a certificate of our own, `bcdedit /set testsigning on`; not shipped). The profile (`GGML_HEXAGON_PROFILE=3`) showed the matrix products of 2 to 4 rows (`hvx_mm_2d_tiled`, and `hvx_mm_nx_2d_tiled`, the fused gate and up) waiting for each weight tile's DMA before computing it: one tile in flight, where the matrix-vector path keeps `n_prefetch` (16). The patch keeps up to `n_prefetch` tiles in flight there, the 4 KB output stage split into one buffer per tile in flight (`32 / rows`), the queue popped in the order it was pushed. A call of k rows, in steps (all rows' logits):
+
+  | | 2 rows | 3 | 4 | 8 (FP16 HMX, unchanged) |
+  |---|---|---|---|---|
+  | LFM3-1.7B | 1.31 → 1.03 | 1.54 → 1.12 | 1.69 → 1.21 | 1.78 |
+  | Gemma 4 E2B | | | 1.71 → 1.24 | 1.68 |
+  | FrogNano-4B | 1.50 → 1.10 | | 2.10 → 1.66 | 2.24 |
+
+  The device tests pass on it (LFM3, Gemma 4, FrogNano, PLaMo 3: Check, Check8, AgainstCPU, StepsAgainstCPU, Chunks, MTP), their KL against the CPU unchanged. Prompt-lookup replay of 400 tokens, checks of 4 / 8 rows (stepping alone): LFM3 edit 98.8 / 90.2 (60), summary 72.2 / 55.0 (59), generation 70.3 / 58.0 (62); Gemma 4 edit 98.1 / 149.1 (37), summary 42.1 / 38.0, generation 36.5 / 32.4 (37.6); FrogNano edit 73.3 / 111.3 (34), summary 31.5 / 28.1, generation 30.9 / 27.1 (34.7). Checks of 4 now pay without the policy on LFM3; checks of 8 or more where the answer copies the prompt.
+  - **Not paying:** HVX past 4 rows (`GGML_HEXAGON_MM_HMX_MIN_NROWS`, a knob of the patch): its time grows with the rows (LFM3 8 rows 2.20 steps, 16 rows 4.15; `HVX_COMP` doubling from 4 to 8 rows, the DMA flat): the multiply-accumulates (`vrmpy`) bound it. A kernel of 4 rows against a weight tile (`vec_dot_32x4`, the tile decoded once for 4) changed nothing. FP16 HMX's cost is the weights' conversion to FP16 on HVX (`HVX_W_DEQUANT`: the output layer 20 M cycles against DMA 9.6 M and HMX 1.3 M), at about 13 weights a cycle a thread, the same for 8 and 16 rows; removing it needs the weights in a form HMX reads, made once at load, not a faster kernel.
+  - **To ship it** the HTP skel must be signed for release (GenieX's bundle is), so the patch goes upstream (llama.cpp's ggml-hexagon) first.
+- **Kernels of our own:** the HTP side (`libggml-htp-v81.so`) builds here from 56354d9 with the Hexagon SDK 6.7 (`HEXAGON_TOOLS_ROOT` …/21.0.04, Visual Studio 2026's arm64 tools, LLVM), but the driver refuses it unsigned (`0x80000406`); our host DLLs of that commit run GenieX's signed `.so` (the same speed and KL). An HVX kernel that reads a weight tile once for 4 to 8 rows needs test-signing here and upstream's signed release to ship.

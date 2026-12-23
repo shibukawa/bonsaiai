@@ -7,7 +7,8 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/ggml"
 )
 
-// Checks of drafts on Qwen4 (chat's flmLM): the next token and up to CheckRowsN-1 drafts read in
+// Checks of drafts on Qwen4 (chat's flmLM): the next token and up to checkRows-1 drafts (CheckRowsN: on ggml-hexagon a check of 8 rows of this MoE costs 3.3
+// steps, 4 rows 2.0) read in
 // one call, every row's logits kept. The windows and recurrent states before the check are
 // copied aside on their devices, and the check's graph keeps what each Gated DeltaNet layer's
 // recurrence and the n-gram embedding's convolution read of its rows (q4pend), so that a check
@@ -19,16 +20,16 @@ import (
 // beta (as GatedDeltaNet reads them) and the short convolution's input rows.
 type q4pend struct{ q, k, v, g, beta, qkv ggml.Tensor }
 
-// CanCheck: drafts are checked in one call of up to CheckRowsN rows.
+// CanCheck: drafts are checked in one call of up to CheckRows rows.
 func (m *Qwen4) CanCheck() bool { return true }
 
 // CheckRows is the most tokens a check reads.
-func (m *Qwen4) CheckRows() int { return CheckRowsN }
+func (m *Qwen4) CheckRows() int { return m.checkRows }
 
 // Check reads toks (the next token, then drafts) in one call and keeps every row's logits.
 func (m *Qwen4) Check(_ context.Context, toks []int32) error {
-	if len(toks) == 0 || len(toks) > CheckRowsN {
-		return fmt.Errorf("ggmldec: a check of %d rows (1 to %d)", len(toks), CheckRowsN)
+	if len(toks) == 0 || len(toks) > m.checkRows {
+		return fmt.Errorf("ggmldec: a check of %d rows (1 to %d)", len(toks), m.checkRows)
 	}
 	for _, il := range sortedKeys(m.conv) {
 		m.l.Copy(m.conv[il], m.bconv[il])

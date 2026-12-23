@@ -169,6 +169,8 @@ type Qwen4 struct {
 	l   *ggml.Lib
 	ctx int // positions the cache holds
 	pos int
+	// checkRows is the most tokens a check of drafts reads (CheckRowsN, ggml.checkrows)
+	checkRows int
 
 	file *gguf.File
 	// fm is the file mapped, tok and ple its token table and n-gram table read by rows on the host
@@ -228,7 +230,7 @@ func OpenQwen4(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Qwen4, erro
 		f.Close()
 		return nil, err
 	}
-	m := &Qwen4{Cfg: cfg, l: l, ctx: ctx, file: f, w: map[string]ggml.Tensor{},
+	m := &Qwen4{Cfg: cfg, l: l, ctx: ctx, checkRows: decoderCheckRows(CheckRowsN), file: f, w: map[string]ggml.Tensor{},
 		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, kidx: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, ssm: map[int]ggml.Tensor{},
 		bconv: map[int]ggml.Tensor{}, bssm: map[int]ggml.Tensor{}, pend: map[int]*q4pend{}}
 	m.rope = ggml.Rope{Dims: cfg.RopeDims, Sections: cfg.Sections, Mode: ggml.RopeIMRoPE, CtxOrig: cfg.CtxTrain,
@@ -502,7 +504,7 @@ func (m *Qwen4) makeState() error {
 			m.ssm[il] = c.New1D(ggml.F32, int64(cfg.State*cfg.State*cfg.VHeads))
 			m.bconv[il] = c.New1D(ggml.F32, m.conv[il].Ne[0])
 			m.bssm[il] = c.New1D(ggml.F32, m.ssm[il].Ne[0])
-			S, Hk, Hv, r := int64(cfg.State), int64(cfg.KHeads), int64(cfg.VHeads), int64(CheckRowsN)
+			S, Hk, Hv, r := int64(cfg.State), int64(cfg.KHeads), int64(cfg.VHeads), int64(m.checkRows)
 			m.pend[il] = &q4pend{q: c.New1D(ggml.F32, S*Hk*r), k: c.New1D(ggml.F32, S*Hk*r), v: c.New1D(ggml.F32, S*Hv*r),
 				g: c.New1D(ggml.F32, Hv*r), beta: c.New1D(ggml.F32, Hv*r), qkv: c.New1D(ggml.F32, int64(cfg.ConvChannels())*r)}
 		} else {
@@ -521,7 +523,7 @@ func (m *Qwen4) makeState() error {
 		m.pleWin = at(cfg.PLELayer).New2D(ggml.F32, wide, int64(cfg.pleHist()))
 		m.pleTaps = at(cfg.PLELayer).New2D(ggml.F32, wide, int64(cfg.PLEConvK))
 		m.pleWinB = at(cfg.PLELayer).New2D(ggml.F32, wide, int64(cfg.pleHist()))
-		m.plePend = at(cfg.PLELayer).New2D(ggml.F32, wide, CheckRowsN)
+		m.plePend = at(cfg.PLELayer).New2D(ggml.F32, wide, int64(m.checkRows))
 	}
 	for _, dv := range m.devs {
 		if dv.states == 0 {
@@ -776,7 +778,7 @@ func (m *Qwen4) graph(n int, all bool) (*q4graph, bool, error) {
 		return nil, false, err
 	}
 	g := c.Graph(graphNodes)
-	b := &q4builder{m: m, c: c, g: g, n: n, kv: kv, saveRows: all && n <= CheckRowsN, sparse: kv > m.Cfg.IdxTopK || qwen4ForceSparse}
+	b := &q4builder{m: m, c: c, g: g, n: n, kv: kv, saveRows: all && n <= m.checkRows, sparse: kv > m.Cfg.IdxTopK || qwen4ForceSparse}
 	logits, hidden := b.build(all)
 	c.Expand(g, c.Output(logits))
 	if hidden != nil {

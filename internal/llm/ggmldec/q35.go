@@ -78,6 +78,8 @@ type Q35 struct {
 	be  ggml.Backend
 	ctx int // positions the cache holds
 	pos int
+	// checkRows is the most tokens a check of drafts reads (q35CheckRowsN, ggml.checkrows)
+	checkRows int
 
 	file *gguf.File
 	wctx *ggml.Ctx
@@ -138,7 +140,7 @@ func OpenQ35(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Q35, error) {
 		f.Close()
 		return nil, err
 	}
-	m := &Q35{Cfg: cfg, l: l, be: be, ctx: ctx, file: f, w: map[string]ggml.Tensor{},
+	m := &Q35{Cfg: cfg, l: l, be: be, ctx: ctx, checkRows: decoderCheckRows(q35CheckRowsN), file: f, w: map[string]ggml.Tensor{},
 		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, ssm: map[int]ggml.Tensor{},
 		bconv: map[int]ggml.Tensor{}, bssm: map[int]ggml.Tensor{}, pend: map[int]*pendRows{}}
 	m.rope = ggml.Rope{Dims: cfg.RopeDims, Sections: cfg.Sections, Mode: ggml.RopeIMRoPE, CtxOrig: cfg.CtxTrain,
@@ -230,7 +232,7 @@ func (m *Q35) makeState() error {
 			m.ssm[il] = c.New1D(ggml.F32, int64(cfg.State*cfg.State*cfg.VHeads))
 			m.bconv[il] = c.New1D(ggml.F32, m.conv[il].Ne[0])
 			m.bssm[il] = c.New1D(ggml.F32, m.ssm[il].Ne[0])
-			S, Hk, Hv, r := int64(cfg.State), int64(cfg.KHeads), int64(cfg.VHeads), int64(CheckRowsN)
+			S, Hk, Hv, r := int64(cfg.State), int64(cfg.KHeads), int64(cfg.VHeads), int64(m.checkRows)
 			m.pend[il] = &pendRows{
 				q: c.New1D(ggml.F32, S*Hk*r), k: c.New1D(ggml.F32, S*Hk*r), v: c.New1D(ggml.F32, S*Hv*r),
 				g: c.New1D(ggml.F32, Hv*r), beta: c.New1D(ggml.F32, Hv*r), qkv: c.New1D(ggml.F32, int64(cfg.ConvChannels())*r)}
@@ -427,7 +429,7 @@ func (m *Q35) graph(n int, all bool) (*graph, bool, error) {
 		return nil, false, err
 	}
 	g := c.Graph(graphNodes)
-	b := &builder{m: m, c: c, g: g, n: n, kv: kv, saveRows: all && n <= CheckRowsN}
+	b := &builder{m: m, c: c, g: g, n: n, kv: kv, saveRows: all && n <= m.checkRows}
 	logits, hidden := b.build(all)
 	c.Expand(g, c.Output(logits))
 	if hidden != nil {
