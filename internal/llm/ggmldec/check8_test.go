@@ -15,12 +15,11 @@ type checker interface {
 	Commit(int) error
 }
 
-// checkRowsAgainstSteps steps 8 greedy tokens after a prompt, then reads the prompt again and
-// checks those tokens with a wrong one at row 5 in one call (BONSAIAI_DEV=ggml.checkrows=8): the
-// rows up to it agree with stepping, and after a commit of 5 the next step does too.
-func checkRowsAgainstSteps(t *testing.T, m checker, tok *tokenizer.Tokenizer, chat string) {
+// checkRowsAgainstSteps steps rows greedy tokens after a prompt, then reads the prompt again and
+// checks those tokens with a wrong one at row keep in one call: the rows up to it agree with
+// stepping, and after a commit of keep the next step does too.
+func checkRowsAgainstSteps(t *testing.T, m checker, tok *tokenizer.Tokenizer, chat string, rows, keep int) {
 	t.Helper()
-	const rows, keep = 8, 5
 	if m.CheckRows() < rows {
 		t.Skipf("checks of %d rows (BONSAIAI_DEV=ggml.checkrows=%d)", m.CheckRows(), rows)
 	}
@@ -73,7 +72,7 @@ func checkRowsAgainstSteps(t *testing.T, m checker, tok *tokenizer.Tokenizer, ch
 
 func TestLFM3Check8(t *testing.T) {
 	m, tok := openLFM3(t, "", 1024)
-	checkRowsAgainstSteps(t, m, tok, lfm3Chat)
+	checkRowsAgainstSteps(t, m, tok, lfm3Chat, 8, 5)
 }
 
 func TestGemma4Check8(t *testing.T) {
@@ -82,13 +81,33 @@ func TestGemma4Check8(t *testing.T) {
 	if !ok {
 		t.Fatal("Gemma 4 does not check drafts")
 	}
-	checkRowsAgainstSteps(t, c, tok, gemma4Chat)
+	checkRowsAgainstSteps(t, c, tok, gemma4Chat, 8, 5)
 }
 
 func TestQ35Check8(t *testing.T) {
 	m, tok := openTest(t, 1024)
-	checkRowsAgainstSteps(t, m, tok, q35Chat)
+	checkRowsAgainstSteps(t, m, tok, q35Chat, 8, 5)
 }
 
 // q35Chat is FrogNano's chat template's prompt of a message, thinking off.
 const q35Chat = "<|im_start|>user\nWrite a Go function that returns the n-th Fibonacci number, iteratively.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+
+// The checks of 32 rows (chat's draftGrow after a check that kept all), a wrong draft at row 20.
+func TestLFM3Check32(t *testing.T) {
+	m, tok := openLFM3(t, "", 1024)
+	checkRowsAgainstSteps(t, m, tok, lfm3Chat, 32, 20)
+}
+
+func TestGemma4Check32(t *testing.T) {
+	m, tok := gemma4(t, "", 1024)
+	c, ok := m.(checker)
+	if !ok {
+		t.Fatal("Gemma 4 does not check drafts")
+	}
+	checkRowsAgainstSteps(t, c, tok, gemma4Chat, 32, 20)
+}
+
+func TestQ35Check32(t *testing.T) {
+	m, tok := openTest(t, 1024)
+	checkRowsAgainstSteps(t, m, tok, q35Chat, 32, 20)
+}

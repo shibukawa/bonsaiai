@@ -33,7 +33,36 @@ type draftPolicy struct {
 	open    []openDraft           // drafts left unchecked, waiting for the tokens they guessed
 	ratio   float64               // a check's cost in steps
 	cost    func() float64        // the cost now, where it changes (nil: ratio)
+	grow    *draftGrow            // the drafts' length, where it follows the checks (nil: as asked)
 	trace   *os.File
+}
+
+// draftGrow is how many drafts a check reads where a check of many rows costs little more than
+// one of few (ggml-hexagon: 32 rows about 2 steps, 8 rows 1.7): lo, then hi after a check that kept
+// all it read, back to lo after one that did not. Long checks pay where the answer copies the
+// prompt; elsewhere they read rows for nothing. Straight to hi, not doubling: replays of 400 tokens
+// copying the prompt ran at 304.7 tokens/s against 273.6 doubling (Gemma 4 E2B; 341.4 against 295.3
+// on FrogNano-4B), the others as with lo alone (docs/design/qualcomm-hexagon.md).
+type draftGrow struct{ lo, hi, n int }
+
+func newDraftGrow(lo, hi int) *draftGrow { return &draftGrow{lo: lo, hi: hi, n: lo} }
+
+// checked records a check that kept right of its n drafts.
+func (g *draftGrow) checked(n, right int) {
+	switch {
+	case right < n:
+		g.n = g.lo
+	case n >= g.n:
+		g.n = g.hi
+	}
+}
+
+// limit is the most drafts to look up of k.
+func (p *draftPolicy) limit(k int) int {
+	if p.grow != nil {
+		return min(k, p.grow.n)
+	}
+	return k
 }
 
 const (
@@ -109,6 +138,9 @@ func (p *draftPolicy) count(b, right int, ended bool) {
 // checked records a check: right of the n drafts behind a match of match tokens were kept, in d.
 func (p *draftPolicy) checked(match, n, right int, d time.Duration) {
 	p.count(draftBucket(match), right, right < n)
+	if p.grow != nil {
+		p.grow.checked(n, right)
+	}
 	p.log("check", match, n, right, d)
 }
 

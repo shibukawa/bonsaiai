@@ -140,9 +140,10 @@ func (m *Q35) SetState(pos int, st []byte) error {
 const CheckRowsN = 4
 
 // q35CheckRowsN is the most tokens a check of drafts of FrogNano (Q35) reads: on ggml-hexagon
-// 8 rows cost what 4 do (FrogNano-4B: a step 28.9 ms, 4 rows 60.7, 8 rows 60.0, W8A8 both;
-// docs/design/qualcomm-hexagon.md).
-const q35CheckRowsN = 8
+// 8 rows cost what 4 do (FrogNano-4B: a step 28.9 ms, 4 rows 60.7, 8 rows 60.0, 32 rows 67.3;
+// docs/design/qualcomm-hexagon.md). The recurrences' saved rows (pendRows) are sized by it:
+// about 2 MB a Gated DeltaNet layer at 32.
+const q35CheckRowsN = 32
 
 // checked is a check of drafts in flight: where it started, its tokens and every row's logits.
 type checked struct {
