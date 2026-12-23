@@ -522,3 +522,13 @@ Measured with GenieX's signed bundle (b13041) and `GGML_HEXAGON_PROFILE` (`inter
   | summary / generation / Japanese | 55.3 / 57.6 / 55.9 | 49.4 / 54.8 / 52.4 | 55.2 / 57.5 / 55.8 | 55.1 / 57.4 / 55.7 |
 
   \* LFM3's runs shared the HTP with other agents' tests (their steps from 17 to 62 tokens/s), so its column is the replays' calls (rows and rows kept: `BONSAIAI_TEST_REPLAY_TRACE`, the same in every run) priced at the rows' costs measured alone, 5 ms more a check that keeps fewer rows (fitted to the runs alone: 10 to 13 % above them before). Straight to 32 keeps most of 32 rows' gain where the answer copies the prompt and costs nothing elsewhere. In `bonsaiai-chat` (LFM3, the draft policy on, 2 rounds) the summary, generation and Japanese ran at 61.8 to 65.1 tokens/s as before (62.1 to 65.9 with 8 rows); the edit's answer differs from run to run (69.6 to 169.5 tokens/s across the settings), so it does not rank them. The policy leaves more checks of 8 than of 32 (176 against 122 in one edit), and those were right 7 % of the time: nothing lost. `TestLFM3Check32`, `TestGemma4Check32`, `TestQ35Check32` (a wrong draft at row 20, 20 kept) pass. FrogNano's saved recurrence rows take about 2 MB a Gated DeltaNet layer at 32 rows.
+
+- **With #35500's fix: the build tag `llamacpp35500`** (2026-12-24): the code tuned for a ggml-hexagon with the fix is swapped in at build time, not detected at run time (a library's version does not tell whether it has the fix, and a runtime switch would leave dead code to remove later). `tools/ggml/hexpatch` holds the fix as a patch on 56354d9 and a script that builds it and test-signs the skel; `go build -tags llamacpp35500` with `BONSAIAI_GGML_LIB` at that library. So far the tag swaps one value, `ggmlDraftGrowRows` (`internal/chat/ggml_draftgrow*.go`): checks start at 2 rows instead of 8, since 2 rows now cost 1.03 steps. The same traces priced at the patched library's rows' costs (5 ms a partial check, tokens/s):
+
+  | | step | start at 2 | at 4 | at 8 |
+  |---|---|---|---|---|
+  | LFM3-1.7B: edit / summary / generation / Japanese | 62.1 | 123.2 / 66.1 / 65.8 / 63.2 | 124.2 / 66.7 / 67.5 / 65.6 | 101.9 / 54.2 / 57.1 / 55.3 |
+  | Gemma 4 E2B | 37.9 | 395.1 / 50.3 / 42.0 / 38.2 | 340.9 / 48.2 / 43.1 / 37.8 | 395.2 / 43.1 / 37.7 / 33.7 |
+  | FrogNano-4B | 34.8 | 425.5 / 46.9 / 36.4 / 35.1 | 411.1 / 38.6 / 33.8 / 31.0 | 400.4 / 32.8 / 29.7 / 27.5 |
+
+  When a GenieX bundle has the fix: pin it, check that 2 rows cost about a step (`TestLFM3RowCost`), keep the tagged files without the tag and delete their pairs and `tools/ggml/hexpatch` (`grep -rn llamacpp35500`).

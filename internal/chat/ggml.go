@@ -64,10 +64,6 @@ type ggmlModel struct {
 	be ggml.Backend
 }
 
-// ggmlDraftGrowRows is the rows a check of the prompt's drafts starts from on ggml's models whose
-// checks read more (draftGrow).
-const ggmlDraftGrowRows = 8
-
 // openGGML loads the GGUF at path onto be as its architecture's graphs, and returns the
 // architecture (its chat format's: TemplateFor).
 func openGGML(l *ggml.Lib, be ggml.Backend, path string, n int) (ggmlLM, string, error) {
