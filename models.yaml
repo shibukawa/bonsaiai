@@ -229,13 +229,14 @@ models:
         qnn-v81: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
         ggml-hexagon: e0eb91a68d60188655a40e995a1197cc6b514a52
     exports:
-      coreai:
-        chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
-        chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
-        vision: lfm3-vision-r1-512x512.coreai/v5 sha256:760f05b3f5b148aad1d96ecffca8e1866023ff12a5cf8ad3656f55b795364514
       amd-xdna2:
         LFM3-VL-2B.amd-npu2-q4-c128000: v7 sha256:3d900be1da154b4c8052cc6703445eae4cf2be552dcc9f89b2013d3d81c94345
         LFM3-VL-2B.amd-npu2-q4-c64512: v7 sha256:5f1272fb535a93ed7af14e0c53061af33f061a742f25e8e2ca14cfb4fb44b5a0
+      coreai:
+        chat/M1: lfm3-r1-lut8-grouped-taps2.6.10.18.22-p8192-c128000-q8-q128-last.coreai/v6 sha256:21a98a71a5889518b8d69502c11e9a7027b7d3258a01a83610ba6aad10215847
+        chat/M2: lfm3-r1-lut8-grouped-taps2.6.10.18.22-p8192-c128000-q8-q128-last.coreai/v6 sha256:21a98a71a5889518b8d69502c11e9a7027b7d3258a01a83610ba6aad10215847
+        drafter: dflash2-lut8-dcde2473-dv2.coreai/v6 sha256:7d6c1b284537176a38c202dac946019db5f0cdfa4dbc5636dc86b61434656938
+        vision: lfm3-vision-r1-512x512.coreai/v6 sha256:b9e430335646f962e0dc8225f3db6475a08654dc857ecc629904a0f71e0e6553
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-VL-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.24 GiB on the Neural Engine and the process's
     # 0.25 GiB describing a picture; 2.14 + 0.23 GiB (2.6 GB) with text alone, the vision

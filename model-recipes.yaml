@@ -504,10 +504,16 @@ models:
       ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0, tensors: {ffn_up: q4_0, ffn_gate: q4_0}}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
+      # drafter: Liquid AI's DFlash2 drafter for it (LiquidAI/LFM3-VL-2B-DFlash2, as LFM3-1.7B's: 5
+      # layers on the residual after layers 2, 6, 10, 18 and 22, a block of 16, its output layer
+      # over dv2). M3 16 GB (2026-12-23): the 6 text prompts of 150 tokens 22.6 → 33.4-37.4 tokens/s
+      # (1.85-2.63 tokens a check against 1.06-1.33); describing 3 pictures of the tests, 30-33 →
+      # 50-70 (docs/design/llm-decoding.md, block drafters)
+      convert: {format: lut8, quant: kmeans-minmax, drafter: "LiquidAI/LFM3-VL-2B-DFlash2@dcde2473c3979cbdc00417ed5d2db6ff97759b40", drafter_head: model.language_model.embed_tokens.weight}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      # 6: Liquid AI's drafter (the programs' taps 2.6.10.18.22, 2026-12-23)
+      version: 6
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # prebuilt for the M1 alone, as LFM3-1.7B (2026-11-27, version 2's export, the attention left
@@ -516,7 +522,7 @@ models:
       # for all of LFM3's models (2026-11-27). The other chips' programs are not checked yet
       prebuilt: true
       archs: [h13g]
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/dflash2, internal/chat/dflashbuild.go]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       # 7: one cache, the decode step's kv, for the prompt chunks too (--joined-kv, tools/amd/iron_joinedkv.py), and

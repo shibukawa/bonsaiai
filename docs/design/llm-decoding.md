@@ -172,6 +172,7 @@ of which a call of the model checks 7. Core AI only. A model with an MTP layer u
 | Model | Drafter | Features it reads | Output layer | Neural Engine |
 |---|---|---|---|---|
 | LFM3-1.7B | `LiquidAI/LFM3-1.7B-DFlash2@2e542886` (LFM Open License, Liquid AI's own DFlash2, 0.34 B, a block of 16, `internal/llm/dflash2`'s Liquid checkpoints; since 2026-12-23) | the outputs of layers 2 / 6 / 10 / 18 / 22 (from 0, the residual after the layer) | the model's embedding over `dv2` (40464 of 128000 rows) | +0.30 GiB |
+| LFM3-VL-2B | `LiquidAI/LFM3-VL-2B-DFlash2@dcde2473` (LFM Open License, LFM3-1.7B's form, 2026-12-23) | the text model's layers 2 / 6 / 10 / 18 / 22, the image's rows too | `dv2` | +0.32 GiB |
 | Gemma 4 E2B | `rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2` (Apache-2.0, vLLM speculators' DFlash2, 0.32 B, `internal/llm/dflash2`) | the states entering layers 3 / 13 / 23 / 33 (the outputs of layers 2 / 12 / 22 / 32, after the PLE and `layer_scalar`) | the model's embedding, the whole vocabulary (`drafter_vocab: all`: `dv2` keeps 22 % and misses code and English) | +0.47 GiB |
 
 Gemma 4's drafter is not official. Until 2026-12-23 LFM3-1.7B drafted with Lottolabs'
@@ -354,6 +355,23 @@ for the rest. Tokens/s (tokens a check advanced).
   (the gate holds it back at 160, a long lookup match takes 27): 1.37 tokens a check in all, 9 %
   short of the prompt's drafts alone. Not measured on chips
   other than the M3
+
+### LFM3-VL-2B with Liquid AI's drafter (2026-12-23)
+
+M3 16 GB, lut8, greedy, no thinking.
+
+- The 6 prompts, 150 tokens (`TestBlockDrafter`, the build path, two rounds; the load rose to 12
+  in the first): the prompt's drafts 22.6 and 22.7 tokens/s, the drafter 33.4 and 37.4 (1.85-2.63
+  tokens a check against 1.06-1.33), a check of 8 rows 44-58 ms, a block 11-15 ms. The Neural
+  Engine holds 2.10 GiB without the drafter, 2.42 GiB with it
+- Describing a picture (`bonsaiai-chat -m LFM3-VL-2B --image FILE "Describe this picture in
+  detail." -n 150`, the 3 pictures of `tools/coreai/prebuiltcheck/testdata`, through this
+  checkout's bonsaiaid, the pinned exports): before (the export without features, the prompt's
+  drafts) 30.3-31.3 (a dog), 32.1-32.6 (a collage of a person), 30.2-31.5 (text); with the drafter,
+  but the first call of the programs, 58.8-62.6, 50.0-59.4 and 62.0-70.1 (93 of 380, 90 of 402 and
+  74 of 259 drafts kept, against 1, 7 and 1). The answer on the text picture is another (111
+  tokens against 81, as right): the export with features rounds otherwise there
+- `BONSAIAI_DEV=dflash=0` given to `bonsaiai-dev daemon` did not turn the drafter off in its engine
 
 ## Think budget (`chat.ThinkLimit`, `chat.Request.Think`)
 

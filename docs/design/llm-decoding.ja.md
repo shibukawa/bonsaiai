@@ -162,6 +162,7 @@ Core AI だけ。MTP の層があるモデルはそちらを使う。
 | モデル | ドラフタ | 読む特徴 | 出力層 | Neural Engine |
 |---|---|---|---|---|
 | LFM3-1.7B | `LiquidAI/LFM3-1.7B-DFlash2@2e542886` (LFM Open License、Liquid AI 自身の DFlash2、0.34 B、ブロック 16、`internal/llm/dflash2` の Liquid 形式。2026-12-23 から) | 層 2 / 6 / 10 / 18 / 22 の出力 (0 始まり、層の後の残差) | 本体の埋め込みを `dv2` に (128000 行のうち 40464) | +0.30 GiB |
+| LFM3-VL-2B | `LiquidAI/LFM3-VL-2B-DFlash2@dcde2473` (LFM Open License、LFM3-1.7B のものと同じ形、2026-12-23) | 文のモデルの層 2 / 6 / 10 / 18 / 22 (画像の行も) | `dv2` | +0.32 GiB |
 | Gemma 4 E2B | `rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2` (Apache-2.0、vLLM speculators の DFlash2、0.32 B、`internal/llm/dflash2`) | 層 3 / 13 / 23 / 33 に入る状態 (層 2 / 12 / 22 / 32 の出力、PLE と `layer_scalar` の後) | 本体の埋め込み、語彙全部 (`drafter_vocab: all`。`dv2` は 22 % しか残らずコードと英語が外れる) | +0.47 GiB |
 
 Gemma 4 のドラフタは非公式。LFM3-1.7B は 2026-12-23 まで Lottolabs のもの
@@ -284,6 +285,22 @@ M3 16 GB、macOS 27.3、ロードアベレージ 4 未満 (ほかのセッショ
   6020 トークンの後の 300 トークン (ドラフタのリング 2048 を超えたところ) では、ドラフタのブロックは 219 回の機会の
   うち 32 (ゲートが 160 回止め、長い一致のプロンプトの下書きが 27 回)。全体で 1 回 1.37 トークン進み、プロンプトの
   下書きだけより 9 % 届かない。M3 以外のチップでは測っていない
+
+### Liquid AI のドラフタの LFM3-VL-2B (2026-12-23)
+
+M3 16 GB、lut8、貪欲法、思考なし。
+
+- 6 プロンプト、150 トークン (`TestBlockDrafter`、作る道、2 回。1 回目の途中でロードアベレージが 12 に上がった):
+  プロンプトの下書き 22.6 と 22.7 トークン/秒、ドラフタ 33.4 と 37.4 (1 回の確かめで 1.85〜2.63 トークン、前は
+  1.06〜1.33)。8 行の確かめ 44〜58 ms、1 ブロック 11〜15 ms。Neural Engine で持つのはドラフタなし 2.10 GiB、
+  あり 2.42 GiB
+- 絵の説明 (`bonsaiai-chat -m LFM3-VL-2B --image FILE "Describe this picture in detail." -n 150`、
+  `tools/coreai/prebuiltcheck/testdata` の 3 枚、このチェックアウトの bonsaiaid、ピンした書き出し): 前 (特徴なしの
+  書き出し、プロンプトの下書き) は 30.3〜31.3 (犬)、32.1〜32.6 (人のコラージュ)、30.2〜31.5 (文字)。ドラフタでは、
+  プログラムの最初の呼び出しを除いて 58.8〜62.6、50.0〜59.4、62.0〜70.1 (残った下書きは 380 のうち 93、402 のうち
+  90、259 のうち 74。前は 1、7、1)。文字の絵の答えは別のもの (81 トークンに対して 111、同じく正しい): 特徴つきの
+  書き出しはそこで丸めが変わる
+- `bonsaiai-dev daemon` に渡した `BONSAIAI_DEV=dflash=0` は、その engine のドラフタを止めなかった
 
 ## 思考の上限 (`chat.ThinkLimit`、`chat.Request.Think`)
 
