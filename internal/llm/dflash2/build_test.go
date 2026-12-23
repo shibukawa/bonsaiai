@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
@@ -100,7 +101,7 @@ type ref struct {
 // before the anchor in a sliding layer, and in a full one every position (of the ring).
 func (r ref) sees(l, pos, qp, P, win int) bool {
 	c := r.c
-	if !c.Speculators {
+	if !c.blockSeesAll() {
 		return pos <= qp && qp-pos < win
 	}
 	switch {
@@ -124,6 +125,16 @@ func (r ref) forward(feats [][]float64, x [][]float64) (logits, sel [][]float64)
 	}
 	rope := func(v []float64, pos int) []float64 {
 		out := make([]float64, hd)
+		if c.Liquid {
+			// lfm3-metal's rope_il: pairs of adjacent dims (2i, 2i+1), on the checkpoint's own order
+			for i := range hd / 2 {
+				a := float64(pos) * inv[i]
+				cos, sin := round16(math.Cos(a)), round16(math.Sin(a))
+				out[2*i] = v[2*i]*cos - v[2*i+1]*sin
+				out[2*i+1] = v[2*i+1]*cos + v[2*i]*sin
+			}
+			return out
+		}
 		for j := range hd {
 			a := float64(pos) * inv[j%(hd/2)]
 			cos, sin := round16(math.Cos(a)), round16(math.Sin(a))
@@ -435,6 +446,12 @@ func TestSpeculatorsAgainstFP64(t *testing.T) {
 }
 
 func testAgainstFP64(t *testing.T, c *Config, w llm.Synthetic) {
+	testAgainstRef(t, c, w, w)
+}
+
+// testAgainstRef runs the program on the checkpoint w and the reference on rw (the same tensors,
+// as the reference reads them).
+func testAgainstRef(t *testing.T, c *Config, w, rw llm.Weights) {
 	for _, cache := range []int{6, 9} {
 		t.Run(fmt.Sprint(cache), func(t *testing.T) {
 			dr := newDrafter(t, c, w, cache)
@@ -458,7 +475,7 @@ func testAgainstFP64(t *testing.T, c *Config, w llm.Synthetic) {
 					}
 				}
 				y, sel := dr.call(feats, x)
-				wantY, wantSel := ref{t, c, w, cache, n}.forward(all, x)
+				wantY, wantSel := ref{t, c, rw, cache, n}.forward(all, x)
 				ey, es := relErr(y, wantY, c.VocabSize), relErr(sel, wantSel, c.DFlash.SelectorRank)
 				if ey > 1e-4 || es > 1e-4 {
 					t.Errorf("call %d (context %d): logits relative error %g, selector rows %g", step, len(all), ey, es)
@@ -468,6 +485,103 @@ func testAgainstFP64(t *testing.T, c *Config, w llm.Synthetic) {
 				step++
 			}
 		})
+	}
+}
+
+// tinyLiquid is a small native drafter of Liquid AI (LiquidAI/LFM3-1.7B-DFlash2's config.json,
+// shrunk): full attention layers, RoPE on pairs of dims, no mask token in the config.
+const tinyLiquid = `{"hidden_size": 32, "num_attention_heads": 4, "num_key_value_heads": 2, "head_dim": 8,
+	"intermediate_size": 48, "num_hidden_layers": 2, "block_size": 4, "target_layer_ids": [1, 3],
+	"max_position_embeddings": 128000, "rope_theta": 1000000.0, "norm_eps": 1e-05, "conv_kernel_size": 2,
+	"conv_group_size": 4, "selector_rank": 8, "selector_top_k": 4, "vocab_size": 64,
+	"architectures": ["DFlash2DraftLfm3"], "model_type": "lfm3_dflash2_draft", "torch_dtype": "bfloat16",
+	"prediction_tokens": 3, "verified_anchor_tokens": 1, "rope_is_neox_style": false,
+	"trained_context_length": 32768, "target_model": "LiquidAI/LFM3-1.7B"}`
+
+// liquidRenamed reads a Liquid AI checkpoint under the names the reference reads, its tensors as
+// they are (the reference rotates pairs of dims, as lfm3-metal does).
+type liquidRenamed struct{ *liquidWeights }
+
+func (w liquidRenamed) Get(n string) ([]float32, []int, error) {
+	name, _ := w.name(n)
+	return w.Weights.Get(name)
+}
+
+// The program on a Liquid AI checkpoint (renamed, each head's query and key dims from pairs to
+// halves: LiquidWeights) gives what lfm3-metal's drafter computes on it: the reference with its
+// names, its order and RoPE on pairs; every row of a block sees the others and the whole context.
+func TestLiquidAgainstFP64(t *testing.T) {
+	c, err := ParseConfig([]byte(tinyLiquid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Liquid || !c.full(0) || !c.full(1) || c.DFlash.MaskToken != LiquidMaskToken || c.Block() != 4 || c.NormEps != 1e-5 {
+		t.Fatalf("parsed %+v", c)
+	}
+	c.SlidingWindow = 6 // rings of 6 and 9, around which the full layers see what they hold
+	// the checkpoint: the tensors under Liquid AI's names
+	ck := llm.Synthetic{}
+	lw := &liquidWeights{hd: c.HeadDim}
+	for n, shape := range c.Tensors() {
+		name, _ := lw.name(n)
+		ck[name] = shape
+	}
+	if _, ok := ck["layers.1.mlp.w3.weight"]; !ok {
+		t.Fatalf("no layers.1.mlp.w3.weight among %v", ck.Names())
+	}
+	sharp := sharpNorms{ck}
+	testAgainstRef(t, c, c.LiquidWeights(sharp), liquidRenamed{&liquidWeights{Weights: sharp, hd: c.HeadDim}})
+}
+
+// sharpNorms is w with the queries' and keys' norms 10 times larger: scores far from uniform, so
+// that a wrong order of the dims RoPE pairs shows in the logits (with w's, 1e-5 of them).
+type sharpNorms struct{ llm.Synthetic }
+
+func (w sharpNorms) Get(n string) ([]float32, []int, error) {
+	v, shape, err := w.Synthetic.Get(n)
+	if err == nil && strings.HasSuffix(n, "_layernorm.weight") && strings.Contains(n, "self_attn.") {
+		for i := range v {
+			v[i] *= 10
+		}
+	}
+	return v, shape, err
+}
+
+// halves undoes lfm3-metal's lfm.py interleaved (a GGUF's halves to the checkpoint's pairs).
+func TestHalves(t *testing.T) {
+	const hd, cols, heads = 8, 3, 2
+	v := make([]float32, heads*hd*cols)
+	for i := range v {
+		v[i] = float32(i)
+	}
+	// interleaved: out[2i+s] = in[s*hd/2+i] within a head
+	pairs := make([]float32, len(v))
+	for h := range heads {
+		for i := range hd / 2 {
+			for s := range 2 {
+				copy(pairs[(h*hd+2*i+s)*cols:(h*hd+2*i+s+1)*cols], v[(h*hd+s*hd/2+i)*cols:(h*hd+s*hd/2+i+1)*cols])
+			}
+		}
+	}
+	got := halves(pairs, heads*hd, cols, hd)
+	for i := range v {
+		if got[i] != v[i] {
+			t.Fatalf("halves(interleaved(v))[%d] = %g, not %g", i, got[i], v[i])
+		}
+	}
+}
+
+func TestParseLiquidRejects(t *testing.T) {
+	for _, change := range []struct{ old, new string }{
+		{`"rope_is_neox_style": false`, `"rope_is_neox_style": true`},
+		{`"verified_anchor_tokens": 1`, `"verified_anchor_tokens": 2`},
+		{`"prediction_tokens": 3`, `"prediction_tokens": 7`},
+		{`["DFlash2DraftLfm3"]`, `["DFlash2DraftModel"]`},
+	} {
+		raw := replaceOnce(t, tinyLiquid, change.old, change.new)
+		if _, err := ParseConfig([]byte(raw)); err == nil {
+			t.Errorf("%s accepted", change.new)
+		}
 	}
 }
 

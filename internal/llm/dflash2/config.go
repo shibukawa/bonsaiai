@@ -54,7 +54,18 @@ type Config struct {
 	// are vLLM's: id k is the hidden state entering the target's layer k (k = its layers: after
 	// the last, before the final norm).
 	Speculators bool
+
+	// Liquid is a native checkpoint of Liquid AI's LFM3-DFlash2 (model_type lfm3_dflash2_draft,
+	// parseLiquid): LFM's tensor names (LiquidWeights), RoPE on pairs of adjacent dims, and the
+	// attention of lfm3-metal's drafter (lfm.mm, lfm.metal's attention with Dims.draft): every row
+	// of a block sees every other and the whole context before the anchor (full_attention layers),
+	// as Speculators' do. Its target_layer_ids are the target's layers whose output it reads.
+	Liquid bool
 }
+
+// blockSeesAll reports whether every row of a block sees every other and the context before the
+// anchor (Speculators', Liquid's), not the rows before it (sglang's).
+func (c *Config) blockSeesAll() bool { return c.Speculators || c.Liquid }
 
 // DFlashConfig is config.json's dflash_config.
 type DFlashConfig struct {
@@ -83,12 +94,16 @@ type DFlashConfig struct {
 func ParseConfig(raw []byte) (*Config, error) {
 	var kind struct {
 		Speculators string `json:"speculators_model_type"`
+		ModelType   string `json:"model_type"`
 	}
 	if err := json.Unmarshal(raw, &kind); err != nil {
 		return nil, err
 	}
 	if kind.Speculators != "" {
 		return parseSpeculators(raw, kind.Speculators)
+	}
+	if kind.ModelType == liquidModelType {
+		return parseLiquid(raw)
 	}
 	var c Config
 	if err := json.Unmarshal(raw, &c); err != nil {
@@ -238,6 +253,92 @@ func parseSpeculators(raw []byte, kind string) (*Config, error) {
 	return c.check()
 }
 
+// liquidModelType is the model_type of Liquid AI's native DFlash2 checkpoints.
+const liquidModelType = "lfm3_dflash2_draft"
+
+// IsLiquid reports whether modelType, a config.json's model_type (JSON), is Liquid AI's native
+// DFlash2 checkpoints'.
+func IsLiquid(modelType json.RawMessage) bool {
+	var t string
+	return json.Unmarshal(modelType, &t) == nil && t == liquidModelType
+}
+
+// liquidRing is the context positions a Liquid AI drafter's full attention layers see, the last of
+// them (the ring of the chat's drafter, as long as the sliding window of the others').
+const liquidRing = 2048
+
+// LiquidMaskToken is the token of a block's rows after the anchor in Liquid AI's drafters: LFM3's
+// <|pad|>, which their config.json does not say (lfm3-metal's lfm.py: "this engine masks the block
+// with <|pad|> (124893)", the GGUF's tokenizer.ggml.mask_token_id).
+const LiquidMaskToken = 124893
+
+// parseLiquid parses a native checkpoint of Liquid AI's LFM3-DFlash2 (LiquidAI/LFM3-1.7B-DFlash2):
+// a flat config.json, every layer full attention, SiLU, no attention bias, the embeddings and the
+// output layer the target's. RoPE is on pairs of adjacent dims (rope_is_neox_style false), which
+// LiquidWeights turns into the neox halves this program rotates.
+func parseLiquid(raw []byte) (*Config, error) {
+	var s struct {
+		Architectures []string `json:"architectures"`
+		Hidden        int      `json:"hidden_size"`
+		Heads         int      `json:"num_attention_heads"`
+		KVHeads       int      `json:"num_key_value_heads"`
+		HeadDim       int      `json:"head_dim"`
+		Inter         int      `json:"intermediate_size"`
+		Layers        int      `json:"num_hidden_layers"`
+		Block         int      `json:"block_size"`
+		Targets       []int    `json:"target_layer_ids"`
+		Theta         float64  `json:"rope_theta"`
+		Eps           float64  `json:"norm_eps"`
+		ConvKernel    int      `json:"conv_kernel_size"`
+		ConvGroup     int      `json:"conv_group_size"`
+		SelectorRank  int      `json:"selector_rank"`
+		SelectorTopK  int      `json:"selector_top_k"`
+		Vocab         int      `json:"vocab_size"`
+		NeoX          *bool    `json:"rope_is_neox_style"`
+		Anchors       *int     `json:"verified_anchor_tokens"`
+		Predicted     *int     `json:"prediction_tokens"`
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, err
+	}
+	switch {
+	case !slices.Contains(s.Architectures, "DFlash2DraftLfm3"):
+		return nil, fmt.Errorf("dflash2: architectures %v is not DFlash2DraftLfm3", s.Architectures)
+	case s.NeoX == nil || *s.NeoX:
+		return nil, fmt.Errorf("dflash2: a Liquid AI drafter with neox RoPE is not supported (lfm3-metal's are pairs)")
+	case s.Anchors != nil && *s.Anchors != 1:
+		return nil, fmt.Errorf("dflash2: verified_anchor_tokens %d is not supported (1)", *s.Anchors)
+	case s.Predicted != nil && *s.Predicted != s.Block-1:
+		return nil, fmt.Errorf("dflash2: prediction_tokens %d is not block_size-1 (%d)", *s.Predicted, s.Block-1)
+	}
+	causal, neox := true, true
+	// every layer is full attention: SlidingWindow is no layer's window but the ring the context
+	// is cut to (Window, the chat's ring: the last liquidRing positions; lfm3-metal keeps all)
+	types := make([]string, s.Layers)
+	for i := range types {
+		types[i] = "full_attention"
+	}
+	c := Config{HiddenSize: s.Hidden, NumLayers: s.Layers, NumHeads: s.Heads, NumKVHeads: s.KVHeads, HeadDim: s.HeadDim,
+		IntermediateSize: s.Inter, VocabSize: s.Vocab, NormEps: s.Eps, HiddenAct: "silu", IsCausal: &causal,
+		LayerTypes: types, SlidingWindow: liquidRing, PartialRotary: 1, NeoX: &neox, RopeTheta: s.Theta,
+		Architectures: s.Architectures, Liquid: true,
+		DFlash: DFlashConfig{BlockSize: s.Block, TargetLayers: s.Targets, MaskToken: LiquidMaskToken, ConvKernel: s.ConvKernel,
+			ConvGroup: s.ConvGroup, SelectorRank: s.SelectorRank, SelectorTopK: s.SelectorTopK, OutputMult: 1}}
+	if c.NumKVHeads == 0 {
+		c.NumKVHeads = c.NumHeads
+	}
+	if c.HeadDim == 0 && c.NumHeads > 0 {
+		c.HeadDim = c.HiddenSize / c.NumHeads
+	}
+	if c.NormEps == 0 {
+		c.NormEps = 1e-5
+	}
+	if c.HeadDim%2 != 0 {
+		return nil, fmt.Errorf("dflash2: head_dim %d is odd", c.HeadDim)
+	}
+	return c.check()
+}
+
 func cmpOr(a, b float64) float64 {
 	if a != 0 {
 		return a
@@ -249,7 +350,7 @@ func cmpOr(a, b float64) float64 {
 func (c Config) check() (*Config, error) {
 	d := &c.DFlash
 	switch {
-	case !slices.Contains(c.Architectures, "DFlash2DraftModel") && !slices.Contains(c.Architectures, "DFlash2BeamDraftModel"):
+	case !slices.Contains(c.Architectures, "DFlash2DraftModel") && !slices.Contains(c.Architectures, "DFlash2BeamDraftModel") && !(c.Liquid && slices.Contains(c.Architectures, "DFlash2DraftLfm3")):
 		return nil, fmt.Errorf("dflash2: architectures %v is not DFlash2DraftModel", c.Architectures)
 	case c.HiddenSize <= 0 || c.NumLayers <= 0 || c.NumHeads <= 0 || c.IntermediateSize <= 0 || c.VocabSize <= 0:
 		return nil, fmt.Errorf("dflash2: hidden_size, num_hidden_layers, num_attention_heads, intermediate_size and vocab_size are needed")
@@ -271,7 +372,7 @@ func (c Config) check() (*Config, error) {
 		return nil, fmt.Errorf("dflash2: rotary embedding not neox style is not supported")
 	case c.RopeTheta <= 0:
 		return nil, fmt.Errorf("dflash2: no rope_theta")
-	case !c.Speculators && (c.IsCausal == nil || !*c.IsCausal):
+	case !c.blockSeesAll() && (c.IsCausal == nil || !*c.IsCausal):
 		return nil, fmt.Errorf("dflash2: attention not causal is not supported (is_causal)")
 	case d.BlockSize < 2:
 		return nil, fmt.Errorf("dflash2: block_size %d", d.BlockSize)
@@ -300,7 +401,7 @@ func (c Config) check() (*Config, error) {
 		return nil, fmt.Errorf("dflash2: %d layer_types for %d layers", len(c.LayerTypes), c.NumLayers)
 	}
 	for _, t := range c.LayerTypes {
-		if t != "sliding_attention" && !(c.Speculators && t == "full_attention") {
+		if t != "sliding_attention" && !(c.blockSeesAll() && t == "full_attention") {
 			// sglang's rule: causal sliding layers (with full layers bidirectional, which this
 			// does not implement)
 			return nil, fmt.Errorf("dflash2: layer type %q is not supported (sliding_attention)", t)

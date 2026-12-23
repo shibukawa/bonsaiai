@@ -297,8 +297,18 @@ turned orders, twice, under one lock).
 - Limits: the full layer's context is cut at 2048 positions (all of it in training). Japanese was
   hardly in its training data and is drafted badly.
 
+**LFM3-1.7B, Liquid AI's own** (`LiquidAI/LFM3-1.7B-DFlash2@2e542886`, LFM Open License, 0.34 B,
+DFlash2 with a block of 16): **it pays more**, and is LFM3-1.7B's drafter since 2026-12-23.
+
+- M3 16 GB, 6 prompts of 150 tokens, the load average under 4: the prompt's drafts 50.7, Lottolabs'
+  drafter (below) 63.5, this one 74.9–78.9 tokens/s (Japanese too above the prompt's drafts). It
+  advances 1.9–3.4 tokens a call (Lottolabs' 1.5–2.6) for 9–10 ms a block (program 7.7–8.8) over
+  `dv2`'s 40464 rows; over the whole vocabulary a block took about 20 ms. +0.30 GiB on the Neural
+  Engine. A check of 16 rows advanced as far and cost more. Its runtimes' tree of 15 drafts is not
+  ported ([llm-decoding.md](llm-decoding.md), block drafters)
+
 **LFM3-1.7B** (`Lottolabs/LFM3-1.7B-DFlash-Drafter@12fd1c5b`, LFM Open License, 0.16 B, its own 3
-layers): **it pays**.
+layers, until 2026-12-23): **it pays**.
 
 - A call of 8 rows takes 22.5–22.9 ms, about +2 % over q1's 22.0–22.5 (far below the +17 % measured
   with Core ML). The drafter takes 5.6–5.9 ms a block (its program 5.2–5.5, the host about 0.4): 28.3 ms

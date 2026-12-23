@@ -38,7 +38,7 @@ How to read each model's table:
 | Memory | 1.7 GB | | 3.3 GB | 2.2 GB | 3.3 GB (QNN 7.9 GB) |
 | Power | | | about 0.16 J a token (74 tokens/s, 12.0 W) | 0.44 J a token (the prompt included) | 0.36–0.40 J a token (QNN 0.48–0.49) |
 
-- Measured on the M3 by the test tools, greedy and without thinking, the mean over Japanese, English and code is 65 (52 without the drafter).
+- Measured on the M3 by the test tools, greedy and without thinking, the mean over Japanese, English and code is 75–79 with Liquid AI's drafter (since 2026-12-23; 64 with the one before, 51 without a drafter). The table's 64 is of the drafter before.
 - The Snapdragon X2 Plus: a 300 token answer (with the prompt's drafts). LFM3-VL-2B, LFM3-Audio-2B and LFM3-Omni-2B 57–61 (QNN 27–29).
 - On a Ryzen AI 9 365, while LFM3-1.7B generated, three transcriptions of 2.6 s of speech took 2.2 s each instead of 1.0 s, and the chat kept its 16.6 tokens/s ([bonsaiaid](/bonsaiai/architecture/bonsaiaid/)).
 - First run: a few minutes on a Mac.

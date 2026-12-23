@@ -51,7 +51,8 @@ var drafterPrompts = []string{
 // them (the drafter's repository), _CHIP the chip it runs as (M3; none: no pinned exports, the
 // build path), _TOKENS the tokens a prompt (150), _LONG a prompt of that many tokens of the docs
 // after the others, _THINK=1 with thinking (a budget of 1024), _TEMP a temperature (top-p 0.95,
-// repetition 1.05, a seed a prompt), _MEMORY the machine's memory in GB it runs as (16).
+// repetition 1.05, a seed a prompt), _MEMORY the machine's memory in GB it runs as (16), _DRAFT
+// the tokens a call checks in the modes with drafts (bonsaiai-chat's --draft, 8).
 func TestBlockDrafter(t *testing.T) {
 	name := os.Getenv("BONSAIAI_TEST_DRAFTER")
 	if name == "" {
@@ -85,6 +86,9 @@ func TestBlockDrafter(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.Log = os.Stderr
+		if k, _ := strconv.Atoi(os.Getenv("BONSAIAI_TEST_DRAFTER_DRAFT")); k > 0 {
+			s.Draft = k
+		}
 		switch mode {
 		case "q1":
 			t.Setenv("BONSAIAI_DEV", dev)

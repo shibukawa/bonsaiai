@@ -13,7 +13,7 @@ import (
 var Arch = &llm.Arch{
 	Name:          "dflash2",
 	Title:         "DFlash2 drafter",
-	Architectures: []string{"DFlash2DraftModel", "DFlash2BeamDraftModel"},
+	Architectures: []string{"DFlash2DraftModel", "DFlash2BeamDraftModel", "DFlash2DraftLfm3"},
 	Format:        "lut8",
 	LoadConfig:    llm.LoadModel(ParseConfig),
 }
@@ -98,7 +98,7 @@ func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
 		}
 		// a context position p is seen by the block's row i (at anchor+i)
 		sees := func(i, p int) bool {
-			if c.Speculators {
+			if c.blockSeesAll() {
 				return anchor-p <= win
 			}
 			return anchor+i-p < win
@@ -118,7 +118,7 @@ func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
 				}
 			}
 			for j := range b {
-				if j <= i || c.Speculators {
+				if j <= i || c.blockSeesAll() {
 					row[cache+b+j] = 0
 				}
 			}
@@ -128,11 +128,25 @@ func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
 	inv := blocks.DefaultRopeInvFreq(c.RopeTheta, c.HeadDim)
 	cos, sin := blocks.RopeValues(inv, anchor, b, c.HeadDim)
 	ccos, csin := blocks.RopeValues(inv, pos, b, c.HeadDim)
-	in := map[string][]float32{"mask": build(c.Window()), "rope_cos": cos, "rope_sin": sin, "ctx_cos": ccos, "ctx_sin": csin}
+	in := map[string][]float32{"rope_cos": cos, "rope_sin": sin, "ctx_cos": ccos, "ctx_sin": csin}
+	if c.hasSliding() {
+		in["mask"] = build(c.Window())
+	}
 	if c.hasFull() {
 		in["mask_full"] = build(0)
 	}
 	return in
+}
+
+// hasSliding reports whether any layer is not a full_attention layer (the program's input mask:
+// none in Liquid AI's drafters, all full).
+func (c *Config) hasSliding() bool {
+	for i := range c.NumLayers {
+		if !c.full(i) {
+			return true
+		}
+	}
+	return false
 }
 
 // full reports whether layer i is a full_attention layer (Speculators').

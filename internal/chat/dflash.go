@@ -51,7 +51,7 @@ func loadDFlashConfig(path string) (*dflashSpec, error) {
 }
 
 // parseDFlashConfig parses a drafter's config.json: a DFlash2 drafter's (sglang's dflash_config,
-// vLLM speculators' speculators_config) or Lottolabs' (taps).
+// vLLM speculators' speculators_config, Liquid AI's lfm3_dflash2_draft) or Lottolabs' (taps).
 func parseDFlashConfig(raw []byte) (*dflashSpec, error) {
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &keys); err != nil {
@@ -60,12 +60,12 @@ func parseDFlashConfig(raw []byte) (*dflashSpec, error) {
 	s := &dflashSpec{}
 	var err error
 	switch {
-	case keys["dflash_config"] != nil || keys["speculators_config"] != nil:
+	case keys["dflash_config"] != nil || keys["speculators_config"] != nil || dflash2.IsLiquid(keys["model_type"]):
 		s.d2, err = dflash2.ParseConfig(raw)
 	case keys["taps"] != nil:
 		s.l3, err = lfm3dflash.ParseConfig(raw)
 	default:
-		err = fmt.Errorf("chat: the block drafter's config.json is of no drafter bonsaiai knows (dflash_config, speculators_config or taps)")
+		err = fmt.Errorf("chat: the block drafter's config.json is of no drafter bonsaiai knows (dflash_config, speculators_config, model_type lfm3_dflash2_draft or taps)")
 	}
 	if err != nil {
 		return nil, err
