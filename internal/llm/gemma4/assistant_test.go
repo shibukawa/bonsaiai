@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 )
@@ -305,4 +306,86 @@ func buildCachedWith(t *testing.T, fn func(b *mlpackage.Builder) ([]mlpackage.Fe
 		t.Fatal(err)
 	}
 	return p, ins, outs
+}
+
+// The target's session gives the keys and values the assistant reads (decode.Session.CacheRow):
+// the source layers' cached rows are the reference's shared keys and values, every position of
+// the full layer's and the window's of the sliding layer's ring.
+func TestTargetCacheRows(t *testing.T) {
+	c := tinyConfig(t)
+	w := newWeights(c)
+	n := len(tokens)
+	ref := reference(t, c, w, tokens)
+	path, _ := writeParts(t, c, w, llm.Options{Seq: 1, Cache: 12, Format: "fp16", Params: map[string]string{"hidden-out": "1"}}, 1)
+	s, err := decode.New(cpuProgram(t, path), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// with hidden-out, h after each token: the reference's final hidden state after the norm
+	nw := f16(t, w, c.Prefix+"norm.weight")
+	d := c.HiddenSize
+	for pos := range n {
+		row, err := llm.TokenRow(w, c, tokens[pos])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Step([][]float32{row}); err != nil {
+			t.Fatal(err)
+		}
+		hs := s.HiddenRows()
+		if len(hs) != 1 {
+			t.Fatalf("position %d: %d hidden rows", pos, len(hs))
+		}
+		last := ref.hidden[c.NumLayers][pos*d : (pos+1)*d]
+		var ss float64
+		for _, v := range last {
+			ss += v * v
+		}
+		k := 1 / math.Sqrt(ss/float64(d)+c.NormEps)
+		want := make([]float64, d)
+		for j, v := range last {
+			want[j] = v * k * nw[j]
+		}
+		if e := relErr(hs[0], want); e > 5e-3 {
+			t.Errorf("position %d: h relative error %g against the reference's after the final norm", pos, e)
+		}
+	}
+	for _, lt := range []string{"sliding_attention", "full_attention"} {
+		src := c.source(lt)
+		hd := c.headDim(lt)
+		for kv, kind := range []string{"k", "v"} {
+			name := fmt.Sprintf("kv_%s_%d", kind, src)
+			want := ref.sharedKV(c, kv, lt)
+			heads, d, ok := s.CacheShape(name)
+			if !ok || heads != c.NumKVHeads || d != hd {
+				t.Fatalf("%s: shape %d x %d (%v)", name, heads, d, ok)
+			}
+			dst := make([]byte, 2*hd)
+			var got, exp []float32
+			for pos := range n {
+				for h := range heads {
+					held := s.CacheRow(name, pos, h, dst)
+					inRing := lt == "full_attention" || pos >= n-c.cacheLen(lt, 12)
+					if held != inRing {
+						t.Fatalf("%s position %d: held %v, in the ring %v", name, pos, held, inRing)
+					}
+					if !held {
+						continue
+					}
+					v := make([]float32, hd)
+					for j := range hd {
+						v[j] = mlpackage.Float16Value(uint16(dst[2*j]) | uint16(dst[2*j+1])<<8)
+					}
+					got = append(got, v...)
+					exp = append(exp, want[(h*n+pos)*hd:(h*n+pos+1)*hd]...)
+				}
+			}
+			if e := relErr32(got, exp); e > 5e-3 {
+				t.Errorf("%s: relative error %g against the reference's shared %s", name, e, kind)
+			}
+		}
+	}
+	if s.CacheRow("kv_k_99", 0, 0, make([]byte, 64)) {
+		t.Error("a cache the session has not")
+	}
 }

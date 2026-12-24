@@ -22,6 +22,7 @@ var Arch = &llm.Arch{
 	// the soft cap on the host (the soft cap in the program, flat or folded, was removed 2026-11-26)
 	Fixed: map[string]string{"logits": "host"},
 	Params: []llm.Param{
+		{Name: "hidden-out", Default: "0", Usage: "1: a program with the output layer also outputs h, the final hidden state after the final norm (1, rows, hidden) of the rows it gives logits of, which Gemma 4's MTP assistant reads for its first draft (-arch gemma4-assistant, transformers' hidden_states[-1])"},
 		{Name: "taps", Default: "", Usage: "layers K (comma separated, 1 to the layers) whose entering hidden state a drafter reads (vLLM's aux_hidden_state_layer_ids: the output of layer K-1, its per-layer input and layer_scalar applied; K = the layers is the last layer's, before the final norm): the programs also output tap_K (1, seq, hidden), and a program of the last row's logits computes every row up to them (internal/llm/dflash2)"},
 	},
 	// 1: the soft cap on the host (2026-11-08)
