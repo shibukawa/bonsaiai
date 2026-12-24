@@ -55,6 +55,10 @@ type Config struct {
 	// Prefix is where the text model's tensors are: "model.language_model." in the multimodal
 	// checkpoint (Gemma4ForConditionalGeneration), "model." in a text only one.
 	Prefix string `json:"-"`
+	// External makes every shared layer's keys and values the inputs of another model's (the
+	// target's, for Gemma 4's MTP assistant, assistant.go): all the layers may share, with no
+	// earlier layer of their type
+	External bool `json:"-"`
 }
 
 // RopeParams are the rotary embedding settings of a layer type.
@@ -137,7 +141,7 @@ func (c *Config) check() error {
 		return fmt.Errorf("%d heads do not share %d key and value heads evenly", c.NumHeads, c.NumKVHeads)
 	case c.PerLayerDim > 0 && c.PerLayerVocab != c.VocabSize:
 		return fmt.Errorf("vocab_size_per_layer_input %d differs from vocab_size %d", c.PerLayerVocab, c.VocabSize)
-	case c.KVShared < 0 || c.KVShared >= c.NumLayers:
+	case c.KVShared < 0 || c.KVShared > c.NumLayers || c.KVShared == c.NumLayers && !c.External:
 		return fmt.Errorf("num_kv_shared_layers %d of %d layers", c.KVShared, c.NumLayers)
 	}
 	switch c.HiddenAct {
@@ -186,7 +190,7 @@ func (c *Config) check() error {
 			return fmt.Errorf("rope type %q for %s is not supported", p.Type, t)
 		}
 	}
-	for i := c.firstShared(); i < c.NumLayers && c.KVShared > 0; i++ {
+	for i := c.firstShared(); i < c.NumLayers && c.KVShared > 0 && !c.External; i++ {
 		if c.source(c.LayerTypes[i]) < 0 {
 			return fmt.Errorf("layer %d shares the keys and values of an earlier %s layer, and there is none", i, c.LayerTypes[i])
 		}
