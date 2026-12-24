@@ -369,9 +369,9 @@ models:
       amd-xdna2:
         gemma-4-E2B-it.amd-npu2-q4: v6 sha256:e9ef5e766556e727ccdd71d6dd4b5053dedaf11f17040b2587446f54153bbcff
       coreai:
-        chat/M1: gemma4-r1-lut6-taps3.13.23.33-p8192-c131072-q8-q128-kv.coreai/v5 sha256:df09f04c4fb3a83a726043344ca122c7f76aa3e53bd6733c929d90baf5a1e6af
-        chat/M2: gemma4-r1-lut6-taps3.13.23.33-p8192-c131072-q8-q128-kv.coreai/v5 sha256:df09f04c4fb3a83a726043344ca122c7f76aa3e53bd6733c929d90baf5a1e6af
-        drafter: dflash2-lut8-6eb3ade2-vall.coreai/v5 sha256:0ebc9d9d41101d169af57373cc715a174a2df06e96da32e4aebe8ff078930576
+        chat/M1: gemma4-r1-lut6-h-p8192-c131072-q8-q128-kv.coreai/v6 sha256:2d2d11a3024d60571f38612334b2b509787eacaf15dfa49f572c885b7334b98a
+        chat/M2: gemma4-r1-lut6-h-p8192-c131072-q8-q128-kv.coreai/v6 sha256:2d2d11a3024d60571f38612334b2b509787eacaf15dfa49f572c885b7334b98a
+        drafter: gemma4-assistant-fp16-2d874ef7-c2048-k2048.coreai/v6 sha256:17db518580f93004d7896bde2f55755b537217c0f2cd87e3dc61d17987612f88
     license: {id: apache-2.0, url: "https://ai.google.dev/gemma/docs/gemma_4_license", class: open}
     machine: 8
     # AMD (2026-11-17, docs/design/performance.md): the peak of a chat, 1.76 GiB on the NPU and
