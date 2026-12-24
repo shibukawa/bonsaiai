@@ -15,6 +15,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/catalog"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	g4arch "github.com/shibukawa/bonsaiai/internal/llm/gemma4"
 )
 
 // The slots of a chat model's Core AI exports (Slots, docs/design/self-contained-exports.md).
@@ -257,9 +258,10 @@ func takePinned(ctx context.Context, c *Config, s Setup, a *llm.Arch, model llm.
 			mtpPaged = mm.Paged > 0
 		}
 	}
-	// an export of the programs that output a block drafter's features (taps) needs its pin too
+	// an export of the programs that output a block drafter's features (taps), or Gemma 4's final
+	// hidden state for its MTP assistant (hidden-out), needs the drafter's pin too
 	var drafter string
-	if meta[llm.MetaParam+"taps"] != "" {
+	if meta[llm.MetaParam+"taps"] != "" || a != nil && a.Name == g4arch.Arch.Name && meta[llm.MetaParam+"hidden-out"] == "1" {
 		n, ok := PinnedExport(r.m, drafterSlot(r.m, r.chip, r.form))
 		if !ok {
 			return false, nil

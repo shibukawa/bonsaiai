@@ -1331,7 +1331,13 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	if err != nil {
 		return nil, err
 	}
-	if drafter != nil {
+	switch {
+	case drafter != nil && drafter.spec.a4 != nil:
+		// Gemma 4's MTP assistant reads the final hidden state after the norm (and the keys and
+		// values the programs already hold, assist.go): other programs, named -h
+		params["hidden-out"] = "1"
+		kind += "-h"
+	case drafter != nil:
 		taps := drafter.spec.tapsParam()
 		params["taps"] = taps
 		kind += "-taps" + strings.ReplaceAll(taps, ",", ".")

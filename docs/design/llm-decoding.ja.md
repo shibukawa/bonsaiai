@@ -163,9 +163,11 @@ Core AI だけ。MTP の層があるモデルはそちらを使う。
 |---|---|---|---|---|
 | LFM3-1.7B | `LiquidAI/LFM3-1.7B-DFlash2@2e542886` (LFM Open License、Liquid AI 自身の DFlash2、0.34 B、ブロック 16、`internal/llm/dflash2` の Liquid 形式。2026-12-23 から) | 層 2 / 6 / 10 / 18 / 22 の出力 (0 始まり、層の後の残差) | 本体の埋め込みを `dv2` に (128000 行のうち 40464) | +0.30 GiB |
 | LFM3-VL-2B | `LiquidAI/LFM3-VL-2B-DFlash2@dcde2473` (LFM Open License、LFM3-1.7B のものと同じ形、2026-12-23) | 文のモデルの層 2 / 6 / 10 / 18 / 22 (画像の行も) | `dv2` | +0.32 GiB |
-| Gemma 4 E2B | `rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2` (Apache-2.0、vLLM speculators の DFlash2、0.32 B、`internal/llm/dflash2`) | 層 3 / 13 / 23 / 33 に入る状態 (層 2 / 12 / 22 / 32 の出力、PLE と `layer_scalar` の後) | 本体の埋め込み、語彙全部 (`drafter_vocab: all`。`dv2` は 22 % しか残らずコードと英語が外れる) | +0.47 GiB |
+| Gemma 4 E2B | `google/gemma-4-E2B-it-assistant@2d874ef7` (Apache-2.0、Google の MTP アシスタント、重み 12 M を fp16、`internal/llm/gemma4` の Assistant、`internal/chat/assist.go`。2026-12-24 から、下) | 本体の最終 norm の後の隠れ状態 (`hidden-out`) と層 13 / 14 の KV | 自身の埋め込み表をホストで、2048 のクラスタのうち上位 32 のトークンに | +0.02 GiB |
 
-Gemma 4 のドラフタは非公式。LFM3-1.7B は 2026-12-23 まで Lottolabs のもの
+Gemma 4 E2B は 2026-12-24 まで非公式の rasyosef の DFlash2 (`rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2`、0.32 B:
+層 3 / 13 / 23 / 33 に入る状態、本体の埋め込みで語彙全部、+0.47 GiB) で下書きしていた。下の測った値は、「Google の MTP
+アシスタントの Gemma 4 E2B」の前まではそちらのもの。LFM3-1.7B は 2026-12-23 まで Lottolabs のもの
 (`Lottolabs/LFM3-1.7B-DFlash-Drafter@12fd1c5b`、0.16 B、`internal/llm/lfm3dflash`: 層 2 / 12 / 23 の出力を重みなしの
 RMS で正規化、埋め込みを 65536 語に、+0.24 GiB) で下書きしていた。下の測った値は、「Liquid AI のドラフタの
 LFM3-1.7B」の前まではそちらのもの。
@@ -301,6 +303,45 @@ M3 16 GB、lut8、貪欲法、思考なし。
   90、259 のうち 74。前は 1、7、1)。文字の絵の答えは別のもの (81 トークンに対して 111、同じく正しい): 特徴つきの
   書き出しはそこで丸めが変わる
 - `bonsaiai-dev daemon` に渡した `BONSAIAI_DEV=dflash=0` は、その engine のドラフタを止めなかった
+
+### Google の MTP アシスタントの Gemma 4 E2B (2026-12-24)
+
+`google/gemma-4-E2B-it-assistant` (transformers の Gemma4AssistantForCausalLM。下書きは
+SinglePositionMultiTokenCandidateGenerator) はブロックのドラフタではない。幅 256 の 4 層が、本体の共有の層より前の各種類の
+最後の層 (13 が sliding、14 が full) の KV をそのまま使い (`shared_kv_states`)、1 つの位置で 1 ステップに 1 トークンずつ
+下書きする。1 ステップは、トークンの本体の埋め込み (sqrt(1536) 倍) と幅 1536 の隠れ状態を並べて読む。1 回目は、1 つ前の
+位置の本体の最終 norm の後の隠れ状態 (`hidden_states[-1]`、Arch の param `hidden-out`)、2 回目からはそのステップ自身のもの
+(`post_projection`)。出力層は 128 トークンずつの 2048 のクラスタで、プログラムはクラスタのロジットと最終 norm の出力を出し、
+ホストが上位 32 の 4096 トークンをアシスタントの埋め込み表 (bf16、262144 x 256。書き出しのプログラムの横の
+`assistant.safetensors`、`token_ordering` と) で採点する (4 つの goroutine)。
+
+- 本体の KV は、本体が書くたびにプログラムの入力に写す (`decode.Session.CacheRow`。1 回にまだ写していない位置か書き直された
+  位置、0.01 ms)。sliding の層は 512 位置をリングで、full の層は最後の 2048 位置 (`assistCache`。8192 位置で 1 ステップ
+  1.12〜1.26 ms、16384 では Neural Engine に載らない)。transformers の sliding のマスクは 513 位置 (pos-512 から pos) と、選んだ
+  ばかりのトークンの位置 (本体はまだその KV を書いていない。transformers ではそこに断られた下書きの KV がある) を見る。ここは
+  その前のリングの 512 位置
+- 確かめたこと: 1 ステップを modeling_gemma4_assistant.py から書いた float64 の参照と 1e-4 以内
+  (`TestAssistantMatchesReference`。マスクを外す、RoPE を 1 位置ずらす、`layer_scalar` を外すと落ちる)。本体の層 13 / 14 の行と
+  `h` を参照と (`TestTargetCacheRows`)。実物のアシスタントを、21 トークンのプロンプトの後の PyTorch の入力で
+  (`TestAssistantAgainstTorch`): fp16 は 0.4〜0.9 %、lut8 は 9〜12 % (なので書き出しは fp16)、ホストの選ぶトークンはどちらでも
+  PyTorch の下書きと同じ
+- PyTorch での見積もり (bf16、6 プロンプト、150 トークン): 1 回 1.65〜4.05 トークン、下書き 7 つで平均 2.49 (Neural Engine の
+  rasyosef の DFlash2 はゲートなしで 2.33)。日本語は 1.83〜1.92 (DFlash2 は 1.27〜1.28)
+- 測った値 (M3 16 GB、6 プロンプト、150 トークン、貪欲法、思考なし、ロードアベレージ 4 未満、2 つのドラフタを 1 つのセッションで
+  交互に):
+
+  | | DFlash2 (rasyosef) | Google のアシスタント (lut8) | Google のアシスタント (fp16、既定) |
+  |---|---|---|---|
+  | 日本語 0 / 1 | 26.1〜27.7 / 26.3〜28.5 | 42.1〜43.5 / 37.8〜38.5 | 44.5〜46.7 / 41.2〜41.8 |
+  | 英語 2 / 3 | 45.8〜46.0 / 35.2〜37.1 | 49.0〜50.4 / 40.1〜42.4 | 52.3〜55.2 / 43.5〜45.0 |
+  | コード 4 / 5 | 59.7〜66.6 / 80.7〜89.0 | 63.5〜66.0 / 66.2〜68.8 | 70.6〜71.5 / 71.4〜75.2 |
+  | 平均 | 48.5 / 46.3 | 50.1 / 51.2 | **53.9 / 55.9** |
+  | 1 回の確かめで進むトークン | 1.12〜4.29 | 1.70〜3.00 | 1.72〜3.06 |
+  | 1 ブロック / 1 回 | 11.9〜14.7 ms | 8.2〜9.8 ms | 7.5〜9.3 ms |
+
+  1 ステップはプログラム 0.8 ms、ホストの選び 0.3〜0.4 ms (1 つの goroutine では 1.5〜2.3 ms)、8 行の確かめ 33〜36 ms。
+  Neural Engine で持つのは 1.66 GiB (DFlash2 は 2.10)。コード 5 ではまだ DFlash2 のほうが多く残る (1 回 4.29 対 3.06 トークン)。
+  M3 以外のチップ、思考あり、サンプリング、長いプロンプトでは測っていない
 
 ## 思考の上限 (`chat.ThinkLimit`、`chat.Request.Think`)
 

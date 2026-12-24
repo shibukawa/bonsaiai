@@ -2176,6 +2176,17 @@ func (s *Session) CacheShape(name string) (heads, d int, ok bool) {
 	return 0, 0, false
 }
 
+// HasHidden reports whether a program of the session outputs h, the final hidden state (the one
+// that generates; a program that only writes the caches has none).
+func (s *Session) HasHidden() bool {
+	for _, st := range s.progs {
+		if _, ok := st.p.Out["h"]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // HasTaps reports whether every program of the session outputs a drafter's features (tap_K).
 func (s *Session) HasTaps() bool {
 	for _, st := range s.progs {

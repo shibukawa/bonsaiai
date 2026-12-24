@@ -680,23 +680,23 @@ models:
       ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q8_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      # drafter: a DFlash2 drafter trained with vLLM's speculators (internal/llm/dflash2,
-      # internal/chat/dflashbuild.go): 5 layers on the states entering layers 3, 13, 23 and 33, 7
-      # drafts a call, its output layer the model's tied embedding over the whole vocabulary
-      # (draftVocab's rows keep 22 %, not its code). M3 16 GB, 6 prompts of 150 tokens
-      # (2026-12-10): 31.8 tokens/s with a token a call, 34.9 with the prompt's drafts alone, 53.3
-      # with the drafter's and its gate (code 71.6-97.1, English 40.6-50.1, Japanese 29.9-30.6:
-      # the gate leaves it mostly to the prompt's drafts); a check of 8 rows 33.2-34.5 ms against
-      # 31.3-32.8 for one, the drafter 11.6-12.7 ms a block, 0.47 GiB more on the Neural Engine.
-      # The prompt programs write the caches alone as before (the drafter's context starts with
-      # the rows generated)
-      convert: {format: lut6, quant: kmeans-minmax, drafter: "rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2e4ae841974d692e9edc177dcaa7e20ff", drafter_head: model.language_model.embed_tokens.weight, drafter_vocab: all}
+      # drafter: Google's MTP assistant (google/gemma-4-E2B-it-assistant, internal/llm/gemma4's
+      # Assistant, internal/chat/assist.go): 4 layers of 256 on the model's keys and values of its
+      # layers 13 and 14 (copied as it writes them; the full one's last 2048 positions) and its final
+      # hidden state after the norm (hidden-out), 7 drafts a step at a time, in fp16. M3 16 GB, 6
+      # prompts of 150 tokens, in turn in one session (2026-12-24): 53.9 / 55.9 tokens/s against
+      # rasyosef's DFlash2 drafter's 48.5 / 46.3 (Japanese 41-47 against 26-29, English 44-55
+      # against 35-46, code 70.6-75.2 against 59.7-89.0), 1.72-3.06 tokens a check, a step 0.8 ms
+      # of the program and 0.3-0.4 of the host's pick, a round 7.5-9.3 ms; the Neural Engine 1.66
+      # GiB against 2.10 (docs/design/llm-decoding.md, Gemma 4's MTP assistant)
+      convert: {format: lut6, quant: kmeans-minmax, drafter: "google/gemma-4-E2B-it-assistant@2d874ef7d29f9a30599a1e4b3c1cbc9595f005df"}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      # 6: Google's MTP assistant in place of the DFlash2 drafter (the programs' hidden-out, 2026-12-24)
+      version: 6
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gemma4, "!internal/llm/gemma4/step.go", internal/llm/dflash2, internal/chat/dflashbuild.go]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gemma4, "!internal/llm/gemma4/step.go", internal/chat/assist.go, internal/chat/dflashbuild.go]
       prebuild:
         # Apple's Gemma 4 export says coreai-build's ahead-of-time programs of it are not supported
         # ("a known issue with coreai-build in Xcode 27.2 beta", models/gemma4/README.md of

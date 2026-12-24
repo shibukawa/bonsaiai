@@ -17,6 +17,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/dflash2"
+	g4arch "github.com/shibukawa/bonsaiai/internal/llm/gemma4"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3dflash"
 )
 
@@ -39,6 +40,7 @@ const selectorFile = "selector.safetensors"
 type dflashSpec struct {
 	d2 *dflash2.Config    // a DFlash2 drafter (config.json's dflash_config or speculators_config)
 	l3 *lfm3dflash.Config // Lottolabs' drafter for LFM3 (config.json's taps)
+	a4 *g4arch.Assistant  // Gemma 4's MTP assistant (model_type gemma4_assistant, assist.go)
 }
 
 // loadDFlashConfig reads a drafter's config.json at path.
@@ -64,8 +66,10 @@ func parseDFlashConfig(raw []byte) (*dflashSpec, error) {
 		s.d2, err = dflash2.ParseConfig(raw)
 	case keys["taps"] != nil:
 		s.l3, err = lfm3dflash.ParseConfig(raw)
+	case isModelType(keys["model_type"], "gemma4_assistant"):
+		s.a4, err = g4arch.ParseAssistant(raw)
 	default:
-		err = fmt.Errorf("chat: the block drafter's config.json is of no drafter bonsaiai knows (dflash_config, speculators_config, model_type lfm3_dflash2_draft or taps)")
+		err = fmt.Errorf("chat: the block drafter's config.json is of no drafter bonsaiai knows (dflash_config, speculators_config, model_type lfm3_dflash2_draft or gemma4_assistant, or taps)")
 	}
 	if err != nil {
 		return nil, err
@@ -77,12 +81,18 @@ func (s *dflashSpec) arch() *llm.Arch {
 	if s.l3 != nil {
 		return lfm3dflash.Arch
 	}
+	if s.a4 != nil {
+		return g4arch.AssistantArch
+	}
 	return dflash2.Arch
 }
 
 func (s *dflashSpec) model() llm.Cached {
 	if s.l3 != nil {
 		return s.l3
+	}
+	if s.a4 != nil {
+		return s.a4
 	}
 	return s.d2
 }
@@ -118,6 +128,9 @@ func (s *dflashSpec) taps() []int {
 	if s.l3 != nil {
 		return s.l3.TargetLayers
 	}
+	if s.a4 != nil {
+		return nil // the target's h and keys and values (hidden-out), no features
+	}
 	return s.d2.DFlash.TargetLayers
 }
 
@@ -135,6 +148,9 @@ func (s *dflashSpec) tapsParam() string {
 func (s *dflashSpec) ring() int {
 	if s.l3 != nil {
 		return max(s.l3.Window(), s.l3.Block())
+	}
+	if s.a4 != nil {
+		return assistCache
 	}
 	return max(s.d2.Window(), s.d2.Block())
 }
@@ -547,4 +563,10 @@ func (d *dflashDrafter) writeDump(anchor int32, cands [][]int32, unary, proj [][
 		bonsaiai.EncodeF16(y, logits)
 		os.WriteFile(name+".y.f16", y, 0o644)
 	}
+}
+
+// isModelType reports whether a config.json's model_type (JSON) is t.
+func isModelType(v json.RawMessage, t string) bool {
+	var got string
+	return json.Unmarshal(v, &got) == nil && got == t
 }

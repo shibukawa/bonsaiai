@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -34,5 +35,21 @@ func TestParseLiquidDrafter(t *testing.T) {
 	}
 	if s.d2.DFlash.MaskToken != dflash2.LiquidMaskToken || s.ring() != 2048 {
 		t.Errorf("mask token %d, ring %d", s.d2.DFlash.MaskToken, s.ring())
+	}
+}
+
+// bf16Dot is the dot product of a row of bf16 values.
+func TestBF16Dot(t *testing.T) {
+	x := []float32{1, -2, 0.5, 3, 0.25, -1, 2, 4}
+	vals := []float32{0.5, 1.5, -2, 0.125, 8, -0.75, 3, -1}
+	row := make([]byte, 2*len(vals))
+	var want float32
+	for i, v := range vals {
+		b := math.Float32bits(v) >> 16
+		row[2*i], row[2*i+1] = byte(b), byte(b>>8)
+		want += x[i] * v
+	}
+	if got := bf16Dot(x, row); got != want {
+		t.Errorf("bf16Dot %g, want %g", got, want)
 	}
 }

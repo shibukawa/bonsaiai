@@ -172,3 +172,61 @@ func (a *Assistant) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Op
 	})
 	return ins, outs, err
 }
+
+var _ llm.Cached = (*Assistant)(nil)
+
+// AssistantTypes are the layer types whose target keys and values a step reads, in the order of
+// the program's inputs.
+var AssistantTypes = []string{"sliding_attention", "full_attention"}
+
+// SharedKeys is the slots of the target's keys and values of a layer type a step of a program
+// built with Cache cache takes: the type's cache and one more (BuildCached).
+func (a *Assistant) SharedKeys(layerType string, cache int) int {
+	return a.Text.cacheLen(layerType, cache) + 1
+}
+
+// StepInputs gives a step's rotary tables at pos (the last position the target saw) and masks
+// that see every slot but the last of each type: the host's drafter (internal/chat) makes the
+// masks of the slots it filled itself (AssistantMasks).
+func (a *Assistant) StepInputs(pos, valid, q, cache int) map[string][]float32 {
+	out := a.Rope(pos)
+	for _, lt := range AssistantTypes {
+		seen := make([]bool, a.SharedKeys(lt, cache))
+		for i := range len(seen) - 1 {
+			seen[i] = true
+		}
+		out["mask_"+lt] = AssistantMask(seen)
+	}
+	return out
+}
+
+// Rope is a step's rotary tables (rope_cos_TYPE, rope_sin_TYPE, 1 x head_dim) at pos.
+func (a *Assistant) Rope(pos int) map[string][]float32 {
+	c := &a.Text
+	out := map[string][]float32{}
+	for _, lt := range AssistantTypes {
+		out["rope_cos_"+lt], out["rope_sin_"+lt] = blocks.RopeValues(c.RopeInvFreq(lt), pos, 1, c.headDim(lt))
+	}
+	return out
+}
+
+// AssistantMask is a step's additive mask over its slots of a layer type: 0 for those seen.
+func AssistantMask(seen []bool) []float32 {
+	m := make([]float32, len(seen))
+	for i, ok := range seen {
+		if !ok {
+			m[i] = -1e4
+		}
+	}
+	return m
+}
+
+// SourceLayer is the target's layer whose keys and values its shared layers of a type reuse, and
+// an assistant reads (-1 for none).
+func (c *Config) SourceLayer(layerType string) int { return c.source(layerType) }
+
+// SharedInput names an assistant's input of the target's keys ("k") or values ("v") of a type.
+func SharedInput(kv, layerType string) string { return sharedName(kv, layerType) }
+
+// HeadDimOf is the head dimension of a layer type.
+func (c *Config) HeadDimOf(layerType string) int { return c.headDim(layerType) }

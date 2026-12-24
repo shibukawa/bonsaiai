@@ -71,14 +71,21 @@ func planDrafter(ctx context.Context, s Setup, a *llm.Arch, backend, mtp, pdir s
 		all: RecipeValue(s.Name, s.Repo, backend, "drafter_vocab") == "all"}
 	vocab := "dv"
 	switch {
+	case spec.a4 != nil:
+		// its own clusters' tokens (on the host) and the target's positions it sees
+		vocab = fmt.Sprintf("c%d-k%d", spec.a4.Centroids, assistCache)
 	case spec.d2 != nil && d.all:
 		vocab = "vall"
 	case spec.d2 != nil:
 		vocab = draftVocabRule
 	}
-	name := fmt.Sprintf("%s%s-lut8-%s-%s", spec.arch().Name, spec.arch().Rev(), rev[:8], vocab)
+	format := "lut8"
+	if spec.a4 != nil {
+		format = "fp16" // convertAssistant
+	}
+	name := fmt.Sprintf("%s%s-%s-%s-%s", spec.arch().Name, spec.arch().Rev(), format, rev[:8], vocab)
 	d.out = filepath.Join(pdir, name+programExt(backend))
-	d.p = program{backend: backend, arch: spec.arch().Name, format: "lut8",
+	d.p = program{backend: backend, arch: spec.arch().Name, format: format,
 		record: map[string]any{"drafter": repo, "taps": spec.tapsParam(), "drafter_head": d.head, "drafter_vocab": vocab}}
 	return d, nil
 }
@@ -87,6 +94,16 @@ func planDrafter(ctx context.Context, s Setup, a *llm.Arch, backend, mtp, pdir s
 // its output layer in lut6 over rows of the vocabulary (Gemma 4 E2B's 262144: 0.47 GiB measured,
 // this 0.45; LFM3-1.7B's 65536: 0.24 and 0.24).
 func (s *dflashSpec) bytes(rows int) int64 {
+	if a := s.a4; a != nil {
+		// lut8 weights: pre_projection, the layers' queries, outputs and MLPs, post_projection and
+		// the centroids (its embedding table is the host's)
+		d, c := int64(a.Text.HiddenSize), &a.Text
+		n := d*int64(2*a.BackboneHidden) + d*int64(a.BackboneHidden) + d*int64(a.Centroids)
+		for _, lt := range c.LayerTypes {
+			n += 2*d*int64(c.NumHeads*c.HeadDimOf(lt)) + 3*d*int64(c.IntermediateSize)
+		}
+		return n
+	}
 	h := int64(s.hidden())
 	var q, kv, ffn int64
 	if s.l3 != nil {
@@ -206,6 +223,9 @@ func convertDrafterProgram(out string, files map[string]string, target llm.Weigh
 		return "", err
 	}
 	defer own.Close()
+	if s.a4 != nil {
+		return convertAssistant(out, files, raw, s, own, log)
+	}
 	if s.d2 != nil {
 		// a Liquid AI drafter's tensors under the names the program reads (dflash2.LiquidWeights)
 		own = s.d2.LiquidWeights(own)
@@ -310,3 +330,32 @@ func (m mergedWeights) Rows(name string, begin, end int) ([]float32, error) {
 
 func (m mergedWeights) Source() string { return m[0].Source() }
 func (m mergedWeights) Close() error   { return nil }
+
+// convertAssistant writes a Gemma 4 MTP assistant's export into out (assist.go): its config.json
+// (drafterConfigFile), assistantFile (its embedding table and its clusters' tokens, from its
+// checkpoint) and the program of a step over the target's last assistCache positions, in fp16:
+// its weights are 12 M values (24 MB), and lut8's tables put a step's outputs 9-12 % off PyTorch's
+// (fp16 0.4-0.9 %, gemma4's TestAssistantAgainstTorch).
+func convertAssistant(out string, files map[string]string, raw []byte, s *dflashSpec, own llm.Weights, log io.Writer) (string, error) {
+	if err := os.WriteFile(filepath.Join(out, drafterConfigFile), raw, 0o644); err != nil {
+		return "", err
+	}
+	f, err := safetensors.Open(files["model.safetensors"])
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	var ts []safetensors.Out
+	for _, name := range []string{s.a4.Embedding(), "masked_embedding.token_ordering"} {
+		r, t, err := f.Section(name)
+		if err != nil {
+			return "", fmt.Errorf("chat: the assistant's checkpoint: %w", err)
+		}
+		ts = append(ts, safetensors.Out{Name: name, DType: t.DType, Shape: t.Shape, Size: r.Size(), Data: r})
+	}
+	if err := safetensors.Write(filepath.Join(out, assistantFile), ts, nil); err != nil {
+		return "", err
+	}
+	opts := llm.Options{Backend: llm.BackendCoreAI, Seq: 1, Cache: assistCache, Format: "fp16"}
+	return llm.Convert(s.arch(), s.model(), own, filepath.Join(out, "model.aimodel"), "none", 0, opts, log)
+}

@@ -389,3 +389,20 @@ func TestTargetCacheRows(t *testing.T) {
 		t.Error("a cache the session has not")
 	}
 }
+
+// The host's rotary tables (Assistant.Rope) are the reference's.
+func TestAssistantRope(t *testing.T) {
+	a := tinyAssistantConfig(t)
+	for _, pos := range []int{0, 7, 300} {
+		got := a.Rope(pos)
+		for _, lt := range AssistantTypes {
+			cos, sin := rope(&a.Text, lt, pos)
+			if e := relErr(got["rope_cos_"+lt], cos); e > 1e-3 {
+				t.Errorf("position %d %s: cos relative error %g", pos, lt, e)
+			}
+			if e := relErr(got["rope_sin_"+lt], sin); e > 1e-3 && pos > 0 {
+				t.Errorf("position %d %s: sin relative error %g", pos, lt, e)
+			}
+		}
+	}
+}
