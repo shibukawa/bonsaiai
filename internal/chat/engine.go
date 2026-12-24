@@ -186,6 +186,7 @@ type Engine struct {
 	policy  *draftPolicy   // whether the lookup's drafts are worth checking; nil where a check costs a step
 	mtp     *mtpDrafter    // the multi-token prediction layer (Config.MTP); nil for none
 	dflash  *dflashDrafter // a block drafter (BONSAIAI_DEV=dflash); nil for none
+	assist  *assistDrafter // Gemma 4's MTP assistant (assist.go); nil for none
 	kinds   []tokenKind    // Tok's tokens, for repeats; set by the first generation
 
 	ir *iron.Model // the model of an IRON export (Config.IRON); nil for none
@@ -627,6 +628,14 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 			}
 			e.drafter = e.mtp.draft
 			how = fmt.Sprintf(" (the multi-token prediction layer's %d at most, or the prompt's; loaded in %.1fs)", e.mtp.k, time.Since(t0).Seconds())
+		} else if c.Drafter != "" && isAssistExport(c.Drafter) && e.hiddenOut() {
+			t0 := time.Now()
+			if e.assist, err = loadAssist(ctx, e, c.Drafter); err != nil {
+				e.Close()
+				return nil, err
+			}
+			e.drafter = e.assist.draft
+			how = fmt.Sprintf(" (the Gemma 4 assistant's, or the prompt's; loaded in %.1fs)", time.Since(t0).Seconds())
 		} else if c.Drafter != "" && e.tapsOut() {
 			t0 := time.Now()
 			if e.dflash, err = loadDFlash(ctx, e, c.Drafter); err != nil {
@@ -912,6 +921,10 @@ func (e *Engine) Close() error {
 	if e.mtp != nil {
 		e.mtp.close()
 		e.mtp = nil
+	}
+	if e.assist != nil {
+		e.assist.close()
+		e.assist = nil
 	}
 	if e.dflash != nil {
 		e.dflash.close()
@@ -1934,6 +1947,13 @@ func (e *Engine) recordHidden(pos0 int) {
 		}
 		e.dflash.record(e.cur.fed, pos0, taps)
 	}
+	if e.assist != nil {
+		var rows [][]float32
+		if ds != nil {
+			rows = ds.HiddenRows()
+		}
+		e.assist.record(e.cur.fed, pos0, rows)
+	}
 	if e.mtp == nil {
 		return
 	}
@@ -1942,6 +1962,13 @@ func (e *Engine) recordHidden(pos0 int) {
 		rows = ds.HiddenRows()
 	}
 	e.mtp.record(e.cur.fed, pos0, rows)
+}
+
+// hiddenOut reports whether the session's programs output the final hidden state h (the MTP
+// layer's and Gemma 4's assistant's input).
+func (e *Engine) hiddenOut() bool {
+	ds, ok := e.sess.(*decode.Session)
+	return ok && ds.HasHidden()
 }
 
 // tapsOut reports whether the session's programs output the target's features a DFlash drafter

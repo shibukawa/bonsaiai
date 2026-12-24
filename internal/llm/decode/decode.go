@@ -2141,6 +2141,52 @@ func (s *Session) keepTaps(p Program, v int) {
 // program without them, and after steps read a stage at a time (Steps), which do not keep them.
 func (s *Session) TapRows() [][]float32 { return s.lastTaps }
 
+// CacheRow writes position pos's row of head h of the cache name (kv_k_N or kv_v_N, a layer's
+// keys or values as the session holds them: in its programs' inputs, a ring of a sliding
+// layer's window, or the host's store of a session split at its attention) into dst, fp16 (2 *
+// head_dim bytes); false when the session has no such cache, or pos is not held (past the
+// positions read, or out of a ring). For a drafter that reads the target's keys and values
+// (Gemma 4's MTP assistant).
+func (s *Session) CacheRow(name string, pos, h int, dst []byte) bool {
+	for i := range s.kv {
+		c := &s.kv[i]
+		if strings.TrimSuffix(c.out, "_new") != name {
+			continue
+		}
+		if pos < 0 || pos >= s.pos || h < 0 || h >= c.heads || len(dst) < 2*c.d || !c.long && pos < s.pos-c.total {
+			return false
+		}
+		if !c.long {
+			pos %= c.total
+		}
+		s.getRow(dst, c, pos, h)
+		return true
+	}
+	return false
+}
+
+// CacheShape is the kv heads and head_dim of the cache name (CacheRow), and whether the session
+// has it.
+func (s *Session) CacheShape(name string) (heads, d int, ok bool) {
+	for i := range s.kv {
+		if strings.TrimSuffix(s.kv[i].out, "_new") == name {
+			return s.kv[i].heads, s.kv[i].d, true
+		}
+	}
+	return 0, 0, false
+}
+
+// HasHidden reports whether a program of the session outputs h, the final hidden state (the one
+// that generates; a program that only writes the caches has none).
+func (s *Session) HasHidden() bool {
+	for _, st := range s.progs {
+		if _, ok := st.p.Out["h"]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // HasTaps reports whether every program of the session outputs a drafter's features (tap_K).
 func (s *Session) HasTaps() bool {
 	for _, st := range s.progs {

@@ -173,9 +173,12 @@ of which a call of the model checks 7. Core AI only. A model with an MTP layer u
 |---|---|---|---|---|
 | LFM3-1.7B | `LiquidAI/LFM3-1.7B-DFlash2@2e542886` (LFM Open License, Liquid AI's own DFlash2, 0.34 B, a block of 16, `internal/llm/dflash2`'s Liquid checkpoints; since 2026-12-23) | the outputs of layers 2 / 6 / 10 / 18 / 22 (from 0, the residual after the layer) | the model's embedding over `dv2` (40464 of 128000 rows) | +0.30 GiB |
 | LFM3-VL-2B | `LiquidAI/LFM3-VL-2B-DFlash2@dcde2473` (LFM Open License, LFM3-1.7B's form, 2026-12-23) | the text model's layers 2 / 6 / 10 / 18 / 22, the image's rows too | `dv2` | +0.32 GiB |
-| Gemma 4 E2B | `rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2` (Apache-2.0, vLLM speculators' DFlash2, 0.32 B, `internal/llm/dflash2`) | the states entering layers 3 / 13 / 23 / 33 (the outputs of layers 2 / 12 / 22 / 32, after the PLE and `layer_scalar`) | the model's embedding, the whole vocabulary (`drafter_vocab: all`: `dv2` keeps 22 % and misses code and English) | +0.47 GiB |
+| Gemma 4 E2B | `google/gemma-4-E2B-it-assistant@2d874ef7` (Apache-2.0, Google's MTP assistant, 12 M weights in fp16, `internal/llm/gemma4`'s Assistant, `internal/chat/assist.go`; since 2026-12-24, below) | the model's final hidden state after the norm (`hidden-out`) and its keys and values of layers 13 / 14 | its own embedding table on the host, over the tokens of its 32 best of 2048 clusters | +0.02 GiB |
 
-Gemma 4's drafter is not official. Until 2026-12-23 LFM3-1.7B drafted with Lottolabs'
+Until 2026-12-24 Gemma 4 E2B drafted with rasyosef's DFlash2 (`rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2`,
+0.32 B: the states entering layers 3 / 13 / 23 / 33, the model's embedding over the whole vocabulary,
++0.47 GiB), not an official one, which the measurements below up to "Gemma 4 E2B with Google's MTP
+assistant" are of. Until 2026-12-23 LFM3-1.7B drafted with Lottolabs'
 (`Lottolabs/LFM3-1.7B-DFlash-Drafter@12fd1c5b`, 0.16 B, `internal/llm/lfm3dflash`: the outputs of
 layers 2 / 12 / 23 RMS-normalised without weights, the embedding cut to 65536 tokens, +0.24 GiB),
 which the measurements below up to "LFM3-1.7B with Liquid AI's drafter" are of.
@@ -372,6 +375,51 @@ M3 16 GB, lut8, greedy, no thinking.
   74 of 259 drafts kept, against 1, 7 and 1). The answer on the text picture is another (111
   tokens against 81, as right): the export with features rounds otherwise there
 - `BONSAIAI_DEV=dflash=0` given to `bonsaiai-dev daemon` did not turn the drafter off in its engine
+
+### Gemma 4 E2B with Google's MTP assistant (2026-12-24)
+
+`google/gemma-4-E2B-it-assistant` (transformers' Gemma4AssistantForCausalLM, drafting with
+SinglePositionMultiTokenCandidateGenerator) is not a block drafter: 4 layers of 256 that reuse the
+model's keys and values of its last layers of each type before the shared ones (13, sliding, and 14,
+full: `shared_kv_states`), drafting a token a step at one position. A step reads the model's
+embedding of the token (scaled by sqrt(1536)) beside a hidden state of 1536: for a round's first, the
+model's final one after the norm at the position before (`hidden_states[-1]`, the Arch param
+`hidden-out`); after it, the step's own (`post_projection`). Its output layer is 2048 clusters of 128
+tokens: the program gives the clusters' logits and the final norm's output, and the host scores the
+4096 tokens of the 32 best against the assistant's embedding table (bf16, 262144 x 256, in the export
+beside the program, `assistant.safetensors`, with `token_ordering`), on 4 goroutines.
+
+- The model's keys and values are copied into the program's inputs as the model writes them
+  (`decode.Session.CacheRow`, a round copying the positions not copied yet or written anew, 0.01 ms):
+  the sliding layer's 512 positions as a ring, the full layer's last 2048 (`assistCache`; a step over
+  8192 took 1.12-1.26 ms, over 16384 it is off the Neural Engine). transformers' sliding mask sees 513
+  positions (pos-512 to pos) and the position of the token just picked, whose keys the model has not
+  written (a refused draft's at that point, in transformers): here the 512 the ring holds before it
+- Checked: the step against a float64 reference from modeling_gemma4_assistant.py, 1e-4
+  (`TestAssistantMatchesReference`, failing with the mask off, RoPE a position off, or `layer_scalar`
+  off); the model's rows of layers 13 / 14 and `h` against the reference
+  (`TestTargetCacheRows`); the real assistant on PyTorch's inputs after a prompt of 21 tokens
+  (`TestAssistantAgainstTorch`): fp16 within 0.4-0.9 %, lut8 9-12 % (so the export is fp16), the
+  host's pick PyTorch's draft in both
+- Estimated with PyTorch (bf16, the 6 prompts, 150 tokens): 1.65-4.05 tokens a round, a mean of 2.49
+  with 7 drafts (rasyosef's DFlash2 on the Neural Engine, no gate: 2.33). Japanese 1.83-1.92 against
+  1.27-1.28
+- Measured (M3 16 GB, the 6 prompts, 150 tokens, greedy, no thinking, the load average under 4, the
+  two drafters in turn in one session):
+
+  | | DFlash2 (rasyosef) | Google's assistant (lut8) | Google's assistant (fp16, the default) |
+  |---|---|---|---|
+  | Japanese 0 / 1 | 26.1-27.7 / 26.3-28.5 | 42.1-43.5 / 37.8-38.5 | 44.5-46.7 / 41.2-41.8 |
+  | English 2 / 3 | 45.8-46.0 / 35.2-37.1 | 49.0-50.4 / 40.1-42.4 | 52.3-55.2 / 43.5-45.0 |
+  | code 4 / 5 | 59.7-66.6 / 80.7-89.0 | 63.5-66.0 / 66.2-68.8 | 70.6-71.5 / 71.4-75.2 |
+  | mean | 48.5 / 46.3 | 50.1 / 51.2 | **53.9 / 55.9** |
+  | tokens a check | 1.12-4.29 | 1.70-3.00 | 1.72-3.06 |
+  | a block / a round | 11.9-14.7 ms | 8.2-9.8 ms | 7.5-9.3 ms |
+
+  A step 0.8 ms of the program and 0.3-0.4 ms of the host's pick (one goroutine 1.5-2.3 ms), a check
+  of 8 rows 33-36 ms. The Neural Engine holds 1.66 GiB, DFlash2's 2.10. DFlash2 still keeps more on
+  code 5 (4.29 against 3.06 tokens a check). Not measured on chips other than the M3, nor with
+  thinking, sampling or long prompts
 
 ## Think budget (`chat.ThinkLimit`, `chat.Request.Think`)
 

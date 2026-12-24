@@ -208,6 +208,9 @@ func (m *builder) perLayerInputs(h *mlpackage.Var) *mlpackage.Var {
 func (m *builder) head(h *mlpackage.Var) *mlpackage.Var {
 	c := m.cfg
 	h = m.norm(h, c.Prefix+"norm.weight", m.d)
+	if m.opts.Cache > 0 && Arch.Param(m.opts.Options, "hidden-out") == "1" {
+		m.Output(h, "h") // the MTP assistant's first input (Arch param hidden-out)
+	}
 	return m.Linear(h, c.Embedding(), "y", c.VocabSize)
 }
 

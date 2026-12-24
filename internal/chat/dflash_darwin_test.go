@@ -113,7 +113,7 @@ func TestBlockDrafter(t *testing.T) {
 		}
 		switch mode {
 		case "drafter", "nogate", "ties", "tapslookup":
-			if e.dflash == nil {
+			if e.dflash == nil && e.assist == nil {
 				t.Fatalf("%s: no block drafter loaded (%s's recipe names none?)", mode, name)
 			}
 			switch mode {
@@ -156,6 +156,10 @@ func TestBlockDrafter(t *testing.T) {
 			if e.dflash != nil {
 				ds0 = e.dflash.stats
 			}
+			if e.assist != nil {
+				// the assistant's rounds as blocks, its steps as calls
+				ds0 = dflashStats{Blocks: e.assist.stats.Rounds, Calls: e.assist.stats.Steps, Time: e.assist.stats.Time, Run: e.assist.stats.Time}
+			}
 			var gen []int32
 			req := Request{Prompt: encode(p), MaxTokens: n, Sampling: Sampling{Temperature: 0, Repetition: 1}}
 			if temp > 0 {
@@ -173,6 +177,10 @@ func TestBlockDrafter(t *testing.T) {
 				t.Fatalf("%s, prompt %d: %v", mode, i, err)
 			}
 			var dd dflashStats
+			if e.assist != nil {
+				a := e.assist.stats
+				dd = dflashStats{Blocks: a.Rounds - ds0.Blocks, Calls: a.Steps - ds0.Calls, Time: a.Time - ds0.Time, Run: a.Time - ds0.Run}
+			}
 			if e.dflash != nil {
 				dd = e.dflash.stats
 				dd.Calls, dd.Blocks, dd.Time, dd.Run = dd.Calls-ds0.Calls, dd.Blocks-ds0.Blocks, dd.Time-ds0.Time, dd.Run-ds0.Run
@@ -202,6 +210,11 @@ func TestBlockDrafter(t *testing.T) {
 			msg := fmt.Sprintf("%s prompt %d: (prompt %d tokens in %.2f s) %d tokens in %.2f s, %.2f tokens/s; %d of %d drafts accepted in %d calls (%.2f tokens a call); a call %.1f ms of the model; drafter %d blocks %d calls %.1f ms a block (its program %.1f ms), the lookup's %d on a match and %d held back%s",
 				mode, i, st.Prompt, st.Prefill.Seconds(), st.Generated, dec, float64(st.Generated)/dec, st.Accepted, st.Drafted, st.Calls, float64(st.Generated)/float64(calls),
 				ms(st.Decode-dd.Time)/float64(calls), dd.Blocks, dd.Calls, ms(dd.Time)/float64(max(dd.Blocks, 1)), ms(dd.Run)/float64(max(dd.Blocks, 1)), dd.Lookup, dd.Held, same)
+			if e.assist != nil {
+				a := e.assist.stats
+				msg += fmt.Sprintf(" [assistant so far: %d steps, a step's program %.2f ms, its pick %.2f ms, a round's copies %.2f ms]",
+					a.Steps, ms(a.Run)/float64(max(a.Steps, 1)), ms(a.Pick)/float64(max(a.Steps, 1)), ms(a.Sync)/float64(max(a.Rounds, 1)))
+			}
 			t.Log(msg)
 			fmt.Fprintln(os.Stderr, "DRAFTER", msg)
 		}
