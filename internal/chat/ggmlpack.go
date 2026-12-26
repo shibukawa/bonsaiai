@@ -367,6 +367,12 @@ func MakeGGMLPackageFor(ctx context.Context, m Model, name string, log io.Writer
 	if err := run("quantizing it to "+g.Quant, "quantize.log", quantize, qargs...); err != nil {
 		return "", err
 	}
+	if g.QAT != "" {
+		fmt.Fprintf(log, "%s: quantizing its %s tensors again onto the grid it was trained on\n", m.Name, g.QAT)
+		if _, _, err := refitQ4_0Grid(bf16, filepath.Join(tmp, GGMLFile), log); err != nil {
+			return "", err
+		}
+	}
 	os.Remove(bf16)
 	files := ggmlTokenizerFiles(ck)
 	if m.Kind == KindDecision {

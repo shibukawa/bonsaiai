@@ -28,6 +28,48 @@ func TestQuantizeQ4_0(t *testing.T) {
 	}
 }
 
+// TestQuantizeQ4_0Grid: blocks of values on q4_0's grid, half of them with their largest at 7*d
+// (which ggml's reference puts on another grid), come back exactly; others no worse than it.
+func TestQuantizeQ4_0Grid(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	x := make([]float32, 32*256)
+	for b := range len(x) / 32 {
+		d := F16ToF32(F32ToF16(float32(r.Float64()*0.05 + 0.001)))
+		for j := range 32 {
+			x[b*32+j] = float32(r.IntN(16)-8) * d
+		}
+		top := float32(-8)
+		if b%2 == 1 {
+			top = 7
+		}
+		x[b*32+r.IntN(32)] = top * d
+		if b%2 == 1 {
+			for j := range 32 { // no -8 where 7 is the largest
+				if x[b*32+j] == -8*d {
+					x[b*32+j] = -7 * d
+				}
+			}
+		}
+	}
+	q := make([]byte, len(x)/32*BlockQ4_0)
+	if e := QuantizeQ4_0Grid(x, q); e != 0 {
+		t.Errorf("squared error %g on the grid", e)
+	}
+	if y := DequantizeQ4_0(q); relErr(y, x) != 0 {
+		t.Errorf("relative error %g", relErr(y, x))
+	}
+	if relErr(DequantizeQ4_0(QuantizeQ4_0(x)), x) == 0 {
+		t.Errorf("ggml's reference came back exactly too: the test's 7*d blocks are not")
+	}
+	for i := range x {
+		x[i] = float32(r.NormFloat64())
+	}
+	QuantizeQ4_0Grid(x, q)
+	if g, ref := relErr(DequantizeQ4_0(q), x), relErr(DequantizeQ4_0(QuantizeQ4_0(x)), x); g > ref*1.0001 {
+		t.Errorf("off the grid: %.4f against the reference's %.4f", g, ref)
+	}
+}
+
 // hexagon opens the first device of the Hexagon backend, or skips without the libraries:
 // EnvDir's, or with BONSAIAI_TEST_GGML_BUNDLE=1 those appended to the test's binary
 // (go test -c, then go run ./tools/ggml/bundle -append on it).

@@ -721,6 +721,17 @@ models:
     intel:
       convert: {format: int8}
   gemma-4-E4B-it:
+    qualcomm:
+      # on ggml's graphs BonsaiAI builds (docs/design/qualcomm-hexagon.md, ggmldec.Gemma4), no QNN
+      # packages. Every weight of the release is on q4_0's grid (32 a block, -8..7 times a scale),
+      # its token tables too, but in 4 blocks of 10 the largest is 7 times the scale, which
+      # llama-quantize (-8 always) puts on another grid; qat: q4_0 fits each block's scale again
+      # from the BF16 GGUF (ggml.QuantizeQ4_0Grid). Snapdragon X2 Plus (2026-12-26), KL against
+      # the BF16 GGUF over 320 tokens stepped / tokens/s: Q8_0 0.0111 / 18.8, llama-quantize's
+      # Q4_0 0.063 / 28.2, Q4_0 on the grid with the token tables in Q8_0 0.0032 / 27.9, all on
+      # the grid 0.0048 / 30.3 (4.26 GB; the tables in Q6_K came out of the HTP at KL 0.17 from
+      # the CPU's). 1: that, the tokenizer as its binary file
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q4_0, embedding: q4_0, qat: q4_0}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut6, quant: kmeans-minmax}

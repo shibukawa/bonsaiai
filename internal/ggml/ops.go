@@ -87,6 +87,7 @@ type ops struct {
 	schedReserve func(uintptr, Graph) bool
 	schedCompute func(uintptr, Graph) Status
 	schedSplits  func(uintptr) int32
+	schedBufSize func(uintptr, Backend) uintptr
 	graphNodes   func(Graph) int32
 	bufferClear  func(Buffer, uint8)
 	tensorCopy   func(Tensor, Tensor)
@@ -181,6 +182,7 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.schedReserve, "ggml_backend_sched_reserve"},
 		{&o.schedCompute, "ggml_backend_sched_graph_compute"},
 		{&o.schedSplits, "ggml_backend_sched_get_n_splits"},
+		{&o.schedBufSize, "ggml_backend_sched_get_buffer_size"},
 		{&o.graphNodes, "ggml_graph_n_nodes"},
 		{&o.bufferClear, "ggml_backend_buffer_clear"},
 		{&o.tensorCopy, "ggml_backend_tensor_copy"},
@@ -566,6 +568,9 @@ func (s *Scheduler) Reserve(g Graph) error {
 	}
 	return nil
 }
+
+// BufferSize is the bytes of the scheduler's compute buffer on be.
+func (s *Scheduler) BufferSize(be Backend) int64 { return int64(s.l.schedBufSize(s.s, be)) }
 
 // Compute computes the graph allocated last.
 func (s *Scheduler) Compute(g Graph) error {
