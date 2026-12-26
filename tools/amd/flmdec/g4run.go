@@ -285,6 +285,14 @@ func g4Bench(ctx context.Context, dev *bonsaiai.Device, dir, ref string, n, rows
 		d := time.Since(t0)
 		fmt.Printf("rows %d: prompt of %d tokens %v (%.0f tokens/s)\n", rows, n, d, float64(n)/d.Seconds())
 	}
+	// decode steps after the prompt
+	t0 := time.Now()
+	for i := 0; i < 20; i++ {
+		if _, err := m.Step(ctx, ids[i], nil); err != nil {
+			log.Fatal(err)
+		}
+	}
+	fmt.Printf("decode after %d tokens: %.1f tokens/s\n", n, 20/time.Since(t0).Seconds())
 }
 
 // g4AL measures the Gemma 4 assistant's acceptance (assistant in adir) on greedy answers to the

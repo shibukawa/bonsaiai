@@ -292,7 +292,7 @@ func OpenG4(ctx context.Context, dev *bonsaiai.Device, dir, cache string, maxL, 
 			return nil, err
 		}
 		if kF != nil {
-			if err := m.UseFastMM(kF); err != nil {
+			if err := m.UseFastMM(kF, cache); err != nil {
 				m.Close()
 				return nil, err
 			}

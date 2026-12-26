@@ -175,6 +175,9 @@ func WriteG4Export(dir, release string) error {
 	if err := write(g4PleFile, g4PleBytes(s), func(b []byte) error { return g4PleImage(ck, s, b) }); err != nil {
 		return err
 	}
+	if err := write(g4PleQFile, g4PleQBytes(s), func(b []byte) error { return g4PleQImage(ck, s, b) }); err != nil {
+		return err
+	}
 	var ts []safetensors.Out
 	for _, n := range g4HostTensors(c) {
 		if n == g4PLETable {

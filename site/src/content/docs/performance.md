@@ -60,9 +60,9 @@ How to read each model's table:
 | | M1 | M2 | M3 | Ryzen AI 9 365 | Snapdragon X2 Plus |
 |---|---|---|---|---|---|
 | Decode (tokens/s) | | | | 13.6–13.9 | |
-| Prefill (tokens/s) | | | | about 620 (1649 tokens, 2.6–2.7 s) | |
-| Memory | | | | 6.0 GB | |
-| Power | | | | about 1.15 J a token | |
+| Prefill (tokens/s) | | | | about 700 (1649 tokens, 2.3–2.4 s) | |
+| Memory | | | | 6.1 GB | |
+| Power | | | | about 1.1 J a token | |
 
 - Ryzen AI 9 365 (2026-12-26): Google's quantization-aware release on AMD FastFlowLM's Gemma 4 overlays, a context of 32768. IRON's export (until 2026-12-25) gave 7.0 tokens/s and read the same prompt in 2.2 s.
 
