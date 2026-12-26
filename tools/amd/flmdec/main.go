@@ -62,6 +62,10 @@ func main() {
 		f35QDQ(flag.Arg(1), flag.Arg(2))
 		return
 	}
+	if mode == "g4export" {
+		g4Export(flag.Arg(1), flag.Arg(2))
+		return
+	}
 	if mode == "f35export" {
 		f35Export(flag.Arg(1), flag.Arg(2))
 		return
@@ -82,6 +86,22 @@ func main() {
 		log.Fatal(err)
 	}
 	defer dev.Close()
+	if mode == "g4al" {
+		g4AL(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 150), arg(4, 7))
+		return
+	}
+	if mode == "g4bench" {
+		g4Bench(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 1024), arg(4, 1024))
+		return
+	}
+	if mode == "g4attn" {
+		g4Attn(ctx, dev, flag.Arg(1) == "full", arg(2, 128), arg(3, 8), arg(4, 1), flag.Arg(5) == "inter", flag.Arg(6) == "alone")
+		return
+	}
+	if mode == "g4" {
+		g4Run(ctx, dev, flag.Arg(1), flag.Arg(2), *cacheDir, arg(3, 4096), arg(4, 64), arg(5, -1))
+		return
+	}
 	if mode == "rewind" {
 		rewind(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 700))
 		return

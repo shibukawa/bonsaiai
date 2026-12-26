@@ -169,8 +169,12 @@ func IsPath(name string) bool {
 
 // isIRON reports whether dir is an export of tools/amd/iron_export_lm.py.
 func isIRON(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, "manifest.json"))
-	return err == nil
+	for _, f := range []string{"manifest.json", "flm.json"} { // tools/amd/iron_export_lm.py's, FastFlowLM's overlays' (flmdec.F35File)
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // ChatModel is the chat model --model names, as the flags make it: a use of the definitions, or
@@ -200,7 +204,7 @@ func ChatModelOf(st ai.Store, cat *ai.Catalog, name string, cf *ConvertFlags, ef
 		// definitions it was exported from (else the default chat model), named by its directory
 		dir := Absolute(name)
 		if !isIRON(dir) {
-			return cm, fmt.Errorf("%s is not an export of tools/amd/iron_export_lm.py (no manifest.json)", name)
+			return cm, fmt.Errorf("%s is not an export of tools/amd/iron_export_lm.py or for FastFlowLM's overlays (no manifest.json or flm.json)", name)
 		}
 		like := "LFM3-1.7B"
 		if b, _, ok := strings.Cut(filepath.Base(dir), ".amd-npu"); ok {

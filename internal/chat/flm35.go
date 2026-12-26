@@ -404,7 +404,7 @@ func notNumbers(logits []float32) bool {
 }
 
 // flmModel is what the engine closes of the overlays' model.
-type flmModel struct{ m *flmdec.F35 }
+type flmModel struct{ m interface{ Close() error } }
 
 func (f *flmModel) Close() { f.m.Close() }
 
@@ -467,7 +467,7 @@ func loadFLM35(ctx context.Context, c Config, ex flmdec.F35Export) (*Engine, err
 		e.turnEnd = ids[0]
 	}
 	e.markTurns = true // its recurrent states go back only to marks
-	e.sess = &flmSession{m: fm.m, context: ex.Context}
+	e.sess = &flmSession{m: m, context: ex.Context}
 	if c.PromptDir != "" {
 		var sizes []int64
 		files, _ := filepath.Glob(filepath.Join(c.IRON, "f35*.bin"))
@@ -485,22 +485,22 @@ func loadFLM35(ctx context.Context, c Config, ex flmdec.F35Export) (*Engine, err
 			logf("prompt store: %s, %d prompts kept", dir, len(e.store.entries))
 		}
 	}
-	if fm.m.VerErr != nil {
-		logf("no check of drafts: %v", fm.m.VerErr)
+	if m.VerErr != nil {
+		logf("no check of drafts: %v", m.VerErr)
 	}
 	if d := e.Draft(); d > 0 {
 		fs := e.sess.(*flmSession)
 		how := ""
 		// the export's drafter (draft/), or the one BONSAIAI_DEV=flm.drafter=DIR names (=0: none)
 		switch dir := devenv.Value("flm.drafter"); {
-		case fm.m.DraftErr != nil:
-			logf("no DFlash2 drafter: %v", fm.m.DraftErr)
-		case dir != "" && dir != "0" && !fm.m.HasDrafter():
-			if err := fm.m.UseDrafter(dir); err != nil {
+		case m.DraftErr != nil:
+			logf("no DFlash2 drafter: %v", m.DraftErr)
+		case dir != "" && dir != "0" && !m.HasDrafter():
+			if err := m.UseDrafter(dir); err != nil {
 				logf("no DFlash2 drafter: %v", err)
 			}
 		}
-		if fm.m.HasDrafter() && devenv.Value("flm.drafter") != "0" {
+		if m.HasDrafter() && devenv.Value("flm.drafter") != "0" {
 			fs.drafter = true
 			how = " (the DFlash2 drafter's blocks, or the prompt's)"
 		}

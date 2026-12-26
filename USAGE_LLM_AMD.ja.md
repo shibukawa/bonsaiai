@@ -25,7 +25,13 @@ BONSAIAI_IRON_ENV=~/mlir-aie/ironenv go run ./cmd/bonsaiai-chat -m translate "�
 
 ## Gemma 4 E4B
 
-Gemma 4 E4B (gemma-4-E4B-it) も同じ `gemma4` で書き出します (文脈 4096、塊 1024。書き出しは 15 GB)。デコードは 1 秒に 3.6 トークン (E2B の約 6 割) で、位置 3072 からの 1024 トークンを 8.2 秒で読みます。
+Gemma 4 E4B (gemma-4-E4B-it) は IRON ではなく、AMD FastFlowLM の Gemma 4 専用のオーバーレイで動きます (`internal/llm/flmdec` の G4。[docs/design/amd-flm.ja.md](docs/design/amd-flm.ja.md))。レシピ (`tools/amd/flm_gemma4_prepare.py` の後、仕上げの `flm: gemma4`) が、Google の量子化を意識して学習した版 (`google/gemma-4-E4B-it-qat-q4_0-unquantized`) からデバイスの像を Go で書きます。この版の重みは FLM の Q4_1 にほぼそのまま収まります (元の版に対して KL 0.05。普通の版を Q4_1 にすると 0.74)。作るのに IRON の環境は要りません。Ryzen AI 9 365、文脈 32768 で、1 秒に 13.6〜13.9 トークン (1649 トークンのプロンプトの後は 12.7。IRON の書き出しは 7.0)、1649 トークンのプロンプトを 2.3 秒 (IRON は 2.2 秒。4096 トークンは 6.1 秒、16384 トークンは 25.6 秒で、その後は 1 秒に 9.2 トークン)、1 トークン約 1.1 J、NPU に 4.1 GB とプロセスに 0.8 GB です。sliding の層のキーと値は 8448 位置のバッファに持ち、ホストが詰め直します。そのため会話が戻れるのは約 7400 位置までで、それより前に戻るとプロンプトを最初から読み直します。ダウンロードは 6.7 GB (ディスクに 7.3 GB。層ごとの埋め込みは int8) です。
+
+```bash
+python tools/amd/flm_gemma4_prepare.py gemma4 ~/models/gemma-4-E4B-it-qat-q4_0-unquantized ~/models/gemma-4-E4B-it.amd-npu2 --rows 2048 --context 32768
+go run ./tools/amd/flmdec g4export ~/models/gemma-4-E4B-it.amd-npu2 ~/models/gemma-4-E4B-it-qat-q4_0-unquantized
+go run ./cmd/bonsaiai-chat -m ~/models/gemma-4-E4B-it.amd-npu2
+```
 
 ## LFM3-1.7B
 

@@ -20,8 +20,15 @@ const LMTool = "iron_export_lm.py"
 // qwen35 writes the device images (internal/llm/flmdec.WriteQ35Export).
 const FLMTool = "flm_prepare.py"
 
+// FLMGemma4Tool is FLMTool's of a Gemma 4 E4B for AMD FastFlowLM's Gemma 4 overlays (its finish
+// step flm gemma4: internal/llm/flmdec.WriteG4Export).
+const FLMGemma4Tool = "flm_gemma4_prepare.py"
+
+// IsFLMTool reports whether script is one that begins an export for FastFlowLM's overlays alone.
+func IsFLMTool(script string) bool { return script == FLMTool || script == FLMGemma4Tool }
+
 // AMDScript is the script of tools/amd model m's export for AMD's NPU is made with (LMTool unless
-// its recipe names FLMTool).
+// its recipe names an FLM tool).
 func AMDScript(m Model) string {
 	if m.AMDScript != "" {
 		return m.AMDScript
@@ -117,11 +124,11 @@ func applyRecipe(f *recipe.File, m *Model, by string) error {
 			m.Targets[t] = r.Version
 		}
 	}
-	if r.Script != LMTool && r.Script != FLMTool {
+	if r.Script != LMTool && !IsFLMTool(r.Script) {
 		return nil
 	}
-	if r.Script == FLMTool {
-		m.AMDScript = FLMTool
+	if IsFLMTool(r.Script) {
+		m.AMDScript = r.Script
 	}
 	if m.AMDExport, err = lmArgs(r.Args); err != nil {
 		return fmt.Errorf("model %s: model-recipes.yaml models.%s.amd: %w", m.Name, by, err)

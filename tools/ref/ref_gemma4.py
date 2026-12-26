@@ -36,6 +36,8 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--seq", type=int, default=32)
     ap.add_argument("--text", default=TEXT)
+    ap.add_argument("--q41", action="store_true", help="the decoder layers' projections and the head as AMD FastFlowLM's Q4_1 "
+                    "rebuilds them (internal/llm/flmdec packQ41: each row's 32 columns min/max, bf16 step and minimum)")
     a = ap.parse_args()
     prefix = a.out.removesuffix(".npz")
 
@@ -79,6 +81,33 @@ def main():
     print(f"loaded {len(loaded)} tensors in {time.time() - t0:.1f}s; skipped {len(skipped)} (the shared layers' k_proj, v_proj, k_norm)", flush=True)
     model.tie_weights()
     assert model.lm_head.weight.data_ptr() == model.model.embed_tokens.weight.data_ptr()
+
+    if a.q41:
+        def q41(w):
+            w = w.to(torch.bfloat16).to(torch.float32)
+            g = w.reshape(w.shape[0], -1, 32)
+            lo, hi = g.min(-1, keepdim=True).values, g.max(-1, keepdim=True).values
+            d = ((hi - lo) / 15).to(torch.bfloat16).to(torch.float32)
+            m = lo.to(torch.bfloat16).to(torch.float32)
+            inv = torch.where(d > 0, 1 / d, torch.zeros_like(d))
+            q = torch.round((g - m) * inv).clamp(0, 15)
+            r = torch.addcmul(m, q, d)
+            # q41_bf16_floor: toward -infinity
+            u = r.view(torch.int32)
+            low = (u & 0xFFFF) != 0
+            u = torch.where(low & (u < 0), u + 0x10000, u)
+            u = torch.where(low, u & ~0xFFFF, u)
+            return u.view(torch.float32).reshape(w.shape)
+
+        with torch.no_grad():
+            for layer in decoder_layers(model, cfg.num_hidden_layers):
+                for name in ("self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.o_proj",
+                             "mlp.gate_proj", "mlp.up_proj", "mlp.down_proj"):
+                    mod = layer.get_submodule(name) if hasattr(layer.get_submodule(name.split(".")[0]), name.split(".")[1]) else None
+                    if mod is not None:  # the shared layers have no k_proj, v_proj
+                        mod.weight.copy_(q41(mod.weight))
+            model.lm_head.weight = torch.nn.Parameter(q41(model.model.embed_tokens.weight))
+        print("q4_1 projections and head", flush=True)
 
     class Rows(torch.nn.Module):
         """The per-layer embeddings (Gemma4TextScaledWordEmbedding) read from the checkpoint."""

@@ -73,9 +73,13 @@ func isExport(dir string) bool {
 	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil {
 		return true
 	}
-	// a dense Qwen3.5's export for AMD FastFlowLM's overlays, its images written (flmdec)
-	e, ok, err := flmdec.ReadF35Export(dir)
-	return err == nil && ok && e.Version == flmdec.F35ExportVersion
+	// a dense Qwen3.5's or a Gemma 4 E4B's export for AMD FastFlowLM's overlays, its images
+	// written (flmdec)
+	if e, ok, err := flmdec.ReadF35Export(dir); err == nil && ok {
+		return e.Version == flmdec.F35ExportVersion
+	}
+	e, ok, err := flmdec.ReadG4Export(dir)
+	return err == nil && ok && e.Version == flmdec.G4ExportVersion
 }
 
 // FindAMDExport is the export of model m here: the one models.yaml pins for it (AMDRunName),

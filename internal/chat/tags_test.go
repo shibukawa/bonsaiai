@@ -28,9 +28,9 @@ func TestPick(t *testing.T) {
 		{"chat", 16, "gemma-4-E2B-it"},
 		{"chat", 24, "gemma-4-E2B-it"},
 		{"chat", 128, "gemma-4-E2B-it"},
-		{"chat", 4, "LFM3-1.7B"}, // none fits: the smallest
-		{"gemma4", 16, "gemma-4-E2B-it"},
-		{"gemma4", 24, "gemma-4-E2B-it"},
+		{"chat", 4, "LFM3-1.7B"},         // none fits: the smallest
+		{"gemma4", 16, "gemma-4-E2B-it"}, // MODEL.md: E4B from 24 GB
+		{"gemma4", 24, "gemma-4-E4B-it"},
 		{"audio", 8, "LFM3-Audio-2B"},
 		{"audio", 16, "LFM3-Omni-2B"},
 		{"embed", 16, "plamo-embedding-1b"},

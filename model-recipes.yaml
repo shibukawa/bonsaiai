@@ -720,6 +720,43 @@ models:
       extra: *lm-extra
     intel:
       convert: {format: int8}
+  gemma-4-E4B-it:
+    apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut6, quant: kmeans-minmax}
+      # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
+      # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
+      # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/gemma4]
+      prebuild:
+        # as E2B's (Apple's Gemma 4 export: no ahead-of-time compile with coreai-build 27.2)
+        - programs: ["*"]
+          do: device
+          why: "Apple's Gemma 4 export: no ahead-of-time compile with coreai-build 27.2 (known issue); M1: model.part3 q128-kv failed to finish every time (Invalid root symbol), the finishing service crashed once, prebuilt load 2:13 against 1:09 on the device"
+          checked: 2026-11-27
+    amd:
+      # 1: the first on FastFlowLM's overlays (2026-12-26)
+      version: 1
+      # Not IRON: AMD FastFlowLM's purpose-built Gemma 4 E4B overlays (internal/llm/flmdec's G4; built
+      # from FastFlowLM's MIT developer kit at c8106a2, internal/llm/flmdec/overlay): the decode
+      # layer and the LM head, the prompt's 8-column Q4_1 GEMM and standalone attentions, and its
+      # fused prefill for the per-layer inputs' bf16 matrices. flm_gemma4_prepare.py copies the
+      # release's config and tokenizer and writes flm.json; the finish step flm gemma4 writes the
+      # device images: each layer's projections in q4nx's Q4_1 (the step's least-squares fit, which
+      # puts the QAT release's q4_0 grid back) in the decode layer's read order (the prompt's GEMM
+      # reads them in place), the per-layer inputs' matrices in bf16, the head, and the host's
+      # tensors (the per-layer embedding table in int8 with an fp16 scale a layer's 256 of a row). Ryzen AI 9 365 (2026-12-26): a decode step 72 ms (13.9 tokens/s in chat, 12.7
+      # after 1649 tokens), a prompt of 1649 tokens 2.3 s (the per-layer inputs' matrices in Q4_1
+      # for the prompts, bf16 for the decode steps), 4.14 GB on the NPU (the sliding layers' keys and
+      # values in buffers of 8448 positions, compacted as the sequence goes on); KL against HF (the QAT release in
+      # bf16) 0.05 over 20 tokens, 0.18 over 700 (docs/model-estimation.md)
+      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}, {flm: gemma4}]
+      script: flm_gemma4_prepare.py
+      args: [gemma4, "{in}", "{out}", --rows, "2048", --context, "32768"]
+    intel:
+      convert: {format: int8}
   gpt-oss-20b:
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)

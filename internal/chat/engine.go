@@ -190,8 +190,8 @@ type Engine struct {
 	kinds   []tokenKind    // Tok's tokens, for repeats; set by the first generation
 
 	ir *iron.Model // the model of an IRON export (Config.IRON); nil for none
-	// flm is a dense Qwen3.5's export for AMD FastFlowLM's overlays (Config.IRON holding
-	// flmdec.Q35File, loadFLM35); nil for none
+	// flm is a dense Qwen3.5's or a Gemma 4 E4B's export for AMD FastFlowLM's overlays
+	// (Config.IRON holding flmdec.F35File, loadFLM35, loadFLMG4); nil for none
 	flm *flmModel
 	// hx is a model on ggml's graphs (Config.GGML, loadGGML); nil for none
 	hx *ggmlModel
@@ -347,6 +347,11 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 			return nil, err
 		} else if ok {
 			return loadFLM35(ctx, c, ex)
+		}
+		if ex, ok, err := flmdec.ReadG4Export(c.IRON); err != nil {
+			return nil, err
+		} else if ok {
+			return loadFLMG4(ctx, c, ex)
 		}
 		return loadIRON(ctx, c)
 	}
