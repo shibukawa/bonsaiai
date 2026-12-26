@@ -180,3 +180,15 @@ func TestCutsInARow(t *testing.T) {
 		t.Errorf("three in a row: %v", err)
 	}
 }
+
+// The end of a summary is no next step.
+func TestAnnouncesNotSummary(t *testing.T) {
+	for _, answer := range []string{
+		"I have created `hello.go`.\n\nThen, I ran it using `go run hello.go`, and it successfully printed \"hello\".",
+		"The fix is in place. Run `go test ./...` to see it pass.",
+	} {
+		if announces(answer) {
+			t.Errorf("announces(%q)", answer)
+		}
+	}
+}

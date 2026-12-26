@@ -109,7 +109,8 @@ const afterAnnounce = "You said what you would do next but called no tool, so no
 
 // announceRe matches a sentence that says what the model does next: Let me read it, I'll add
 // the route, Open internal/api/items.go, We need to implement the filter.
-var announceRe = regexp.MustCompile(`(?i)^(let'?s|let me|i'?ll|i will|i am going to|i'?m going to|i need to|we need to|we'?ll|we will|we must|next,? |now,? (i|we|let)|first,? |then,? |open|read|create|write|implement|add|update|modify|edit|fix|run|check|start)\b`)
+// Not "Then, I ran it", the end of a summary (Gemma 4 E4B), nor "Run go test to see it".
+var announceRe = regexp.MustCompile(`(?i)^(let'?s|let me|i'?ll|i will|i am going to|i'?m going to|i need to|we need to|we'?ll|we will|we must|now,? (i'?ll|i will|let'?s|let me|we'?ll)|open|read|create|write|implement|add|update|modify|edit)\b`)
 
 // sentenceEndRe matches the end of a sentence within a line.
 var sentenceEndRe = regexp.MustCompile(`[.!?]\s+`)
