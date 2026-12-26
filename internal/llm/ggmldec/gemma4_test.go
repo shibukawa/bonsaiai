@@ -76,8 +76,23 @@ func TestGemma4Quality(t *testing.T) {
 	quality(t, "GEMMA4", m, ref, prompt, openGemma4)
 }
 
+// TestGemma4Speed: GEMMA4_CTX a cache larger than the prompt and answer (a chat's 32768).
 func TestGemma4Speed(t *testing.T) {
 	p, gen := envInt("GEMMA4_PROMPT", 2048), envInt("GEMMA4_GEN", 128)
-	m, _ := gemma4(t, "", p+gen+8)
+	m, _ := gemma4(t, "", max(p+gen+8, envInt("GEMMA4_CTX", 0)))
 	speed(t, m, p, gen, envInt("GEMMA4_REPS", 3))
+}
+
+// TestGemma4Reserve: a prompt deep into a chat's cache fits the buffers the warm-up reserved
+// (decoder.reserve): each growth of them cost about 2.5 s on the HTP.
+func TestGemma4Reserve(t *testing.T) {
+	m, _ := gemma4(t, "", 8192)
+	g := m.(*Gemma4)
+	before := g.sched.BufferSize(g.be)
+	if _, err := g.Forward(make([]int32, 7000), false); err != nil {
+		t.Fatal(err)
+	}
+	if after := g.sched.BufferSize(g.be); after != before {
+		t.Errorf("the HTP's buffer grew from %d to %d bytes", before, after)
+	}
 }

@@ -155,9 +155,16 @@ func (m *decoder) start(arch archGraph) error {
 	return nil
 }
 
-// warmUp reads one micro-batch and one token and forgets them (Q35.warmUp).
+// warmUp reads one micro-batch and one token and forgets them (Q35.warmUp), the scheduler's
+// buffers sized first for the largest graph (Qwen4.warmUp): a micro-batch at the cache's end.
+// Without it each graph past the buffers grew them, about 2.5 s on the HTP (Gemma 4 E4B: a
+// micro-batch of 1024 rows 0.25 s, 2.5 s each time a prompt reached further into the cache than
+// before, a prompt of 3304 tokens 3.4 to 8 s in a chat against 0.9 s).
 func (m *decoder) warmUp() error {
 	n := min(UBatch, m.ctx-1)
+	if err := m.reserve(n); err != nil {
+		return err
+	}
 	if _, err := m.Forward(make([]int32, n), false); err != nil {
 		return err
 	}
@@ -166,6 +173,19 @@ func (m *decoder) warmUp() error {
 	}
 	m.Reset()
 	return nil
+}
+
+// reserve sizes the scheduler's buffers for a call of n rows that reads the whole cache.
+func (m *decoder) reserve(n int) error {
+	c, err := m.l.NewCtx(16384, graphNodes)
+	if err != nil {
+		return err
+	}
+	defer c.Free()
+	g := c.Graph(graphNodes)
+	b := &dBuilder{m: m, c: c, g: g, n: n, kv: m.ctx, swaLen: m.swaRows(n, m.ctx)}
+	c.Expand(g, c.Output(m.arch.build(b, false)))
+	return m.sched.Reserve(g)
 }
 
 func (m *decoder) makeState() error {
