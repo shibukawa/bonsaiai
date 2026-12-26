@@ -255,7 +255,8 @@ var (
 // (text.ErrState).
 const maxLost = 2
 
-// maxCuts is how many calls of a task cut at the answer limit are sent back to be written in parts.
+// maxCuts is how many calls cut at the answer limit in a row (no file written between them) are
+// sent back to be written in parts.
 const maxCuts = 2
 
 // afterCut asks for the next step when the model answered without a call right after its
@@ -475,6 +476,7 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 	sentBack := false  // an answer while the check failed has been sent back
 	checked := false   // the check has run in this task
 	nudged := false    // an answer right after a cut thinking has been sent back
+	announced := false // an answer that says its next step and calls nothing has been sent back
 	lost := 0          // requests asked again after the model lost its state
 	cuts := 0          // calls cut at the answer limit, sent back to be written in parts
 	for range s.cfg.Steps {
@@ -576,6 +578,17 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 				prev = ""
 				continue
 			}
+			if !announced && ctx.Err() == nil && announces(c.Text) {
+				// the answer says what it does next and calls nothing (gpt-oss-20b: "Open
+				// internal/api/items.go." and the task ended in 4 rounds): sent back once
+				announced = true
+				if ev.Note != nil {
+					ev.Note("an answer that says its next step without a call; sent back")
+				}
+				s.msgs = append(s.msgs, text.Message{Role: "user", Text: afterAnnounce})
+				prev = ""
+				continue
+			}
 			if !namedSent && ctx.Err() == nil {
 				// the task's files not made (Gemma 4 E2B ended tasks in 3 requests without its
 				// test file, which no check misses): sent back once (regress.go)
@@ -649,6 +662,12 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 				}
 			}
 			s.msgs = append(s.msgs, text.Message{Role: "tool", Name: tc.Name, ToolCallID: tc.ID, Text: out})
+		}
+		if s.change {
+			// a file written: the parts come; the cuts counted are those in a row
+			// (gpt-oss-20b, sent back twice, wrote its first part, then was cut a third
+			// time and the task ended: agentbench's scrum track, 2026-12-27)
+			cuts = 0
 		}
 		if s.change && s.check != "" && ctx.Err() == nil {
 			s.msgs[len(s.msgs)-1].Text += "\n\n" + s.runCheck(ctx, ev)

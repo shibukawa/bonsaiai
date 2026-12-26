@@ -124,3 +124,59 @@ func TestCutCall(t *testing.T) {
 		t.Errorf("no call: %v", err)
 	}
 }
+
+func TestAnnounces(t *testing.T) {
+	for answer, want := range map[string]bool{
+		"We need to implement filtering by assignee and kind in the listItems handler.\n\nOpen internal/api/items.go.": true,
+		"Let me start writing the complete service.":                                 true,
+		"I'll add the route next.":                                                   true,
+		"Now I will create main.go:":                                                 true,
+		"I added the blocked field and its check. The tests pass.":                   false,
+		"Done: the ranks shift down correctly now.\n\nLet me know if you want more.": false,
+		"": false,
+	} {
+		if got := announces(answer); got != want {
+			t.Errorf("announces(%q) = %v, want %v", answer, got, want)
+		}
+	}
+}
+
+// An answer that says its next step and calls nothing is sent back once.
+func TestAnnounceSentBack(t *testing.T) {
+	dir := project(t)
+	m := &script{answers: []text.Answer{said("Open main.go."), said("Open main.go."), said("unreachable")}}
+	s, err := New(m, Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Run(context.Background(), "fix add", Events{})
+	if err != nil || got != "Open main.go." {
+		t.Fatalf("Run = %q, %v", got, err)
+	}
+	if len(m.seen) != 2 || !strings.Contains(m.seen[1][len(m.seen[1])-1].Text, "called no tool") {
+		t.Errorf("requests %d; last %+v", len(m.seen), m.seen[len(m.seen)-1][len(m.seen[len(m.seen)-1])-1])
+	}
+}
+
+// The cuts sent back are counted in a row: a file written between them starts the count again.
+func TestCutsInARow(t *testing.T) {
+	dir := project(t)
+	cut := text.Answer{Text: "Writing it.", Raw: "Writing it.<tool_call>\n<function=write>\n<parameter=path>\nbig.go\n", Finish: "length"}
+	part := func(name string) text.Answer {
+		return calls(call("write", map[string]any{"path": name, "content": "package main\n"}))
+	}
+	m := &script{answers: []text.Answer{cut, cut, part("a.go"), cut, cut, part("b.go"), cut, said("done")}}
+	s, err := New(m, Config{Dir: dir, MaxTokens: 2048})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Run(context.Background(), "write the big file", Events{}); err != nil || got != "done" {
+		t.Fatalf("Run = %q, %v", got, err)
+	}
+	// three in a row end the task
+	m = &script{answers: []text.Answer{cut, cut, cut}}
+	s, _ = New(m, Config{Dir: dir, MaxTokens: 2048})
+	if _, err := s.Run(context.Background(), "write the big file", Events{}); err != ErrCut {
+		t.Errorf("three in a row: %v", err)
+	}
+}
