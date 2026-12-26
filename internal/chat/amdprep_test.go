@@ -45,9 +45,9 @@ func TestAMDExportRecipes(t *testing.T) {
 		if len(m.AMDExport) == 0 {
 			continue
 		}
-		if AMDScript(m) == FLMTool { // FastFlowLM's overlays: MODEL is flm_prepare.py's choice
-			if m.AMDExport[0] != "qwen35" {
-				t.Errorf("%s: %s of model %q", m.Name, FLMTool, m.AMDExport[0])
+		if IsFLMTool(AMDScript(m)) { // FastFlowLM's overlays: MODEL is the script's choice
+			if want := map[string]string{FLMTool: "qwen35", FLMGemma4Tool: "gemma4"}[AMDScript(m)]; m.AMDExport[0] != want {
+				t.Errorf("%s: %s of model %q", m.Name, AMDScript(m), m.AMDExport[0])
 			}
 			if w := want[m.Name]; !strings.HasSuffix(AMDExportDir(m), m.Name+".amd-npu2"+w) {
 				t.Errorf("%s: export %s, want the suffix %s", m.Name, AMDExportDir(m), w)

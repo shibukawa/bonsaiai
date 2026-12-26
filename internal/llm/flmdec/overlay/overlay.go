@@ -56,3 +56,27 @@ var (
 	//go:embed qwen35-verify.switches
 	Qwen35VerifySwitches []byte
 )
+
+// AMD FastFlowLM's Gemma 4 E4B overlays (tools/amd/flm/build.sh gemma4: its dev kit at commit
+// c8106a2, FLM_Xclbin/Gemma4, built as they are for MODEL_TYPE GEMMA4_E4B), which
+// internal/llm/flmdec's G4 drives: the decode layer (Gemma4/decoding) and the LM head
+// (Gemma4/lm_head_npu_bin: the final norm, the head in Q4_1, the logits' softcap); and the fused
+// prefill overlay (Gemma4/fused_prefill, MODEL_TYPE gemma4: the Q4_1 or bf16 matmul, the full
+// and the sliding attention in one xclbin, E2B's and E4B's alike); and the 8-column Q4_1 prefill
+// GEMM (dequant_mm_Q4_1_bfp16, MODEL_TYPE GEMMA4_E4B: X as block float, each weight tile
+// dequantized once); the standalone prefill attentions (Gemma4/attention_DH_512_prefill and
+// attention_DH_256_prefill, GEMMA4_E4B: the whole array each).
+var (
+	//go:embed gemma4-e4b-attn512.xclbin
+	Gemma4E4BAttn512 []byte
+	//go:embed gemma4-e4b-attn256.xclbin
+	Gemma4E4BAttn256 []byte
+	//go:embed gemma4-e4b-mm.xclbin
+	Gemma4E4BMM []byte
+	//go:embed gemma4-e4b-layer.xclbin
+	Gemma4E4BLayer []byte
+	//go:embed gemma4-e4b-lmhead.xclbin
+	Gemma4E4BLMHead []byte
+	//go:embed gemma4-prefill.xclbin
+	Gemma4Prefill []byte
+)

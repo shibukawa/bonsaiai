@@ -201,8 +201,12 @@ func ReadF35Export(dir string) (e F35Export, ok bool, err error) {
 	if err := json.Unmarshal(b, &e); err != nil {
 		return e, false, fmt.Errorf("flmdec: %s: %w", F35File, err)
 	}
-	if e.Model != "qwen35" {
-		return e, false, fmt.Errorf("flmdec: %s of model %q (qwen35)", F35File, e.Model)
+	switch e.Model {
+	case "qwen35":
+	case "gemma4": // G4's (ReadG4Export)
+		return e, false, nil
+	default:
+		return e, false, fmt.Errorf("flmdec: %s of model %q (qwen35, gemma4)", F35File, e.Model)
 	}
 	return e, true, nil
 }

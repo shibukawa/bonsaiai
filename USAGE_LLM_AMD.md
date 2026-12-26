@@ -25,7 +25,13 @@ BONSAIAI_IRON_ENV=~/mlir-aie/ironenv go run ./cmd/bonsaiai-chat -m translate "æ¡
 
 ## Gemma 4 E4B
 
-Gemma 4 E4B (gemma-4-E4B-it) is exported with the same `gemma4` (context 4096, chunks of 1024; the export is 15 GB). Decode runs at 3.6 tokens a second (about 60 % of E2B), and it reads 1024 tokens from position 3072 in 8.2 seconds.
+Gemma 4 E4B (gemma-4-E4B-it) runs on AMD FastFlowLM's purpose-built Gemma 4 overlays, not IRON (`internal/llm/flmdec` G4; [docs/design/amd-flm.md](docs/design/amd-flm.md)). Its recipe (`tools/amd/flm_gemma4_prepare.py`, then the finish step `flm: gemma4`) writes the device images in Go from Google's quantization-aware release (`google/gemma-4-E4B-it-qat-q4_0-unquantized`), whose weights FLM's Q4_1 holds almost exactly (KL against the release 0.05, against 0.74 for the plain release in Q4_1). No IRON environment is needed to make it. On a Ryzen AI 9 365 with a context of 32768: 13.6â€“13.9 tokens a second (12.7 after a prompt of 1649 tokens; IRON's export 7.0), the prompt of 1649 tokens in 2.6 s (IRON's 2.2 s), about 1.15 J a token, 5.3 GB on the NPU and 0.8 GB in the process. The download is 7.4 GB (10.3 GB on the disk).
+
+```bash
+python tools/amd/flm_gemma4_prepare.py gemma4 ~/models/gemma-4-E4B-it-qat-q4_0-unquantized ~/models/gemma-4-E4B-it.amd-npu2 --rows 2048 --context 32768
+go run ./tools/amd/flmdec g4export ~/models/gemma-4-E4B-it.amd-npu2 ~/models/gemma-4-E4B-it-qat-q4_0-unquantized
+go run ./cmd/bonsaiai-chat -m ~/models/gemma-4-E4B-it.amd-npu2
+```
 
 ## LFM3-1.7B
 

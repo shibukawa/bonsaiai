@@ -30,6 +30,12 @@ func Run(dir string, steps []recipe.Step, source ...string) error {
 			if len(source) == 0 || source[0] == "" {
 				return fmt.Errorf("finish: flm: no checkpoint the export was made from")
 			}
+			if s.FLM == "gemma4" {
+				if err := flmdec.WriteG4Export(dir, source[0]); err != nil {
+					return fmt.Errorf("finish: flm: %w", err)
+				}
+				continue
+			}
 			if s.FLM == "qwen35" {
 				drafter, repo := "", ""
 				if len(source) >= 3 {

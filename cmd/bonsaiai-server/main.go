@@ -146,8 +146,12 @@ func export(cat *ai.Catalog, name string) (ai.Definition, error) {
 		dir = filepath.Join(home, dir[1:])
 	}
 	dir, _ = filepath.Abs(dir)
-	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
-		return ai.Definition{}, fmt.Errorf("%s is not an export of tools/amd/iron_export_lm.py (no manifest.json)", name)
+	_, err := os.Stat(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		_, err = os.Stat(filepath.Join(dir, "flm.json")) // an export for FastFlowLM's overlays (flmdec.F35File)
+	}
+	if err != nil {
+		return ai.Definition{}, fmt.Errorf("%s is not an export of tools/amd/iron_export_lm.py or for FastFlowLM's overlays (no manifest.json or flm.json)", name)
 	}
 	like := "LFM3-1.7B"
 	if b, _, ok := strings.Cut(filepath.Base(dir), ".amd-npu"); ok {

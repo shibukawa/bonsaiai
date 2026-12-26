@@ -398,8 +398,12 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	m, ps, set := e.Model, e.Model.Programs, e.Model.Settings
 	f.Set("tokenizer", ps["tokenizer"]...)
 	if dir := first(ps["iron"]); dir != "" {
-		if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
-			return f, fmt.Errorf("%s is not an export of tools/amd/iron_export_lm.py (no manifest.json)", dir)
+		_, err := os.Stat(filepath.Join(dir, "manifest.json"))
+		if err != nil {
+			_, err = os.Stat(filepath.Join(dir, "flm.json")) // an export for FastFlowLM's overlays (flmdec.F35File)
+		}
+		if err != nil {
+			return f, fmt.Errorf("%s is not an export of tools/amd/iron_export_lm.py or for FastFlowLM's overlays (no manifest.json or flm.json)", dir)
 		}
 		f.Set("iron", dir)
 		return f, nil

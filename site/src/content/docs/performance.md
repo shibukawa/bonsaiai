@@ -55,6 +55,17 @@ How to read each model's table:
 - Measured on the M3 by the test tools, greedy and without thinking, the mean over Japanese, English and code is 53 (35 without the drafter).
 - Gemma 4 E2B, PLaMo-Embedding-1B and PLaMo 3 Translate 2B together take 6.3–6.7 GB on a 16 GB machine.
 
+### Gemma 4 E4B
+
+| | M1 | M2 | M3 | Ryzen AI 9 365 | Snapdragon X2 Plus |
+|---|---|---|---|---|---|
+| Decode (tokens/s) | | | | 13.6–13.9 | |
+| Prefill (tokens/s) | | | | about 620 (1649 tokens, 2.6–2.7 s) | |
+| Memory | | | | 6.0 GB | |
+| Power | | | | about 1.15 J a token | |
+
+- Ryzen AI 9 365 (2026-12-26): Google's quantization-aware release on AMD FastFlowLM's Gemma 4 overlays, a context of 32768. IRON's export (until 2026-12-25) gave 7.0 tokens/s and read the same prompt in 2.2 s.
+
 ### PLaMo 3 Translate
 
 | | M1 | M2 | M3 | Ryzen AI 9 365 | Snapdragon X2 Plus |

@@ -9,6 +9,8 @@
 // sequences the host builds, not ones aiecc wrote.
 package npuseq
 
+import "fmt"
+
 // The transaction opcodes (aie-rt's XAie_TxnOpcode).
 const (
 	opWrite      = 0
@@ -42,7 +44,13 @@ const (
 type Seq struct {
 	words []uint32 // the commands, without the header
 	n     int      // commands
+	err   error    // the first BD whose fields overflow (Err)
 }
+
+// Err is the first BD written whose sizes or strides do not fit its fields (sizes of dimensions 0
+// and 1 at most 1023 words, strides at most 2^20 words, repeats at most 64): the device reads such
+// a BD's bits as other fields, and a wrong transfer can hang the NPU.
+func (s *Seq) Err() error { return s.err }
 
 func (s *Seq) add(w ...uint32) {
 	s.words = append(s.words, w...)
@@ -86,6 +94,16 @@ type BD struct {
 
 // WriteBD writes BD id of shim tile t.
 func (s *Seq) WriteBD(t Tile, id uint32, b BD) {
+	if s.err == nil {
+		switch {
+		case b.D0Size > 1023 || b.D1Size > 1023:
+			s.err = fmt.Errorf("npuseq: BD %d of tile %v: sizes %d, %d words (at most 1023)", id, t, b.D0Size, b.D1Size)
+		case max(b.D0Stride, b.D1Stride, b.D2Stride, b.IterStride) > 1<<20:
+			s.err = fmt.Errorf("npuseq: BD %d of tile %v: strides %d, %d, %d, %d words (at most 2^20)", id, t, b.D0Stride, b.D1Stride, b.D2Stride, b.IterStride)
+		case b.IterSize > 64:
+			s.err = fmt.Errorf("npuseq: BD %d of tile %v: %d repeats (at most 64)", id, t, b.IterSize)
+		}
+	}
 	pe := uint32(0)
 	if b.PacketEnable {
 		pe = 1
@@ -214,4 +232,4 @@ func (s *Seq) Raw(words []uint32, n int) {
 }
 
 // Reset empties the sequence.
-func (s *Seq) Reset() { s.words, s.n = s.words[:0], 0 }
+func (s *Seq) Reset() { s.words, s.n, s.err = s.words[:0], 0, nil }
