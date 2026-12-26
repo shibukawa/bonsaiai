@@ -104,7 +104,9 @@
 #   chips         how the model runs on the Macs that take a chip's Core AI exports, over the variant
 #                 of the machine's memory: M1, and M2 for it and the later chips (chips: {M1:
 #                 {format: lut6, format_for: [mlp.gate_proj=lut4], prefill: "off"}}), the fields of
-#                 prefill to format_for above. Its exports then are the chip's own, its multi-token
+#                 prefill to format_for above, and drafter: the drafter its programs draft with
+#                 (OWNER/NAME@COMMIT, as the recipe's apple.convert drafter, in its place; Gemma 4
+#                 E4B's MTP assistant on an M1 alone). Its exports then are the chip's own, its multi-token
 #                 prediction layer's and drafter's too (slots mtp/M1, drafter/M1): an M1, whose
 #                 Neural Engine holds 2.8 GiB at full speed, runs a 4B model in smaller programs
 #                 (docs/design/apple-neural-engine.md). A file of your own changes the chips it names
@@ -410,6 +412,18 @@ models:
         gemma-4-E4B-it.amd-npu2: v1 sha256:e1bc6ac9d438806179424d52f66afa43a7466826118487a37ffe9b2d97a58c36
     license: {id: apache-2.0, url: "https://ai.google.dev/gemma/docs/gemma_4_license", class: open}
     machine: 24
+    # M1 (16 GB, 2026-12-27): the recipe's lut6 holds 3.35 GiB on the Neural Engine, past the M1's
+    # 2.8: every other part reloaded at each call, 1.1 tokens/s. The MLP's gate and up and the
+    # output layer in lut4 hold 2.70 GiB: a step 72 ms. KL against HF (the QAT release in fp32,
+    # 256 tokens of the README / of wiki40b-ja, programs of no cache on the Neural Engine): lut8
+    # 0.10 / 0.11, lut6 0.38 / 0.56, this 0.62 / 1.04, everything in lut4 (2.26 GiB) 1.46 / 2.16 (the
+    # QAT release's q4_0 groups of 32 columns are not the tables of 16 rows; tables a row did not
+    # finish compiling in 34 min). Google's MTP assistant (fp16, as E2B's), on the M1 alone (the
+    # later chips' exports as the recipe makes them): 200 tokens greedy, Japanese 22.5, English 32.3,
+    # Go code 40.2 tokens/s (everything in lut4 without it: 15.7 / 15.6 / 18.0); a prompt of 1839 tokens in 2.1 s, 23.9
+    # tokens/s after it. The run's peak: the Neural Engine's 2.92 GB and the process's 0.41 GB
+    chips:
+      M1: {format: lut6, format_for: [mlp.gate_proj=lut4, mlp.up_proj=lut4, embed_tokens=lut4], drafter: "google/gemma-4-E4B-it-qat-q4_0-unquantized-assistant@27f8d204f09f2be353d6ff0bf0d012792b13c79f"}
     # AMD (Ryzen AI 9 365, 2026-12-26, model-recipes.yaml): AMD FastFlowLM's Gemma 4 overlays, a
     # context of 32768: 13.6-13.9 tokens/s (12.6-12.9 after a prompt of 1649 tokens, 12.1 after
     # 4096, 9.2 after 16384, 7.3 after 30000), the prompt of 1649 tokens in 2.3 s (4096 in 6.1,

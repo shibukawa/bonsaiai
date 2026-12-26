@@ -488,6 +488,10 @@ type Run struct {
 	// SUBSTRING=FORMAT rules as --format-for takes them (Setup.FormatFor, in the programs' names):
 	// FrogNano-4B's mlp.gate_proj=lut4 on an M1, whose Neural Engine holds less (Chips).
 	FormatFor string
+	// Drafter is the drafter its Core AI programs draft with, OWNER/NAME@COMMIT as the recipe's
+	// apple.convert drafter names one, in its place (Setup.Drafter): Gemma 4 E4B's MTP assistant on
+	// an M1 alone (Chips), whose recipe has none for the later chips.
+	Drafter string
 }
 
 // over is r with the fields o gives.
@@ -495,7 +499,7 @@ func (r Run) Over(o Run) Run {
 	return Run{Prefill: cmp.Or(o.Prefill, r.Prefill), Format: cmp.Or(o.Format, r.Format),
 		Context: cmp.Or(o.Context, r.Context), Paged: cmp.Or(o.Paged, r.Paged), Tier: cmp.Or(o.Tier, r.Tier),
 		Codes: cmp.Or(o.Codes, r.Codes), Experts: cmp.Or(o.Experts, r.Experts), KV: cmp.Or(o.KV, r.KV),
-		FormatFor: cmp.Or(o.FormatFor, r.FormatFor)}
+		FormatFor: cmp.Or(o.FormatFor, r.FormatFor), Drafter: cmp.Or(o.Drafter, r.Drafter)}
 }
 
 // zero reports whether r gives nothing.
