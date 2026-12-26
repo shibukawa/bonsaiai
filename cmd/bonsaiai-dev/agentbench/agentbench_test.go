@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -117,7 +118,7 @@ func TestProblems(t *testing.T) {
 		}
 	}
 	for _, tr := range Tracks {
-		for _, tier := range Tiers {
+		for _, tier := range tr.Tiers {
 			k := tr.Lang + "/" + tier
 			if n[k] == 0 {
 				t.Errorf("no %s problems", k)
@@ -236,7 +237,7 @@ func TestRun(t *testing.T) {
 	if err := (&RescoreCmd{dirs: c.dirs, In: out, Work: c.Work}).Run(); err != nil {
 		t.Fatal(err)
 	}
-	if rs, err := readResults(out); err != nil || len(rs) != 2 || !rs[0].Passed || !rs[0].Claimed || rs[0].Rounds != 2 || rs[0].WallMS != r.WallMS || rs[1] != gone {
+	if rs, err := readResults(out); err != nil || len(rs) != 2 || !rs[0].Passed || !rs[0].Claimed || rs[0].Rounds != 2 || rs[0].WallMS != r.WallMS || !reflect.DeepEqual(rs[1], gone) {
 		t.Errorf("rescore: %+v, %v", rs, err)
 	}
 	r = run("cheat")

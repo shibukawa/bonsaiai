@@ -1,0 +1,63 @@
+package scrum
+
+import "slices"
+
+// backlog is the items and their order. Its methods are called with the service's lock held.
+type backlog struct {
+	items  map[int]*Item
+	order  []int // ids, rank 1 first
+	nextID int
+}
+
+func newBacklog() *backlog {
+	return &backlog{items: map[int]*Item{}, nextID: 1}
+}
+
+func (b *backlog) get(id int) (*Item, error) {
+	it, ok := b.items[id]
+	if !ok {
+		return nil, notFound("no such item")
+	}
+	return it, nil
+}
+
+// renumber sets the ranks from the order.
+func (b *backlog) renumber() {
+	for i, id := range b.order {
+		b.items[id].Rank = i + 1
+	}
+}
+
+func (b *backlog) add(it *Item) {
+	it.ID = b.nextID
+	b.nextID++
+	b.items[it.ID] = it
+	b.order = append(b.order, it.ID)
+	b.renumber()
+}
+
+func (b *backlog) remove(id int) {
+	delete(b.items, id)
+	b.order = slices.DeleteFunc(b.order, func(x int) bool { return x == id })
+	b.renumber()
+}
+
+// move puts the item id at rank (1-based).
+func (b *backlog) move(id, rank int) error {
+	if rank < 1 || rank > len(b.order) {
+		return invalid("rank must be between 1 and the number of items")
+	}
+	b.order = slices.DeleteFunc(b.order, func(x int) bool { return x == id })
+	b.order = slices.Insert(b.order, rank-1, id)
+	b.renumber()
+	return nil
+}
+
+// list is the items in rank order.
+func (b *backlog) list() []Item {
+	out := []Item{}
+	for _, id := range b.order {
+		out = append(out, *b.items[id])
+	}
+	return out
+}

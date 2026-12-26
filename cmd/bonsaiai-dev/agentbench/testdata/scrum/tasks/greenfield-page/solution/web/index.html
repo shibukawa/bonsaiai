@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Backlog</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <h1>Product backlog</h1>
+  <form id="new-item">
+    <input name="title" placeholder="Title" required>
+    <select name="kind">
+      <option value="story">story</option>
+      <option value="bug">bug</option>
+      <option value="chore">chore</option>
+    </select>
+    <input name="points" type="number" min="0" placeholder="Points">
+    <button type="submit">Add</button>
+  </form>
+  <p id="error"></p>
+  <ol id="backlog"></ol>
+  <script src="/app.js"></script>
+</body>
+</html>

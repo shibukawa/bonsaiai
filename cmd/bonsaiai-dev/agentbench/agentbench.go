@@ -17,6 +17,11 @@
 //     removed is run again.
 //   - An answer that says the work is done while the tests fail is counted (false claims).
 //
+// The scrum track (scrum.go, docs/design/agentbench-scrum.md) is agentbench's own: a web
+// service of about 7,000 lines, which the agent builds from a specification (greenfield), adds
+// a feature to or fixes a bug of, scored by hidden tests. It measures what one file cannot: how
+// the agent finds its way in a project it cannot read whole.
+//
 // Beside pass and fail a result holds what tells a small context from a large one: the tokens
 // the conversation reached, the old tool results folded to fit, and whether the answer was cut.
 //
@@ -30,7 +35,7 @@ package agentbench
 
 // Cmd is bonsaiai-dev agentbench.
 type Cmd struct {
-	Fetch   FetchCmd   `cmd:"" help:"Clone the tracks of Exercism the problems are from, at their pinned commits, into --bench."`
+	Fetch   FetchCmd   `cmd:"" help:"Clone the tracks of Exercism the problems are from, at their pinned commits, into --bench (the scrum track needs none: it is in agentbench)."`
 	List    ListCmd    `cmd:"" help:"List the problems: their language, tier (easy, polyglot), difficulty and split."`
 	Verify  VerifyCmd  `cmd:"" help:"Check the problems on this machine without a model: each exercise's tests must fail on its stub and pass on its example solution."`
 	Run     RunCmd     `cmd:"" help:"Run the agent on the problems of a split with a model and a config, score each, and add the results to --out (problems that have one are skipped)."`

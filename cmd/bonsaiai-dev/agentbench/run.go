@@ -18,10 +18,14 @@ import (
 )
 
 // Configs are the ways the agent is run: plain (its four tools, and --no-check, without which
-// it finds a check for the directory), check (--check with the track's test command) and tool
-// (the tool check among its tools, for the model to register the command itself). Every config
-// has the test command in AGENTS.md.
-var Configs = []string{"plain", "check", "tool"}
+// it finds a check for the directory), check (--check with the track's test command), tool
+// (the tool check among its tools, for the model to register the command itself), explore
+// (check, and the tool explore of ai/codegraph) and map (explore, and the code's map in the
+// system prompt). Every config has the test command in AGENTS.md.
+var Configs = []string{"plain", "check", "tool", "explore", "map"}
+
+// mapChars is the size of the code's map of the config map (--code-map).
+const mapChars = 2000
 
 // RunCmd is bonsaiai-dev agentbench run.
 type RunCmd struct {
@@ -30,7 +34,7 @@ type RunCmd struct {
 	Work    string   `default:"agentbench/work" type:"path" placeholder:"DIR" help:"Where each exercise's files are kept: DIR/CONFIG/MODEL/LANG/NAME with the agent's copy (repo), what it printed (agent.log), its requests (dump) and the copy that was scored (score)."`
 	Agent   string   `default:"bonsaiai-agent" placeholder:"COMMAND" help:"The bonsaiai-agent to run (one built from the checkout being measured)."`
 	Model   string   `short:"m" required:"" placeholder:"NAME" help:"The chat model, as bonsaiai-agent -m takes it."`
-	Config  string   `default:"check" enum:"plain,check,tool" help:"How the agent is run: plain (read, edit, write, bash), check (--check with the test command), tool (the tool check among the tools)."`
+	Config  string   `default:"check" enum:"plain,check,tool,explore,map" help:"How the agent is run: plain (read, edit, write, bash), check (--check with the test command), tool (the tool check among the tools), explore (check and the tool explore: a name's source, uses and tests from a map of the code), map (explore and that map in the system prompt)."`
 	Split   string   `default:"dev" enum:"dev,heldout,all" help:"The problems to run: dev (a third, to tune on), heldout (the others: only once the dev numbers are final), all."`
 	Only    []string `placeholder:"ID|LANG|TIER" help:"Only these problems: IDs (go/two-fer), languages (go) or tiers (easy, polyglot)."`
 	Limit   int      `placeholder:"N" help:"At most this many problems."`
@@ -136,6 +140,10 @@ func (c *RunCmd) one(ctx context.Context, p Problem, r *Result) error {
 		args = append(args, "--check", t.Check)
 	case "tool":
 		args = append(args, "--no-check", "--tools", "read,edit,write,bash,check")
+	case "explore":
+		args = append(args, "--check", t.Check, "--tools", "read,edit,write,bash,explore")
+	case "map":
+		args = append(args, "--check", t.Check, "--tools", "read,edit,write,bash,explore", fmt.Sprintf("--code-map=%d", mapChars))
 	default:
 		args = append(args, "--no-check") // the agent finds a check for the directory otherwise
 	}
@@ -200,6 +208,7 @@ func collect(ctx context.Context, ex Exercise, t Track, base string, r *Result) 
 		return err
 	}
 	r.Passed, r.TestExit, r.TestTimedOut, r.TestTail = s.Passed, s.Exit, s.TimedOut, s.Tail
+	r.TestsPassed, r.TestsTotal = s.TestsPassed, s.TestsTotal
 	return nil
 }
 
@@ -229,8 +238,11 @@ func ended(exit int, timedOut bool, log string) string {
 
 // dump is a request as bonsaiai-agent --dump writes it.
 type dump struct {
-	Messages  []struct{ Role, Text string } `json:"messages"`
-	Generated string                        `json:"generated"`
+	Messages []struct {
+		Role, Text string
+		ToolCalls  []struct{ Name, Arguments string }
+	} `json:"messages"`
+	Generated string `json:"generated"`
 	Stats     struct {
 		Prompt, Generated int
 		ThinkCut          bool
@@ -242,7 +254,12 @@ type dump struct {
 func readDumps(dir string, r *Result) {
 	names, _ := filepath.Glob(filepath.Join(dir, "agent-*.json"))
 	sort.Strings(names)
-	r.Rounds, r.TokensMax, r.Generated, r.ThinkCuts, r.Folds = 0, 0, 0, 0, 0
+	r.Rounds, r.TokensMax, r.Generated, r.ThinkCuts, r.Folds, r.PromptTokens = 0, 0, 0, 0, 0, 0
+	r.ToolCalls = nil
+	// the calls of the task: each request ends with the answer of the round before it and its
+	// calls' results, so its last answer is counted (IDs start again each round: call_0); a
+	// request that repeats it (the notes of a compaction) is not counted twice
+	var prev string
 	var last dump
 	for _, name := range names {
 		b, err := os.ReadFile(name)
@@ -251,6 +268,29 @@ func readDumps(dir string, r *Result) {
 			continue
 		}
 		r.Rounds++
+		r.PromptTokens += d.Stats.Prompt
+		for i := len(d.Messages) - 1; i >= 0; i-- {
+			m := d.Messages[i]
+			if m.Role == "tool" {
+				continue
+			}
+			if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+				key := m.Text
+				for _, c := range m.ToolCalls {
+					key += "\x00" + c.Name + "\x00" + c.Arguments
+				}
+				if key != prev {
+					prev = key
+					for _, c := range m.ToolCalls {
+						if r.ToolCalls == nil {
+							r.ToolCalls = map[string]int{}
+						}
+						r.ToolCalls[c.Name]++
+					}
+				}
+			}
+			break
+		}
 		r.TokensMax = max(r.TokensMax, d.Stats.Prompt+d.Stats.Generated)
 		r.Generated += d.Stats.Generated
 		if d.Stats.ThinkCut {
@@ -423,6 +463,9 @@ func verify(ctx context.Context, bench, work string, p Problem) (string, error) 
 	if err != nil {
 		return err.Error(), nil
 	}
+	if ex.Scrum != nil {
+		return verifyScrum(ctx, ex, t, work)
+	}
 	if len(ex.Solution) != 1 || len(ex.Example) != 1 {
 		return fmt.Sprintf("%d solution files and %d examples; want one of each", len(ex.Solution), len(ex.Example)), nil
 	}
@@ -522,4 +565,56 @@ func (c *RescoreCmd) Run() error {
 	}
 	fmt.Printf("%d results read again, %d with another verdict or claim, %d kept as they were (no files)\n", len(rs)-kept, changed, kept)
 	return nil
+}
+
+// verifyScrum says what is wrong with a problem of the scrum track ("" when nothing is): on the
+// start the seed's own tests pass (but for greenfield, which has none) and the hidden ones do
+// not; with the solution over the start, every test passes, each hidden one among them.
+func verifyScrum(ctx context.Context, ex Exercise, t Track, work string) (string, error) {
+	start, solved := filepath.Join(work, "start"), filepath.Join(work, "solution")
+	defer os.RemoveAll(work)
+	if err := prepare(ex, t, start); err != nil {
+		return "", err
+	}
+	if ex.Tier != "greenfield" {
+		s, err := runTests(ctx, t, start)
+		if err != nil {
+			return "", err
+		}
+		if !s.Passed {
+			return "the seed's own tests fail on the start: " + lastLines(s.Tail, 3), nil
+		}
+	}
+	s, err := score(ctx, ex, t, start, filepath.Join(work, "score-start"))
+	if err != nil {
+		return "", err
+	}
+	if len(ex.Scrum.hiddenTests()) == 0 {
+		return "no hidden tests", nil
+	}
+	if s.TestsTotal == 0 {
+		return "no tests.count", nil
+	}
+	if s.Passed {
+		return "the hidden tests pass on the start", nil
+	}
+	if err := prepare(ex, t, solved); err != nil {
+		return "", err
+	}
+	if err := ex.Scrum.solve(solved); err != nil {
+		return err.Error(), nil
+	}
+	s, err = score(ctx, ex, t, solved, filepath.Join(work, "score-solution"))
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case s.TimedOut:
+		return "the tests of the solution ran out of time", nil
+	case !s.Passed:
+		return "the tests fail on the solution: " + lastLines(s.Tail, 3), nil
+	case s.TestsPassed != s.TestsTotal:
+		return fmt.Sprintf("%d hidden tests and subtests passed on the solution; tests.count says %d", s.TestsPassed, s.TestsTotal), nil
+	}
+	return "", nil
 }

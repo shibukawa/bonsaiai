@@ -23,6 +23,9 @@ func (c *FetchCmd) Run() error {
 		return errNoGit
 	}
 	for _, t := range Tracks {
+		if t.Repo == "" { // the scrum track: agentbench's own files
+			continue
+		}
 		dir := filepath.Join(c.Bench, t.Lang)
 		if head, err := git(dir, "rev-parse", "HEAD"); err == nil && head == t.Commit {
 			fmt.Printf("%s: %s at %.12s\n", t.Lang, dir, t.Commit)
