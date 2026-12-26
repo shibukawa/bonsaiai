@@ -37,6 +37,58 @@ func QuantizeQ4_0(x []float32) []byte {
 	return out
 }
 
+// QuantizeQ4_0Grid quantizes x (a multiple of 32 values) into out's Q4_0 blocks for weights
+// trained on q4_0's grid (Google's quantization-aware Gemma 4 releases): a block's values are
+// q*d, q in -8..7, its value of largest magnitude -8*d or 7*d. ggml's reference takes -8 always,
+// so a block whose largest is 7*d (about 4 in 10 of Gemma 4 E4B's) is put on another grid; each
+// block here takes the scale of the two (rounded to fp16) whose values are nearer (least squares).
+// It returns the blocks' squared error.
+func QuantizeQ4_0Grid(x []float32, out []byte) float64 {
+	var sum float64
+	var q, bq [32]int8
+	for b := 0; b < len(x)/32; b++ {
+		blk := x[b*32 : b*32+32]
+		var amax, max float32
+		for _, v := range blk {
+			if a := float32(math.Abs(float64(v))); a > amax {
+				amax, max = a, v
+			}
+		}
+		be, bd := math.Inf(1), uint16(0)
+		for _, den := range [2]float32{-8, 7} {
+			h := F32ToF16(max / den)
+			d := F16ToF32(h)
+			var id float32
+			if d != 0 {
+				id = 1 / d
+			}
+			var e float64
+			for j, v := range blk {
+				q[j] = int8(max32(-8, min(7, float32(math.RoundToEven(float64(v*id))))))
+				r := float64(float32(q[j])*d - v)
+				e += r * r
+			}
+			if e < be {
+				be, bd, bq = e, h, q
+			}
+		}
+		sum += be
+		o := out[b*BlockQ4_0:]
+		binary.LittleEndian.PutUint16(o, bd)
+		for j := range 16 {
+			o[2+j] = byte(bq[j]+8) | byte(bq[j+16]+8)<<4
+		}
+	}
+	return sum
+}
+
+func max32(a, b float32) float32 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
 // DequantizeQ4_0 is QuantizeQ4_0's inverse.
 func DequantizeQ4_0(q []byte) []float32 {
 	out := make([]float32, len(q)/BlockQ4_0*32)
