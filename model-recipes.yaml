@@ -723,13 +723,28 @@ models:
   gemma-4-E4B-it:
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut6, quant: kmeans-minmax}
+      # drafter: Google's MTP assistant for E4B's QAT release
+      # (google/gemma-4-E4B-it-qat-q4_0-unquantized-assistant, the M1's too: models.yaml chips; as
+      # E2B's: 4 layers of 256 on the model's keys and values of its layers 22 and 23, the last sliding and
+      # full ones before the shared ones, 2 kv heads here). M3 16 GB, the 6 prompts of 150 tokens
+      # (2026-12-27): 31.3 tokens/s against 16.2 without it (Japanese 24.9-25.0 against 16.0-16.2,
+      # English 22.5-31.3 against 14.8-15.9, code 38.5-45.9 against 15.3-19.0), a call of the
+      # model 65 ms, a step of the assistant 1.3 ms and its pick 0.7-1.7; the Neural Engine 3.36
+      # GiB. The assistant of the plain release (google/gemma-4-E4B-it-assistant@8d0031ea) in turn
+      # with this one in one session: 29.2 and 29.3 tokens/s (a few more drafts kept on prose, a
+      # few less on code). Fewer drafts a call are no faster: 6, 5 and 4 drafts 31.3, 32.1 and 31.7 (a run
+      # before 29.0 with 7 drafts, 31.8 with 5). lut4 not taken, though Google's release is
+      # quantization-aware (q4_0): against lut8, 81 % of the next tokens the same (lut6 95 %), a
+      # call of 8 rows 76.6 ms against lut6's 82.1 (2.17 GiB against 3.26); the attention in
+      # lut6 and the rest in lut4 83 %, 70.2 ms
+      convert: {format: lut6, quant: kmeans-minmax, drafter: "google/gemma-4-E4B-it-qat-q4_0-unquantized-assistant@27f8d204f09f2be353d6ff0bf0d012792b13c79f"}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      # 6: Google's QAT release (models.yaml from) and its MTP assistant for it (the programs' hidden-out, 2026-12-26)
+      version: 6
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/gemma4]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gemma4, "!internal/llm/gemma4/step.go", internal/chat/assist.go, internal/chat/dflashbuild.go]
       prebuild:
         # as E2B's (Apple's Gemma 4 export: no ahead-of-time compile with coreai-build 27.2)
         - programs: ["*"]

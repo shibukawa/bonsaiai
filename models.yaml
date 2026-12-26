@@ -410,16 +410,20 @@ models:
     exports:
       amd-xdna2:
         gemma-4-E4B-it.amd-npu2: v1 sha256:e1bc6ac9d438806179424d52f66afa43a7466826118487a37ffe9b2d97a58c36
+      coreai:
+        chat/M1: gemma4-r1-lut6-mlp.gate_proj.lut4-mlp.up_proj.lut4-embed_tokens.lut4-h-p8192-c131072-q8-q128-kv.coreai/v6 sha256:3b4d0505d5820e5a8755e46d20cbb7b20310c7d41adf019339c5cff84496960e
+        chat/M2: gemma4-r1-lut6-h-p8192-c131072-q8-q128-kv.coreai/v6 sha256:b2328bc6da50e14ef4e9a3ac908823a3ffa5311c0d0c744f4a51f1221a3e4bab
+        drafter: gemma4-assistant-fp16-27f8d204-c2048-k2048.coreai/v6 sha256:4d8f17ae2d735f7317ff0c0a12bf9f27c43db50d61a1029170aa5d2c7f9e24ca
+        drafter/M1: gemma4-assistant-fp16-27f8d204-c2048-k2048.coreai/v6 sha256:4d8f17ae2d735f7317ff0c0a12bf9f27c43db50d61a1029170aa5d2c7f9e24ca
     license: {id: apache-2.0, url: "https://ai.google.dev/gemma/docs/gemma_4_license", class: open}
-    machine: 24
+    machine: {amd: 24, apple: 16}
     # M1 (16 GB, 2026-12-27): the recipe's lut6 holds 3.35 GiB on the Neural Engine, past the M1's
     # 2.8: every other part reloaded at each call, 1.1 tokens/s. The MLP's gate and up and the
     # output layer in lut4 hold 2.70 GiB: a step 72 ms. KL against HF (the QAT release in fp32,
     # 256 tokens of the README / of wiki40b-ja, programs of no cache on the Neural Engine): lut8
     # 0.10 / 0.11, lut6 0.38 / 0.56, this 0.62 / 1.04, everything in lut4 (2.26 GiB) 1.46 / 2.16 (the
     # QAT release's q4_0 groups of 32 columns are not the tables of 16 rows; tables a row did not
-    # finish compiling in 34 min). Google's MTP assistant (fp16, as E2B's), on the M1 alone (the
-    # later chips' exports as the recipe makes them): 200 tokens greedy, Japanese 22.5, English 32.3,
+    # finish compiling in 34 min). Google's MTP assistant (fp16, as E2B's; the later chips' the recipe's): 200 tokens greedy, Japanese 22.5, English 32.3,
     # Go code 40.2 tokens/s (everything in lut4 without it: 15.7 / 15.6 / 18.0); a prompt of 1839 tokens in 2.1 s, 23.9
     # tokens/s after it. The run's peak: the Neural Engine's 2.92 GB and the process's 0.41 GB
     chips:
@@ -433,12 +437,17 @@ models:
     # the export packed (6.65 GB; 7.3 GB on the disk, the
     # per-layer embedding table in int8 with an fp16 scale a layer's 256 of a row: KL over 700
     # tokens 0.1842 against bf16's 0.1836)
-    # Apple (an M2, 2026-11-17, the plain release): the converted Core AI export (3.51 GB) and the
-    # tables (4.18 GB, the per-layer embeddings in int8), 7.73 GB with the tokenizer
-    memory: {amd: 5.0, apple: 4.0}
-    bytes: {amd: 6.65e9, apple: 7.69e9}
+    # Apple (an M3 16 GB, 2026-12-27, the QAT release, lut6, Google's MTP assistant as E2B's): the
+    # 6 prompts of chat's TestBlockDrafter, 150 tokens, greedy, no thinking, 31.3 tokens/s with the
+    # plain release's assistant (25.0-45.9; 16.2 without one), the QAT release's (pinned, the M1's
+    # too) 29.3 against its 29.2 in turn in another session; a code answer of 300 tokens with
+    # thinking 37.3, a Japanese one of 200 from the pinned exports 33.3; the Neural Engine 3.36 GiB, the process 0.66 GB at most. bytes: the converted Core AI
+    # export (chat/M2, 3.48 GB; the M1's 2.77), the assistant's (0.10 GB) and the tables (4.18 GB,
+    # the per-layer embeddings in int8), 7.78 GB with the tokenizer
+    memory: {amd: 5.0, apple: 4.3}
+    bytes: {amd: 6.65e9, apple: 7.78e9}
     features: [tools, thinking]
-    about: "Google's Gemma 4 E4B, instruction tuned, its quantization-aware release: larger and slower than E2B; on AMD's NPU AMD FastFlowLM's Gemma 4 overlays (Q4_1), on Apple's its text model in 6 bit tables (vision and audio not converted)"
+    about: "Google's Gemma 4 E4B, instruction tuned, its quantization-aware release: larger and slower than E2B; on AMD's NPU AMD FastFlowLM's Gemma 4 overlays (Q4_1), on Apple's its text model in 6 bit tables (vision and audio not converted) with Google's MTP assistant's drafts"
   gpt-oss-20b:
     family: gpt-oss
     tag: 20b

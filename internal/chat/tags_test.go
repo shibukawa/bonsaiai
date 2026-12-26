@@ -29,7 +29,6 @@ func TestPick(t *testing.T) {
 		{"chat", 24, "gemma-4-E2B-it"},
 		{"chat", 128, "gemma-4-E2B-it"},
 		{"chat", 4, "LFM3-1.7B"},         // none fits: the smallest
-		{"gemma4", 16, "gemma-4-E2B-it"}, // MODEL.md: E4B from 24 GB
 		{"gemma4", 24, "gemma-4-E4B-it"},
 		{"audio", 8, "LFM3-Audio-2B"},
 		{"audio", 16, "LFM3-Omni-2B"},
@@ -252,6 +251,13 @@ func TestPickOn(t *testing.T) {
 	HereVendor = func() string { return "amd" }
 	if p, _, _, err := Pick("chat", 16); err != nil || p.Name != "gemma-4-E2B-it" {
 		t.Errorf("chat on AMD 16 GB: %s (%v)", p.Name, err)
+	}
+	// Gemma 4's family: E4B from 16 GB on Apple's (Google's MTP assistant), from 24 on AMD's
+	for _, c := range []struct{ vendor, want string }{{"apple", "gemma-4-E4B-it"}, {"amd", "gemma-4-E2B-it"}} {
+		HereVendor = func() string { return c.vendor }
+		if p, _, _, err := Pick("gemma4", 16); err != nil || p.Name != c.want {
+			t.Errorf("gemma4 on %s 16 GB: %s (%v), want %s", c.vendor, p.Name, err, c.want)
+		}
 	}
 	HereVendor = func() string { return "qualcomm" }
 	if _, err := userFiles(t, `version: 1

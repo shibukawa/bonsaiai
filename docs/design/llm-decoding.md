@@ -174,6 +174,7 @@ of which a call of the model checks 7. Core AI only. A model with an MTP layer u
 | LFM3-1.7B | `LiquidAI/LFM3-1.7B-DFlash2@2e542886` (LFM Open License, Liquid AI's own DFlash2, 0.34 B, a block of 16, `internal/llm/dflash2`'s Liquid checkpoints; since 2026-12-23) | the outputs of layers 2 / 6 / 10 / 18 / 22 (from 0, the residual after the layer) | the model's embedding over `dv2` (40464 of 128000 rows) | +0.30 GiB |
 | LFM3-VL-2B | `LiquidAI/LFM3-VL-2B-DFlash2@dcde2473` (LFM Open License, LFM3-1.7B's form, 2026-12-23) | the text model's layers 2 / 6 / 10 / 18 / 22, the image's rows too | `dv2` | +0.32 GiB |
 | Gemma 4 E2B | `google/gemma-4-E2B-it-assistant@2d874ef7` (Apache-2.0, Google's MTP assistant, 12 M weights in fp16, `internal/llm/gemma4`'s Assistant, `internal/chat/assist.go`; since 2026-12-24, below) | the model's final hidden state after the norm (`hidden-out`) and its keys and values of layers 13 / 14 | its own embedding table on the host, over the tokens of its 32 best of 2048 clusters | +0.02 GiB |
+| Gemma 4 E4B | `google/gemma-4-E4B-it-qat-q4_0-unquantized-assistant@27f8d204` (Apache-2.0, for the QAT release, E2B's form with 2 kv heads; since 2026-12-27, below) | the final hidden state after the norm (`hidden-out`) and the keys and values of layers 22 / 23 | as E2B's | +0.03 GiB |
 
 Until 2026-12-24 Gemma 4 E2B drafted with rasyosef's DFlash2 (`rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2`,
 0.32 B: the states entering layers 3 / 13 / 23 / 33, the model's embedding over the whole vocabulary,
@@ -420,6 +421,34 @@ beside the program, `assistant.safetensors`, with `token_ordering`), on 4 gorout
   of 8 rows 33-36 ms. The Neural Engine holds 1.66 GiB, DFlash2's 2.10. DFlash2 still keeps more on
   code 5 (4.29 against 3.06 tokens a check). Not measured on chips other than the M3, nor with
   thinking, sampling or long prompts
+
+### Gemma 4 E4B with Google's MTP assistant (2026-12-27)
+
+`google/gemma-4-E4B-it-qat-q4_0-unquantized-assistant@27f8d204` is E2B's assistant for E4B's QAT release (2560 wide): 4
+layers of 256, 2 kv heads (E2B's 1), on the model's keys and values of layers 22 (sliding) and 23
+(full). The code is E2B's (`internal/chat/assist.go`, the recipe's `drafter`); the model is Google's
+quantization-aware release (`gemma-4-E4B-it-qat-q4_0-unquantized`) in lut6.
+
+- Measured (M3 16 GB, the 6 prompts, 150 tokens, greedy, no thinking; 7 drafts a call):
+
+  | | without the assistant | Google's assistant |
+  |---|---|---|
+  | Japanese 0 / 1 | 16.2 / 16.0 | 25.0 / 24.9 |
+  | English 2 / 3 | 15.9 / 14.8 | 31.3 / 22.5 |
+  | code 4 / 5 | 15.3 / 19.0 | 38.5 / 45.9 |
+  | mean | 16.2 | **31.3** (a run before: 29.0) |
+
+  A call of the model 65 ms (8 rows), a step of the assistant 1.3 ms of the program and 0.7-1.7 ms
+  of the host's pick; 1.6-3.4 tokens a check. The Neural Engine holds 3.36 GiB. A code answer of
+  300 tokens with thinking (bonsaiai-chat): 37.3 tokens/s
+- The measurements above are of the plain release's assistant (`google/gemma-4-E4B-it-assistant@8d0031ea`),
+  the same programs. The two in turn in one session: 29.2 (plain) and 29.3 (QAT) tokens/s, the QAT one keeping a
+  few more drafts on prose (Japanese 69 / 70 against 68 / 65, English 84 / 61 against 83 / 56) and a few less on
+  code; the QAT one taken, the M1's too (models.yaml `chips`, its programs otherwise: lut4 MLP)
+- Fewer drafts a call (programs of 7, 6 and 5 rows): 31.3, 32.1 and 31.7 tokens/s, within the runs'
+  spread; the default 8 kept
+- lut4 for the release trained for q4_0: against lut8, 81 % of the next tokens the same (lut6 95 %),
+  a call of 8 rows 76.6 ms against 82.1: not taken. Not measured on the M2, nor with long prompts
 
 ## Think budget (`chat.ThinkLimit`, `chat.Request.Think`)
 
