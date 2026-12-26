@@ -129,7 +129,7 @@ func (c G4AttnCol) kvBlocks(Lq, win int) int {
 // over the keys and values (argument 2: a position's key row of nd heads every kvRow elements,
 // its value row kvGap after it) of kv(h), within a window of win (>= le: causal only); the core
 // takes the blocks of keys from kvBegin, kvBlocks of them.
-func G4AttnSeq(q *npuseq.Seq, c G4AttnCol, lb, le, win int, heads []int, rowHeads, nd int, kv func(h int) int, kvRow, kvGap int) {
+func G4AttnSeq(q *npuseq.Seq, c G4AttnCol, lb, le, win int, heads []int, rowHeads, nd int, kv func(h int) int, kvRow, kvGap int, base ...int) {
 	IT, QT := npuseq.Tile{Col: uint32(c.Col)}, npuseq.Tile{Col: uint32(c.QCol)}
 	qb, DH := 4*c.LQ, c.DH
 	for row := 2; row < 6; row++ {
@@ -151,6 +151,9 @@ func G4AttnSeq(q *npuseq.Seq, c G4AttnCol, lb, le, win int, heads []int, rowHead
 			q.Memcpy(2, 1, npuseq.MM2S, QT, bo+1, 0, at(qo), [4]uint32{1, 1, uint32(qb), uint32(DH)},
 				[4]uint32{0, 0, uint32(DH * rowHeads), 1}, -1, 0, false, npuseq.NormalCache, 15, true)
 			ko := kv(h)*DH + kb*kvRow
+			if len(base) > 0 {
+				ko -= base[0] * kvRow
+			}
 			sz := [4]uint32{1, uint32(nb), uint32(c.LK), uint32(DH)}
 			st := [4]uint32{0, uint32(c.LK * kvRow), uint32(kvRow), 1}
 			q.Memcpy(2, 2, npuseq.MM2S, IT, bo+2, 0, at(ko), sz, st, -1, 0, false, npuseq.NormalCache, 15, true)

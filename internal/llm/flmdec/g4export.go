@@ -172,9 +172,6 @@ func WriteG4Export(dir, release string) error {
 	if err := write(g4LMFile, vp/32*(s.D/256)*g4Q41, func(b []byte) error { return g4HeadImage(ck, s, b) }); err != nil {
 		return err
 	}
-	if err := write(g4PleFile, g4PleBytes(s), func(b []byte) error { return g4PleImage(ck, s, b) }); err != nil {
-		return err
-	}
 	if err := write(g4PleQFile, g4PleQBytes(s), func(b []byte) error { return g4PleQImage(ck, s, b) }); err != nil {
 		return err
 	}
@@ -235,6 +232,9 @@ func (m *G4) State() ([]byte, error) { return nil, nil }
 func (m *G4) SetState(pos int, st []byte) error {
 	if pos > m.pos {
 		return fmt.Errorf("flmdec: G4 at %d cannot go on to %d", m.pos, pos)
+	}
+	if pos > 0 && m.slideBase > 0 && pos-m.S.Window < m.slideBase {
+		return fmt.Errorf("flmdec: G4's sliding layers hold positions from %d, not the window before %d", m.slideBase, pos)
 	}
 	m.pos = pos
 	for li, n := range m.kvSynced {

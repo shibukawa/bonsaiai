@@ -34,9 +34,9 @@ bonsaiai-chat と bonsaiai-agent は、この表から自分でモデルを選�
 <tr>
 <th>チャット、コーディング<br><sub>bonsaiai-chat、bonsaiai-agent <code>-m chat</code></sub></th>
 <td><b>LFM3-1.7B</b> (Apple 1.7 GB、AMD 2.2 GB)<br>速く、エージェント向け<br><b>Gemma 4 E2B</b> (AMD 2.4 GB、Apple 2.3 GB)<br>層ごとの埋め込みを含めて 5B の、ひと回り大きなモデル<br><b>Qwen3.5-2B</b> (<code>-m qwen3.5</code>、2.2〜2.4 GB)<br>コードも書く<br><b>Qwen3-1.7B</b> (<code>-m qwen3</code>、Apple 2.1 GB、AMD 2.5 GB)<br>プログラム 1 本で、長いプロンプトを読むのは遅い (<code>--prefill on</code> で速く、+0.3 GB)<br><b>Qwen3-0.6B</b> (<code>-m qwen3:0.6b</code>、M1 で 1.1 GB、M2 以降 1.6 GB、AMD 1.3 GB、ダウンロード 1.5 GB)<br>一番小さなダウンロード。事実に弱い</td>
-<td><b>Gemma 4 E2B</b> (AMD 2.4 GB、Apple 2.3 GB)<br>長い文脈 (131072 で +0.8 GB) も<br><b>Gemma 4 E4B</b> (AMD 6.1 GB、Apple 4.0 GB)<br>短い会話なら<br><b>Qwen3-1.7B</b> (<code>-m qwen3</code>、2.3 GB)<br>プロンプトを読むプログラムを別に持ち、読むのが 5 倍速い</td>
-<td colspan="2"><b>Gemma 4 E4B</b> (AMD 6.1 GB、Apple 4.0 GB)<br>長い文脈 (131072 で +2.1 GB) も</td>
-<td colspan="2"><b>Gemma 4 E4B</b> (AMD 6.1 GB、Apple 4.0 GB)<br><i>Apple (16 GB から) と AMD (16 GB から。48 GB 未満は専門家のビットを減らして) では名前で動く: Qwen4-35B-A3B (MoE、<code>-m Qwen4-35B-A3B</code>。Ryzen AI 9 365 で 16 GB の 2 ビットは 5.5、全部の専門家 (48 GB から) で 12.7 トークン/秒。Mac は M1 16 GB で 9.8〜10.7 トークン/秒。用途からは選ばれない)</i></td>
+<td><b>Gemma 4 E2B</b> (AMD 2.4 GB、Apple 2.3 GB)<br>長い文脈 (131072 で +0.8 GB) も<br><b>Gemma 4 E4B</b> (AMD 5.0 GB、Apple 4.0 GB)<br>短い会話なら<br><b>Qwen3-1.7B</b> (<code>-m qwen3</code>、2.3 GB)<br>プロンプトを読むプログラムを別に持ち、読むのが 5 倍速い</td>
+<td colspan="2"><b>Gemma 4 E4B</b> (AMD 5.0 GB、Apple 4.0 GB)<br>長い文脈 (131072 で +2.1 GB) も</td>
+<td colspan="2"><b>Gemma 4 E4B</b> (AMD 5.0 GB、Apple 4.0 GB)<br><i>Apple (16 GB から) と AMD (16 GB から。48 GB 未満は専門家のビットを減らして) では名前で動く: Qwen4-35B-A3B (MoE、<code>-m Qwen4-35B-A3B</code>。Ryzen AI 9 365 で 16 GB の 2 ビットは 5.5、全部の専門家 (48 GB から) で 12.7 トークン/秒。Mac は M1 16 GB で 9.8〜10.7 トークン/秒。用途からは選ばれない)</i></td>
 </tr>
 <tr>
 <th>コーディングエージェント<br><sub>bonsaiai-agent (既定、<code>-m agent</code>)</sub></th>
@@ -113,7 +113,7 @@ bonsaiai-chat と bonsaiai-agent は、この表から自分でモデルを選�
 <th>いくつも同時に<br><sub>bonsaiai-chat <code>serve -m A,B,…</code></sub></th>
 <td>LFM3-1.7B + PLaMo 3 Translate 0.8B (Apple 2.7 GB、AMD 3.2 GB)</td>
 <td>Gemma 4 E2B + PLaMo-Embedding-1B (3.5〜3.6 GB)<br>+ PLaMo 3 Translate 2B (AMD 6.3 GB、Apple 6.7 GB)</td>
-<td>Gemma 4 E4B + PLaMo-Embedding-1B + PLaMo 3 Translate 2B (AMD 9.8 GB、Apple 8.4 GB)</td>
+<td>Gemma 4 E4B + PLaMo-Embedding-1B + PLaMo 3 Translate 2B (AMD 8.7 GB、Apple 8.4 GB)</td>
 <td colspan="3">その上に Gemma 4 E2B 画像と音声つき、別のプロセスで FLUX.2 klein 4B (約 16〜17 GB)</td>
 </tr>
 </tbody>
@@ -135,7 +135,7 @@ bonsaiai-chat と bonsaiai-agent は、この表から自分でモデルを選�
 | LFM2-8B-A1B | チャット、ツール呼び出し (`-m lfm2`。Apple は M2 以降で M1 は不可。AMD) | AMD: 16 GB から 5.8 GB、それ未満は 3.2 GB (1 層 32 個の専門家のうち 16 個を NPU に。17 トークン/秒) (専門家は 4 ビット、19 トークン/秒。33 トークンのプロンプトは 0.7 秒、989 トークンは 2.0 秒)。M2 で 8.0 GB (専門家の 7.23 GiB はプロセスのメモリ。ほかのアプリケーションがメモリを取るときは `--reserve-moe-memory 8GB` で保つ)。初回の変換では 12.9 GB | 8 位置の平均で 13.5 KiB/トークン (128000 で 1.65 GiB) | 実測 (M2。速さは M3 でも) |
 | Gemma 4 E2B | チャット、コーディング | AMD 2.4 GB (2026-11-17)、Apple 2.3 GB (M1 の Core AI: Neural Engine に 1.66 GiB。プロセスの分は Core AI では測っていない) | 6 KiB/トークン (131072 で 0.75 GiB) | 実測 |
 | Gemma 4 E2B 画像と音声つき | 画像、音声 (1 回に 1 枚と 30 秒まで) | 3.4 GB (画像か音声が来るまでは 2.4 GB) | 6 KiB/トークン | 実測 |
-| Gemma 4 E4B | チャット、コーディング | AMD 6.1 GB (2026-12-26、FastFlowLM のオーバーレイ、文脈 32768)、Apple 4.0 GB | 16 KiB/トークン (131072 で 2 GiB) | 実測 |
+| Gemma 4 E4B | チャット、コーディング | AMD 5.0 GB (2026-12-26、FastFlowLM のオーバーレイ、文脈 32768)、Apple 4.0 GB | 16 KiB/トークン (131072 で 2 GiB) | 実測 |
 | LFM3-VL-2B | 画像 (512 × 512) | AMD 2.6 GB、Apple 2.7 GB (M1: 画像を読んで Neural Engine に 2.24 GiB とプロセスの 0.25 GiB。文だけなら 2.6 GB。画像の符号器は初めから載る) | 12 KiB/トークン (128000 で 1.46 GiB) | 実測 (AMD と M1) |
 | SwiftF0 | 音高 (F0) | 約 0.06 GB (M1: プロセスの footprint 58 MB。重み 14K) | なし (30 秒ずつ) | M1 で実測 |
 | Basic Pitch | 音符 (MIDI) | 約 0.07 GB (M1: プロセスの footprint 75 MB。重み 36K) | なし (2 秒の窓ずつ) | M1 で実測 |

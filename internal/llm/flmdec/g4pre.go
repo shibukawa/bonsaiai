@@ -17,14 +17,12 @@ import (
 // up to rows tokens runs each layer's projections (the layer's decode images: the same Q4_1 rows)
 // and its attention on the NPU, over the decode layers' keys and values, which the host writes
 // the pass's into; the norms, the rotation, the MLP's GELU, the per-layer input's product and the
-// residuals on the host. The per-layer inputs' three bf16 matrices run on the overlay's bf16 mode
-// (their images in pleW).
+// residuals on the host. The per-layer inputs' three matrices run from their Q4_1 image (pleQ).
 type g4Pre struct {
 	k      *bonsaiai.Kernel
 	rows   int
 	xb, yb *bonsaiai.Buffer // a matmul's input and output (bf16)
 	qb, ob *bonsaiai.Buffer // the attention's q and o (rows x heads x global head dim, bf16)
-	pleW   *bonsaiai.Buffer // bf16: the per-layer model projection, then each layer's gate (padded to 384 rows) and projection
 	instr  *bonsaiai.Buffer
 	run    *bonsaiai.Run
 	// the standalone attentions (UseAttention): head dim 512's, 256's runs and their instructions
@@ -41,21 +39,6 @@ type g4Pre struct {
 	ppn        [][]float32 // post_per_layer_input_norm
 	scal       []float32
 }
-
-const g4PleRows = 384 // the per-layer input gate's 256 rows padded to the matmul's least
-
-func g4PleLayer(s G4Shape) int { return g4wStream(g4PleRows*s.D, true) + g4wStream(s.D*s.PLI, true) }
-
-// g4PleBytes is the prefill's bf16 image (g4PleImage).
-func g4PleBytes(s G4Shape) int { return g4wStream(s.Layers*s.PLI*s.D, true) + s.Layers*g4PleLayer(s) }
-
-// g4PleOff is layer i's gate and projection in the image.
-func g4PleOff(s G4Shape, i int) (gate, proj int) {
-	base := g4wStream(s.Layers*s.PLI*s.D, true) + i*g4PleLayer(s)
-	return base, base + g4wStream(g4PleRows*s.D, true)
-}
-
-func (m *G4) pleOff(i int) (gate, proj int) { return g4PleOff(m.S, i) }
 
 // The per-layer inputs' matrices in Q4_1 for the 8-column GEMM (g4PleQImage): the model
 // projection (layers PLI x D), then each layer's gate (PLI rows, padded with zero rows to 512)
@@ -127,10 +110,10 @@ func (m *G4) UsePrompt(kP *bonsaiai.Kernel, cache string, rows int) error {
 	if p.ob, err = alloc(rows * s.Heads * s.DHGlobal * 2); err != nil {
 		return err
 	}
-	if p.pleW, err = alloc(g4PleBytes(s)); err != nil {
+	if p.pleQ, err = alloc(g4PleQBytes(s)); err != nil {
 		return err
 	}
-	if err := image(p.pleW, cachePath(cache, g4PleFile), func(b []byte) error { return g4PleImage(m.ck, s, b) }); err != nil {
+	if err := image(p.pleQ, cachePath(cache, g4PleQFile), func(b []byte) error { return g4PleQImage(m.ck, s, b) }); err != nil {
 		return err
 	}
 	// the instruction buffer: the longest sequence a pass writes (the MLP's up | gate)
@@ -183,33 +166,6 @@ func (m *G4) UsePrompt(kP *bonsaiai.Kernel, cache string, rows int) error {
 			return err
 		}
 		p.scal = append(p.scal, sc[0])
-	}
-	return nil
-}
-
-const g4PleFile = "g4ple.bin"
-
-// g4PleImage writes the prefill's bf16 image: the per-layer model projection (layers PLI x D),
-// then each layer's input gate (PLI x D, padded with zero rows to g4PleRows) and projection (D x
-// PLI), in packBF16MM's layout.
-func g4PleImage(ck *g4Checkpoint, s G4Shape, b []byte) error {
-	w, err := ck.F32("per_layer_model_projection.weight")
-	if err != nil {
-		return err
-	}
-	packBF16MM(b, w, s.Layers*s.PLI, s.D)
-	for i := 0; i < s.Layers; i++ {
-		g, pj := g4PleOff(s, i)
-		gw, err := ck.F32(fmt.Sprintf("layers.%d.per_layer_input_gate.weight", i))
-		if err != nil {
-			return err
-		}
-		packBF16MM(b[g:], append(gw, make([]float32, (g4PleRows-s.PLI)*s.D)...), g4PleRows, s.D)
-		pw, err := ck.F32(fmt.Sprintf("layers.%d.per_layer_projection.weight", i))
-		if err != nil {
-			return err
-		}
-		packBF16MM(b[pj:], pw, s.D, s.PLI)
 	}
 	return nil
 }
@@ -308,12 +264,6 @@ func (m *G4) UseFastMM(kF *bonsaiai.Kernel, cache string) error {
 	if p.runF, err = kF.NewRun(); err != nil {
 		return err
 	}
-	if p.pleQ, err = m.dev.AllocBuffer(g4PleQBytes(s)); err != nil {
-		return err
-	}
-	if err := image(p.pleQ, cachePath(cache, g4PleQFile), func(b []byte) error { return g4PleQImage(m.ck, s, b) }); err != nil {
-		return err
-	}
 	p.kF = kF
 	return nil
 }
@@ -373,7 +323,7 @@ func (m *G4) UseAttention(k512, k256 *bonsaiai.Kernel) error {
 	var q npuseq.Seq
 	l := s.Layer(s.Period-1, m.MaxL+128)
 	l.KVInter = true
-	G4Attn2Seq(&q, G4Attn512, 0, p.rows, 0, s.Heads, s.Heads/s.KVHeads, l.KVRowStride(), l.KVOff(0, true))
+	G4Attn2Seq(&q, G4Attn512, 0, p.rows, 0, s.Heads, s.Heads/s.KVHeads, l.KVRowStride(), l.KVGap())
 	var err error
 	if p.instrA, err = m.dev.AllocBuffer(4*len(q.Words())+4096, bonsaiai.WithBufferKind(bonsaiai.BufferInstructions)); err != nil {
 		return err
@@ -536,6 +486,9 @@ func (m *G4) pass(ctx context.Context, tokens []int32) ([]float32, error) {
 	a0 := m.pos / al * al
 	lo := m.pos - a0 // the rows before the tokens': their keys and values kept
 	R := (lo + n + al - 1) / al * al
+	if err := m.slideTo(max(0, a0-s.Window), a0+R+128); err != nil {
+		return nil, err
+	}
 	Rm := (R + 127) / 128 * 128 // the matmul's rows
 	if p.kF != nil && R > 256 {
 		Rm = (R + 511) / 512 * 512 // the 8-column GEMM's
@@ -560,17 +513,8 @@ func (m *G4) pass(ctx context.Context, tokens []int32) ([]float32, error) {
 	// per-layer embeddings (sqrt(PLI)), times 2^-1/2
 	t := time.Now()
 	nP := s.Layers * s.PLI
-	if m.fastRows(Rm) {
-		if err := m.proj(ctx, X, Rm, D, nP, p.pleQ, 0, 0, 0, -1); err != nil {
-			return nil, err
-		}
-	} else {
-		if err := putRows(p.xb, X, Rm, D); err != nil {
-			return nil, err
-		}
-		if err := m.mm(ctx, Rm, D, nP, p.pleW, 0, 0, true); err != nil {
-			return nil, err
-		}
+	if err := m.proj(ctx, X, Rm, D, nP, p.pleQ, 0, 0, 0, -1); err != nil {
+		return nil, err
 	}
 	pli := make([]float32, Rm*nP)
 	if err := getRows(p.yb, pli, Rm, nP); err != nil {
@@ -697,7 +641,7 @@ func (m *G4) pass(ctx context.Context, tokens []int32) ([]float32, error) {
 			if l.Local {
 				a, win, run = G4Attn256, s.Window, p.runA[1]
 			}
-			G4Attn2Seq(&q, a, a0, a0+R, win, s.Heads, grp, l.KVRowStride(), l.KVOff(0, true))
+			G4Attn2Seq(&q, a, a0, a0+R, win, s.Heads, grp, l.KVRowStride(), l.KVGap(), l.Base)
 			if err := m.attnRun(ctx, run, &q, ly.kv); err != nil {
 				return nil, fmt.Errorf("flmdec: layer %d attention: %w", li, err)
 			}
@@ -710,7 +654,7 @@ func (m *G4) pass(ctx context.Context, tokens []int32) ([]float32, error) {
 			for h := range heads {
 				heads[h] = h
 			}
-			G4AttnSeq(&q, col, a0, a0+R, win, heads, s.Heads, s.KVHeads, func(h int) int { return h / grp }, l.KVRowStride(), l.KVOff(0, true))
+			G4AttnSeq(&q, col, a0, a0+R, win, heads, s.Heads, s.KVHeads, func(h int) int { return h / grp }, l.KVRowStride(), l.KVGap(), l.Base)
 			if err := m.preRun(ctx, &q, p.ob, p.qb, ly.kv); err != nil {
 				return nil, fmt.Errorf("flmdec: layer %d attention: %w", li, err)
 			}
@@ -803,27 +747,13 @@ func (m *G4) pass(ctx context.Context, tokens []int32) ([]float32, error) {
 				x[j] += y[j]
 			}
 		})
-		if !m.fastRows(Rm) { // the fused overlay's gate reads x from xb
-			if err := putRows(p.xb, X, Rm, D); err != nil {
-				return nil, err
-			}
-		}
 		tick("host", t)
 		// the per-layer input: gelu(gate x) * pli, projected, normed, added; the layer scale
 		t = time.Now()
-		fast := m.fastRows(Rm)
-		gRows, pIn := g4PleRows, s.PLI // the gate's rows, the projection's in-features
-		if fast {
-			gRows, pIn = g4PleQPad, g4PleQPad
-			gOff, _ := g4PleQOff(s, li)
-			if err := m.proj(ctx, X, Rm, D, gRows, p.pleQ, gOff, 0, 2, -1); err != nil {
-				return nil, err
-			}
-		} else {
-			gOff, _ := m.pleOff(li)
-			if err := m.mm(ctx, Rm, D, gRows, p.pleW, gOff, 2, true); err != nil {
-				return nil, err
-			}
+		gRows, pIn := g4PleQPad, g4PleQPad // the gate's rows, the projection's in-features (padded)
+		gOff, pOff := g4PleQOff(s, li)
+		if err := m.proj(ctx, X, Rm, D, gRows, p.pleQ, gOff, 0, 2, -1); err != nil {
+			return nil, err
 		}
 		if err := getRows(p.yb, Y, Rm, gRows); err != nil {
 			return nil, err
@@ -836,19 +766,8 @@ func (m *G4) pass(ctx context.Context, tokens []int32) ([]float32, error) {
 			}
 			clear(a[s.PLI:])
 		})
-		if fast {
-			_, pOff := g4PleQOff(s, li)
-			if err := m.proj(ctx, A, Rm, pIn, D, p.pleQ, pOff, 0, 0, -1); err != nil {
-				return nil, err
-			}
-		} else {
-			_, pOff := m.pleOff(li)
-			if err := putRows(p.xb, A, Rm, s.PLI); err != nil {
-				return nil, err
-			}
-			if err := m.mm(ctx, Rm, s.PLI, D, p.pleW, pOff, 0, true); err != nil {
-				return nil, err
-			}
+		if err := m.proj(ctx, A, Rm, pIn, D, p.pleQ, pOff, 0, 0, -1); err != nil {
+			return nil, err
 		}
 		if err := getRows(p.yb, Y, Rm, D); err != nil {
 			return nil, err
@@ -905,7 +824,7 @@ func (p *g4Pre) close() []error {
 			errs = append(errs, r.Close())
 		}
 	}
-	for _, b := range []*bonsaiai.Buffer{p.xb, p.yb, p.qb, p.ob, p.pleW, p.instr, p.xf, p.instrF, p.instrA, p.pleQ} {
+	for _, b := range []*bonsaiai.Buffer{p.xb, p.yb, p.qb, p.ob, p.instr, p.xf, p.instrF, p.instrA, p.pleQ} {
 		if b != nil {
 			errs = append(errs, b.Close())
 		}

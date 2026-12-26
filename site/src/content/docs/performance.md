@@ -61,7 +61,7 @@ How to read each model's table:
 |---|---|---|---|---|---|
 | Decode (tokens/s) | | | | 13.6–13.9 | |
 | Prefill (tokens/s) | | | | about 700 (1649 tokens, 2.3–2.4 s) | |
-| Memory | | | | 6.1 GB | |
+| Memory | | | | 5.0 GB | |
 | Power | | | | about 1.1 J a token | |
 
 - Ryzen AI 9 365 (2026-12-26): Google's quantization-aware release on AMD FastFlowLM's Gemma 4 overlays, a context of 32768. IRON's export (until 2026-12-25) gave 7.0 tokens/s and read the same prompt in 2.2 s.

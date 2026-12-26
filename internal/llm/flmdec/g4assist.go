@@ -173,7 +173,7 @@ func (m *G4) kvRows(li, n int) ([]uint16, error) {
 	if m.kvSynced == nil {
 		m.kvSynced = map[int]int{}
 	}
-	from := min(m.kvSynced[li], n)
+	from := max(min(m.kvSynced[li], n), ly.l.Base)
 	if n > from {
 		l := ly.l
 		if err := ly.kv.SyncFromDevice(2*l.KVOff(from, false), 2*(n-from)*l.KVRowStride()); err != nil {

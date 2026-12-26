@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -49,6 +50,7 @@ type G4 struct {
 	preHidden [][][]float32
 	preAt     int
 	kvSynced  map[int]int // the host's copy of a layer's keys and values: positions [0, n) read (kvRows)
+	slideBase int         // the sliding layers' first row's position (slideTo)
 }
 
 type g4Layer struct {
@@ -112,6 +114,12 @@ func LoadG4(ctx context.Context, dev *bonsaiai.Device, kL, kH *bonsaiai.Kernel, 
 		// first row: going back to an earlier position finds them), 128 rows more for the
 		// transfers' padding past the last (the prompt's attention reads blocks of 128)
 		rows := maxL + 128
+		if s.IsLocal(i) {
+			rows = min(rows, g4SlideRows) // a window buffer (slideTo)
+			if v, err := strconv.Atoi(os.Getenv("FLMDEC_SLIDE_ROWS")); err == nil && v > 0 {
+				rows = min(rows, v) // a test's (compactions within short texts)
+			}
+		}
 		l := s.Layer(i, rows)
 		l.KVInter = true
 		ly := &g4Layer{l: l, kind: g4Kind(l)}
@@ -311,7 +319,59 @@ func OpenG4(ctx context.Context, dev *bonsaiai.Device, dir, cache string, maxL, 
 func (m *G4) Pos() int { return m.pos }
 
 // Reset starts a new sequence (the keys and values past the position are never read).
-func (m *G4) Reset() { m.pos = 0; m.kvSynced = nil }
+func (m *G4) Reset() {
+	m.pos, m.kvSynced = 0, nil
+	m.setSlideBase(0)
+}
+
+// g4SlideRows is a sliding layer's buffer of keys and values: the positions from Base, the
+// window's and those of the passes and steps since (slideTo moves the rows still needed to the
+// front when the next ones would not fit). Going back further than its first window's rows
+// (SetState) starts the sequence over: 8192 rows keep about 7400 positions to go back over.
+const g4SlideRows = 8192 + 256
+
+func (m *G4) setSlideBase(base int) {
+	m.slideBase = base
+	for _, ly := range m.lay {
+		if ly.l.Local {
+			ly.l.Base = base
+		}
+	}
+}
+
+// slideTo makes the sliding layers' buffers hold the rows of positions [lo, hi) (lo the first a
+// step or pass reads, hi past the last it reads or writes): when hi does not fit after Base, the
+// rows of the positions written from lo (rounded down to 128) are moved to the front.
+func (m *G4) slideTo(lo, hi int) error {
+	var own []*g4Layer
+	for _, ly := range m.lay {
+		if ly.l.Local && ly.ownKV {
+			own = append(own, ly)
+		}
+	}
+	if len(own) == 0 || hi-m.slideBase <= own[0].l.MaxL {
+		return nil
+	}
+	nb := lo / 128 * 128
+	if nb < m.slideBase || hi-nb > own[0].l.MaxL {
+		return fmt.Errorf("flmdec: the sliding layers' buffer of %d rows from %d cannot hold [%d, %d)", own[0].l.MaxL, m.slideBase, lo, hi)
+	}
+	end := max(nb, m.pos)
+	for _, ly := range own {
+		rb := 2 * ly.l.KVRowStride()
+		from, to := (nb-m.slideBase)*rb, (end-m.slideBase)*rb
+		if err := ly.kv.SyncFromDevice(from, to-from); err != nil {
+			return err
+		}
+		b := ly.kv.Bytes()
+		copy(b, b[from:to])
+		if err := ly.kv.SyncToDevice(0, to-from); err != nil {
+			return err
+		}
+	}
+	m.setSlideBase(nb)
+	return nil
+}
 
 // VocabSize is the logits' length.
 func (m *G4) VocabSize() int { return m.C.VocabSize }
@@ -326,6 +386,9 @@ func (m *G4) Step(ctx context.Context, token int32, hidden [][]float32) ([]float
 	t0 := time.Now()
 	defer func() { m.Prof.Step += time.Since(t0) }()
 	D, pos := s.D, m.pos
+	if err := m.slideTo(max(0, pos+1-s.Window), pos+16); err != nil {
+		return nil, err
+	}
 	// the scaled embedding, at x and at the token's place
 	emb := make([]float32, D)
 	vecops.BF16ToF32(emb, m.embed[int(token)*2*D:(int(token)+1)*2*D])

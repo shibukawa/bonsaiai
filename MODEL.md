@@ -34,9 +34,9 @@ bonsaiai-chat and bonsaiai-agent pick from this table themselves: the name under
 <tr>
 <th>Chat, coding<br><sub>bonsaiai-chat, bonsaiai-agent <code>-m chat</code></sub></th>
 <td><b>LFM3-1.7B</b> (1.7 GB on Apple, 2.2 GB on AMD)<br>fast, for agents<br><b>Gemma 4 E2B</b> (2.4 GB on AMD, 2.3 GB on Apple)<br>a size larger, 5B with its per-layer embeddings<br><b>Qwen3.5-2B</b> (<code>-m qwen3.5</code>, 2.2 to 2.4 GB)<br>writes code too<br><b>Qwen3-1.7B</b> (<code>-m qwen3</code>, 2.1 GB on Apple, 2.5 GB on AMD)<br>in one program, slower to read long prompts (<code>--prefill on</code> for faster, +0.3 GB)<br><b>Qwen3-0.6B</b> (<code>-m qwen3:0.6b</code>, 1.1 GB on an M1, 1.6 GB on an M2 or later, 1.3 GB on AMD, 1.5 GB download)<br>the smallest download, weak at facts</td>
-<td><b>Gemma 4 E2B</b> (2.4 GB on AMD, 2.3 GB on Apple)<br>with a long context too (+0.8 GB at 131072)<br><b>Gemma 4 E4B</b> (6.1 GB on AMD, 4.0 GB on Apple)<br>for short conversations<br><b>Qwen3-1.7B</b> (<code>-m qwen3</code>, 2.3 GB)<br>with a program of its own to read prompts, 5 times faster at it</td>
-<td colspan="2"><b>Gemma 4 E4B</b> (6.1 GB on AMD, 4.0 GB on Apple)<br>with a long context too (+2.1 GB at 131072)</td>
-<td colspan="2"><b>Gemma 4 E4B</b> (6.1 GB on AMD, 4.0 GB on Apple)<br><i>by name on Apple (from 16 GB) and AMD (from 16 GB, its experts in fewer bits below 48 GB): Qwen4-35B-A3B (MoE, <code>-m Qwen4-35B-A3B</code>; 5.5 tokens/s with 16 GB's 2 bits on a Ryzen AI 9 365, 12.7 with every expert (from 48 GB); 9.8–10.7 tokens/s on an M1 16 GB; not picked by a use)</i></td>
+<td><b>Gemma 4 E2B</b> (2.4 GB on AMD, 2.3 GB on Apple)<br>with a long context too (+0.8 GB at 131072)<br><b>Gemma 4 E4B</b> (5.0 GB on AMD, 4.0 GB on Apple)<br>for short conversations<br><b>Qwen3-1.7B</b> (<code>-m qwen3</code>, 2.3 GB)<br>with a program of its own to read prompts, 5 times faster at it</td>
+<td colspan="2"><b>Gemma 4 E4B</b> (5.0 GB on AMD, 4.0 GB on Apple)<br>with a long context too (+2.1 GB at 131072)</td>
+<td colspan="2"><b>Gemma 4 E4B</b> (5.0 GB on AMD, 4.0 GB on Apple)<br><i>by name on Apple (from 16 GB) and AMD (from 16 GB, its experts in fewer bits below 48 GB): Qwen4-35B-A3B (MoE, <code>-m Qwen4-35B-A3B</code>; 5.5 tokens/s with 16 GB's 2 bits on a Ryzen AI 9 365, 12.7 with every expert (from 48 GB); 9.8–10.7 tokens/s on an M1 16 GB; not picked by a use)</i></td>
 </tr>
 <tr>
 <th>Coding agent<br><sub>bonsaiai-agent (its default, <code>-m agent</code>)</sub></th>
@@ -113,7 +113,7 @@ bonsaiai-chat and bonsaiai-agent pick from this table themselves: the name under
 <th>Several at once<br><sub>bonsaiai-chat <code>serve -m A,B,…</code></sub></th>
 <td>LFM3-1.7B + PLaMo 3 Translate 0.8B (2.7 GB on Apple, 3.2 GB on AMD)</td>
 <td>Gemma 4 E2B + PLaMo-Embedding-1B (3.5 to 3.6 GB)<br>+ PLaMo 3 Translate 2B (6.3 GB on AMD, 6.7 GB on Apple)</td>
-<td>Gemma 4 E4B + PLaMo-Embedding-1B + PLaMo 3 Translate 2B (9.8 GB on AMD, 8.4 GB on Apple)</td>
+<td>Gemma 4 E4B + PLaMo-Embedding-1B + PLaMo 3 Translate 2B (8.7 GB on AMD, 8.4 GB on Apple)</td>
 <td colspan="3">and Gemma 4 E2B with images and audio, and FLUX.2 klein 4B in another process (about 16 to 17 GB)</td>
 </tr>
 </tbody>
@@ -135,7 +135,7 @@ bonsaiai-chat and bonsaiai-agent pick from this table themselves: the name under
 | LFM2-8B-A1B | Chat, tool calls (`-m lfm2`; Apple's M2 and later, not an M1; AMD) | AMD: 5.8 GB from 16 GB, 3.2 GB under it (16 of a layer's 32 experts on the NPU, 17 tokens/s) (the experts in 4 bits, 19 tokens/s; a prompt of 33 tokens 0.7 s, of 989 tokens 2.0 s). 8.0 GB on an M2 (the experts' 7.23 GiB in the process's memory, `--reserve-moe-memory 8GB` keeps them there when other applications take the memory); 12.9 GB at the first run's conversion | 13.5 KiB/token with the means of 8 positions (1.65 GiB at 128000) | measured (an M2; speed on an M3 too) |
 | Gemma 4 E2B | Chat, coding | 2.4 GB on AMD (2026-11-17), 2.3 GB on Apple (an M1 with Core AI: 1.66 GiB on the Neural Engine; the process not measured with Core AI) | 6 KiB/token (0.75 GiB at 131072) | measured |
 | Gemma 4 E2B with images and audio | Images, audio (one image and 30 seconds a prompt) | 3.4 GB (2.4 GB until an image or audio arrives) | 6 KiB/token | measured |
-| Gemma 4 E4B | Chat, coding | 6.1 GB on AMD (2026-12-26, FastFlowLM's overlays, a context of 32768), 4.0 GB on Apple | 16 KiB/token (2 GiB at 131072) | measured |
+| Gemma 4 E4B | Chat, coding | 5.0 GB on AMD (2026-12-26, FastFlowLM's overlays, a context of 32768), 4.0 GB on Apple | 16 KiB/token (2 GiB at 131072) | measured |
 | LFM3-VL-2B | Images (512 × 512) | 2.6 GB on AMD, 2.7 GB on Apple (M1: 2.24 GiB on the Neural Engine and 0.25 GiB of the process describing a picture; 2.6 GB with text alone, the vision encoder loaded from the start) | 12 KiB/token (1.46 GiB at 128000) | measured (AMD and an M1) |
 | SwiftF0 | Pitch (F0) | about 0.06 GB (M1: a footprint of 58 MB; 14K weights) | none (30 seconds at a time) | measured on an M1 |
 | Basic Pitch | Notes (MIDI) | about 0.07 GB (M1: a footprint of 75 MB; 36K weights) | none (2 second windows) | measured on an M1 |

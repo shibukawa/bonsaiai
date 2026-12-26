@@ -99,7 +99,7 @@ func TestG4SeqFields(t *testing.T) {
 		heads := []int{0, 1, 2, 3, 4, 5, 6, 7}
 		for _, a0 := range []int{0, 4096, maxL - rows} {
 			var q npuseq.Seq
-			G4AttnSeq(&q, col, a0, a0+rows, win, heads, 8, 2, func(h int) int { return h / 4 }, l.KVRowStride(), l.KVOff(0, true))
+			G4AttnSeq(&q, col, a0, a0+rows, win, heads, 8, 2, func(h int) int { return h / 4 }, l.KVRowStride(), l.KVGap())
 			if err := q.Err(); err != nil {
 				t.Errorf("layer %d attention from %d: %v", li, a0, err)
 			}

@@ -407,21 +407,22 @@ models:
     from: hf:google/gemma-4-E4B-it-qat-q4_0-unquantized@476025a01dbf99361c062bbeca3d6a76bb4c4566
     exports:
       amd-xdna2:
-        gemma-4-E4B-it.amd-npu2: v1 sha256:d38ac75b46a8c72750b716110b6011c639ee75601ef708b11156ebda129e4e12
+        gemma-4-E4B-it.amd-npu2: v1 sha256:e1bc6ac9d438806179424d52f66afa43a7466826118487a37ffe9b2d97a58c36
     license: {id: apache-2.0, url: "https://ai.google.dev/gemma/docs/gemma_4_license", class: open}
     machine: 24
     # AMD (Ryzen AI 9 365, 2026-12-26, model-recipes.yaml): AMD FastFlowLM's Gemma 4 overlays, a
     # context of 32768: 13.6-13.9 tokens/s (12.6-12.9 after a prompt of 1649 tokens, 12.1 after
-    # 4096, 9.2 after 16384, 7.3 after 30000), the prompt of 1649 tokens in 2.3-2.4 s (4096 in 6.1,
+    # 4096, 9.2 after 16384, 7.3 after 30000), the prompt of 1649 tokens in 2.3 s (4096 in 6.1,
     # 16384 in 25.6), about 1.1 J a token (IRON's export: 7.0 tokens/s, 2.2 s, 1.85 J). memory:
-    # the NPU's 5.36 GB (drm-total-memory: the images and the keys and values of 32768 positions)
-    # and the process's 0.80 GB at most. bytes: the export packed (6.77 GB; 7.1 GB on the disk, the
+    # the NPU's 4.14 GB (drm-total-memory: the images, the full layers' keys and values of 32768
+    # positions, the sliding layers' buffers of 8448) and the process's 0.84 GB at most. bytes:
+    # the export packed (6.65 GB; 7.3 GB on the disk, the
     # per-layer embedding table in int8 with an fp16 scale a layer's 256 of a row: KL over 700
     # tokens 0.1842 against bf16's 0.1836)
     # Apple (an M2, 2026-11-17, the plain release): the converted Core AI export (3.51 GB) and the
     # tables (4.18 GB, the per-layer embeddings in int8), 7.73 GB with the tokenizer
-    memory: {amd: 6.1, apple: 4.0}
-    bytes: {amd: 6.77e9, apple: 7.69e9}
+    memory: {amd: 5.0, apple: 4.0}
+    bytes: {amd: 6.65e9, apple: 7.69e9}
     features: [tools, thinking]
     about: "Google's Gemma 4 E4B, instruction tuned, its quantization-aware release: larger and slower than E2B; on AMD's NPU AMD FastFlowLM's Gemma 4 overlays (Q4_1), on Apple's its text model in 6 bit tables (vision and audio not converted)"
   gpt-oss-20b:

@@ -42,7 +42,10 @@ type G4Layer struct {
 	// in place of FastFlowLM's halves (K by position, V from MaxL DK): the prompt's attention
 	// steps from a key to its value in one stride, whose BD field (20 bits of words) the halves'
 	// distance overflows past 2048 positions of a full layer
-	KVInter        bool
+	KVInter bool
+	// Base is the position of the keys' and values' first row: 0, or a sliding layer's window
+	// buffer's (G4.slideTo moves its rows to the front as the sequence goes on)
+	Base           int
 	wO, wUp, wDown int // bf16 elements
 	wPLIProj       int
 	wInpGate       int
@@ -52,6 +55,7 @@ type G4Layer struct {
 
 // KVOff is the element of position pos's key row (v: its value row) in the layer's keys and values.
 func (l G4Layer) KVOff(pos int, v bool) int {
+	pos -= l.Base
 	if l.KVInter {
 		o := pos * 2 * l.DK
 		if v {
@@ -65,6 +69,9 @@ func (l G4Layer) KVOff(pos int, v bool) int {
 	}
 	return o
 }
+
+// KVGap is the elements from a position's key row to its value row.
+func (l G4Layer) KVGap() int { return l.KVOff(l.Base, true) - l.KVOff(l.Base, false) }
 
 // KVRowStride is the elements from a position's key row to the next's.
 func (l G4Layer) KVRowStride() int {

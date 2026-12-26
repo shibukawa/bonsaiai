@@ -27,8 +27,9 @@ var (
 // = the attention of q (argument 1; rows of heads heads of DH) for the positions [lb, le)
 // (multiples of 128) over the keys and values (argument 2: a position's key row every kvRow
 // elements, of its kv heads side by side; its value row kvGap after it), q head h reading kv head
-// h / grp, within a window of win (0: causal only).
-func G4Attn2Seq(q *npuseq.Seq, a G4Attn, lb, le, win, heads, grp, kvRow, kvGap int) {
+// h / grp, within a window of win (0: causal only); base, where given, the position of the buffer's
+// first row.
+func G4Attn2Seq(q *npuseq.Seq, a G4Attn, lb, le, win, heads, grp, kvRow, kvGap int, base ...int) {
 	use := le
 	if win > 0 {
 		use = win
@@ -69,6 +70,9 @@ func G4Attn2Seq(q *npuseq.Seq, a G4Attn, lb, le, win, heads, grp, kvRow, kvGap i
 			}
 			kvh := h / (grp / a.Units)
 			ko := kvh*DH + kb*kvRow
+			if len(base) > 0 { // the buffer's first row is position base[0]
+				ko -= base[0] * kvRow
+			}
 			sz := [4]uint32{1, uint32(kl / 128), 128, uint32(DH)}
 			st := [4]uint32{0, uint32(128 * kvRow), uint32(kvRow), 1}
 			q.Memcpy(2, 2, npuseq.MM2S, a.KVTile, bo+a.KBD, 0, at(ko), sz, st, -1, 0, false, npuseq.NormalCache, 15, true)

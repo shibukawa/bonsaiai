@@ -43,7 +43,7 @@ func TestG4Attn2Gold(t *testing.T) {
 			a, win = G4Attn256, 512
 		}
 		var q npuseq.Seq
-		G4Attn2Seq(&q, a, 30720, 32768, win, 8, 4, l.KVRowStride(), l.KVOff(0, true))
+		G4Attn2Seq(&q, a, 30720, 32768, win, 8, 4, l.KVRowStride(), l.KVGap())
 		if err := q.Err(); err != nil {
 			t.Errorf("layer %d: %v", li, err)
 		}
