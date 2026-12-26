@@ -36,7 +36,8 @@ type G4 struct {
 	nLM    int
 	lmRun  *bonsaiai.Run
 	embed  []byte // the token embeddings (bf16 rows)
-	ple    []byte // the per-layer embeddings (bf16 rows of layers x PLI)
+	ple    []byte // the per-layer embeddings (rows of layers x PLI: bf16, or int8 with pleS)
+	pleS   []byte // int8's fp16 scales, one a layer's PLI of a row (safetensors.ScaleSuffix)
 	inv    [2][]float64
 	pos    int
 	ck     *g4Checkpoint
@@ -86,7 +87,7 @@ func LoadG4(ctx context.Context, dev *bonsaiai.Device, kL, kH *bonsaiai.Kernel, 
 	if m.embed, err = ck.Bytes("embed_tokens.weight"); err != nil {
 		return fail(err)
 	}
-	if m.ple, err = ck.Bytes("embed_tokens_per_layer.weight"); err != nil {
+	if err := m.openPLE(); err != nil {
 		return fail(err)
 	}
 	m.inv[0], m.inv[1] = c.InvFreq(true), c.InvFreq(false)
@@ -344,7 +345,7 @@ func (m *G4) Step(ctx context.Context, token int32, hidden [][]float32) ([]float
 	// the per-layer embeddings (scaled by sqrt(PLI)) and the rotation of the position
 	nP := s.Layers * s.PLI
 	ple := make([]float32, nP)
-	vecops.BF16ToF32(ple, m.ple[int(token)*2*nP:(int(token)+1)*2*nP])
+	m.pleRow(ple, token)
 	ps := float32(math.Sqrt(float64(s.PLI)))
 	var rope [2][]float32
 	for k := 0; k < 2; k++ {

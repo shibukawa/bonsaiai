@@ -524,7 +524,7 @@ func (m *G4) pass(ctx context.Context, tokens []int32) ([]float32, error) {
 	g4Parallel(n, func(i int) {
 		r := lo + i
 		e := make([]float32, nP)
-		vecops.BF16ToF32(e, m.ple[int(tokens[i])*2*nP:(int(tokens[i])+1)*2*nP])
+		m.pleRow(e, tokens[i])
 		for l := 0; l < s.Layers; l++ {
 			v := pli[r*nP+l*s.PLI : r*nP+(l+1)*s.PLI]
 			for j := range v {

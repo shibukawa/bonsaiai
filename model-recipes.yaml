@@ -747,7 +747,7 @@ models:
       # device images: each layer's projections in q4nx's Q4_1 (the step's least-squares fit, which
       # puts the QAT release's q4_0 grid back) in the decode layer's read order (the prompt's GEMM
       # reads them in place), the per-layer inputs' matrices in bf16, the head, and the host's
-      # tensors. Ryzen AI 9 365 (2026-12-26): a decode step 72 ms (13.9 tokens/s in chat, 12.7
+      # tensors (the per-layer embedding table in int8 with an fp16 scale a layer's 256 of a row). Ryzen AI 9 365 (2026-12-26): a decode step 72 ms (13.9 tokens/s in chat, 12.7
       # after 1649 tokens), a prompt of 1649 tokens 2.6 s; KL against HF (the QAT release in
       # bf16) 0.05 over 20 tokens, 0.18 over 700 (docs/model-estimation.md)
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}, {flm: gemma4}]

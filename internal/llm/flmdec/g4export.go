@@ -2,10 +2,15 @@ package flmdec
 
 import (
 	"bytes"
+	"encoding/binary"
+	"io"
+
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 	"os"
 	"path/filepath"
 
@@ -28,6 +33,85 @@ func ReadG4Export(dir string) (e F35Export, ok bool, err error) {
 		return e, false, fmt.Errorf("flmdec: %s: %w", F35File, err)
 	}
 	return e, e.Model == "gemma4", nil
+}
+
+const g4PLETable = "embed_tokens_per_layer.weight"
+
+// openPLE maps the per-layer embeddings: the release's bf16, or an export's int8 and scales.
+func (m *G4) openPLE() error {
+	f, ok := m.ck.files[g4PLETable]
+	if !ok {
+		return fmt.Errorf("flmdec: no tensor %s", g4PLETable)
+	}
+	t, ok := f.Lookup(m.ck.names[g4PLETable])
+	if !ok {
+		return fmt.Errorf("flmdec: no tensor %s", g4PLETable)
+	}
+	var err error
+	if m.ple, err = m.ck.Bytes(g4PLETable); err != nil {
+		return err
+	}
+	if t.DType == "I8" {
+		if m.pleS, err = f.Map(m.ck.names[g4PLETable] + safetensors.ScaleSuffix); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// pleRow is token's per-layer embeddings (layers x PLI), as stored (before their sqrt(PLI) scale).
+func (m *G4) pleRow(dst []float32, token int32) {
+	n, t := len(dst), int(token)
+	if m.pleS == nil {
+		vecops.BF16ToF32(dst, m.ple[t*2*n:(t+1)*2*n])
+		return
+	}
+	q := m.ple[t*n : (t+1)*n]
+	pli := m.S.PLI
+	for g := 0; g < n/pli; g++ {
+		d := vecops.F16Value(binary.LittleEndian.Uint16(m.pleS[2*(t*(n/pli)+g):]))
+		for i := g * pli; i < (g+1)*pli; i++ {
+			dst[i] = float32(int8(q[i])) * d
+		}
+	}
+}
+
+// pleInt8 is the per-layer embeddings as the export stores them: int8 with an fp16 scale a layer's
+// PLI of a row (llm.QuantizeInt8, as the IRON exports' and Apple's tables), read a chunk of rows
+// at a time.
+type pleInt8 struct {
+	src             []byte // bf16 rows
+	rows, cols, pli int
+	scales          bool
+	next            int
+	buf             []byte
+}
+
+func (r *pleInt8) Read(p []byte) (int, error) {
+	for len(r.buf) == 0 {
+		if r.next >= r.rows {
+			return 0, io.EOF
+		}
+		end := min(r.next+1024, r.rows)
+		x := make([]float32, (end-r.next)*r.cols)
+		vecops.BF16ToF32(x, r.src[2*r.next*r.cols:2*end*r.cols])
+		q, s := llm.QuantizeInt8(x, r.pli)
+		if r.scales {
+			r.buf = make([]byte, 2*len(s))
+			for i, h := range s {
+				binary.LittleEndian.PutUint16(r.buf[2*i:], h)
+			}
+		} else {
+			r.buf = make([]byte, len(q))
+			for i, v := range q {
+				r.buf[i] = byte(v)
+			}
+		}
+		r.next = end
+	}
+	n := copy(p, r.buf)
+	r.buf = r.buf[n:]
+	return n, nil
 }
 
 func g4ProjFile(i int) string { return fmt.Sprintf("g4proj%02d.bin", i) }
@@ -93,6 +177,21 @@ func WriteG4Export(dir, release string) error {
 	}
 	var ts []safetensors.Out
 	for _, n := range g4HostTensors(c) {
+		if n == g4PLETable {
+			b, err := ck.Bytes(n)
+			if err != nil {
+				return err
+			}
+			rows, cols := c.VocabSize, c.NumLayers*c.PerLayerDim
+			if len(b) != 2*rows*cols {
+				return fmt.Errorf("flmdec: %s: %d bytes, not %d x %d bf16", n, len(b), rows, cols)
+			}
+			ts = append(ts, safetensors.Out{Name: n, DType: "I8", Shape: []int{rows, cols}, Size: int64(rows * cols),
+				Data: &pleInt8{src: b, rows: rows, cols: cols, pli: c.PerLayerDim}},
+				safetensors.Out{Name: n + safetensors.ScaleSuffix, DType: "F16", Shape: []int{rows, cols / c.PerLayerDim},
+					Size: int64(rows * cols / c.PerLayerDim * 2), Data: &pleInt8{src: b, rows: rows, cols: cols, pli: c.PerLayerDim, scales: true}})
+			continue
+		}
 		b, err := ck.Bytes(n)
 		if err != nil {
 			return err
