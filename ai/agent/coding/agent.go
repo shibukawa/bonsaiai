@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai/ai/agent/memory"
+	"github.com/shibukawa/bonsaiai/ai/codegraph"
 	"github.com/shibukawa/bonsaiai/ai/text"
 )
 
@@ -153,6 +154,11 @@ type Config struct {
 	Frames int
 	// Log receives warnings (nil for none).
 	Log io.Writer
+	// CodeMap is the most characters of the map of the working directory's code in the system
+	// prompt (ai/codegraph: each file with the declarations others use most); 0 for none.
+	CodeMap int
+	// codeMap is that map, made by New
+	codeMap string
 }
 
 func (c *Config) defaults() error {
@@ -260,6 +266,13 @@ const afterCut = "Your thinking was cut short. If the task is not done, call a t
 // object keeps {} (the result of its call says why), since the next prompt renders the calls'
 // arguments again and a model's broken JSON (gpt-oss-20b: a newline inside a string) would end
 // the task.
+// argsWhole says that a call's arguments are a whole JSON object (or none).
+func argsWhole(tc text.ToolCall) bool {
+	a := strings.TrimSpace(tc.Arguments)
+	var args map[string]any
+	return a == "" || a == "null" || json.Unmarshal([]byte(a), &args) == nil
+}
+
 func wellFormed(tcs []text.ToolCall) []text.ToolCall {
 	var out []text.ToolCall
 	for i, tc := range tcs {
@@ -322,6 +335,11 @@ type Session struct {
 	passedAtStart map[string]bool
 	n             int // requests, for Dump
 	calls         int // tool calls run, for Call.ID
+	// graph is the map of the working directory's code, for explore and CodeMap (built when
+	// first wanted: explore.go)
+	graph *codegraph.Graph
+	// grepHints are the hints of explore given after a grep in this task (explore.go)
+	grepHints int
 }
 
 // New makes a session of the model with the config.
@@ -337,6 +355,11 @@ func New(m Model, cfg Config) (*Session, error) {
 	s.tools = tools
 	for _, t := range tools {
 		s.decls = append(s.decls, t.Decl)
+	}
+	if s.cfg.CodeMap > 0 {
+		if g := s.codeGraph(); g != nil {
+			s.cfg.codeMap = g.Map(s.cfg.CodeMap)
+		}
 	}
 	s.Reset()
 	return s, nil
@@ -432,7 +455,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 // task is dropped from the conversation: nothing turns them into text for it.
 func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media, ev Events) (string, error) {
 	s.taskAt, s.compacted, s.note = len(s.msgs), 0, ev.Note
-	s.task = task
+	s.task, s.grepHints = task, 0
 	s.taskMsg = s.request(ctx, task)
 	s.msgs = append(s.msgs, text.Message{Role: "user", Text: s.taskMsg, Media: media})
 	var prev, prevCall string                     // the content and the call of the round before
@@ -503,6 +526,19 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 				if ev.Note != nil {
 					ev.Note(fmt.Sprintf("%d tool calls written as text in the answer; run as calls", len(calls)))
 				}
+			}
+		}
+		// an answer with calls is tool_calls though the limit cut it (ai/text/engine): its tokens tell
+		limited := c.Finish == "length" || (s.cfg.MaxTokens > 0 && c.Stats.Generated >= s.cfg.MaxTokens)
+		if limited && len(c.ToolCalls) > 0 && !argsWhole(c.ToolCalls[len(c.ToolCalls)-1]) {
+			// the last call cut at the answer limit, its arguments not whole (gpt-oss-20b writes
+			// a file of 300 lines in one write, cut at 2048 tokens: run with {} it was "write
+			// with no content", 5 times a task; agentbench's scrum track, 2026-12-26): not run,
+			// but sent back to be written in parts, as a call cut before it was parsed
+			c.ToolCalls = c.ToolCalls[:len(c.ToolCalls)-1]
+			if len(c.ToolCalls) == 0 {
+				c.Finish = "length"
+				c.Raw += "<tool_call>" // callCut: a call was cut
 			}
 		}
 		msg := text.Message{Role: "assistant", Text: c.Text, ToolCalls: wellFormed(c.ToolCalls)}
@@ -782,6 +818,9 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) (string
 		out = failed("Not allowed by the user.")
 	} else {
 		out = t.Run(ctx, args)
+		if t.Name == "bash" {
+			out.Text += s.grepHint(str(args, "command")) // explore.go
+		}
 		if t.Name == "bash" && !out.Failed {
 			// files printed with cat, head, sed -n...: read, as with read (smallfix.go)
 			for _, f := range s.cfg.shownFiles(str(args, "command")) {

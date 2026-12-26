@@ -63,7 +63,7 @@ type AgentCmd struct {
 // agentFlags are the coding agent's model and how it works (agent, acp).
 type agentFlags struct {
 	Model       string `short:"m" default:"agent" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of bonsaiai-agent models, agent (the default) for the one models.yaml recommends for coding on the machine's memory and NPU, chat for the chat one, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
-	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch, check (search alone makes an assistant that looks facts up; check lets the model register a command that runs after every change); remember and forget follow them unless --no-notes."`
+	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch, check, explore (search alone makes an assistant that looks facts up; check lets the model register a command that runs after every change; explore shows a function's or type's source with what uses it, what it uses and its tests, from a map of the code: Go); remember and forget follow them unless --no-notes."`
 	Check       string `placeholder:"COMMAND" xor:"check" help:"The command that checks the work, such as \"go test ./...\": it runs after every round that changes a file and the model sees its result; an answer while it fails is sent back once, and a task that ends while it fails is an error. Without it, the command is found for the working directory: go test ./... (go.mod), cargo test (Cargo.toml), npm test (a test script in package.json), Python's unittest or pytest (test_*.py, *_test.py), make test (a Makefile's test); that one is asked for before its first run (not with --yes or --allow) and dropped when it does not finish in time."`
 	NoCheck     bool   `name:"no-check" xor:"check" help:"Run no check found for the working directory."`
 	Frames      int    `default:"4" placeholder:"N" help:"The pictures of a video sent (--video, /video) and shown when read opens one, for a model that reads images (an editor's embedded video under acp: 4)."`
@@ -82,6 +82,7 @@ type agentFlags struct {
 	Notes       bool   `default:"true" negatable:"" help:"Keep notes between conversations: the tools remember and forget are offered, the newest notes are in the system prompt and the others are found for each task by its words. They are kept in the user's settings (~/.config/bonsaiai/memory), a set for each working directory (/session switches)."`
 	CoreChars   int    `default:"1200" placeholder:"CHARS" help:"Most characters of notes in the system prompt."`
 	Found       int    `default:"3" placeholder:"N" help:"Most notes found for each task besides those of the system prompt (-1 for none)."`
+	CodeMap     int    `name:"code-map" default:"0" placeholder:"CHARS" help:"Most characters of a map of the working directory's code in the system prompt: each file with the declarations others use most (Go); 0 for none."`
 	FoldMatches int    `default:"3" placeholder:"N" help:"Most lines of an old tool result kept when it is folded to fit the context, besides its first: those that share the most words with the task (-1 for none)."`
 	chatcli.LoadFlags
 	chatcli.ConvertFlags
@@ -360,7 +361,7 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 	return coding.Config{
 		Dir: work, Tools: chatcli.Split(f.Tools), System: opening, Instructions: instructions,
 		Rules: ma.Rules, Think: think, KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.SamplingFor(e),
-		MaxTokens: maxTokens, Reserve: maxTokens, Steps: steps, Dump: f.Dump, Log: os.Stderr, ContextLimit: compactAt(f.CompactAt),
+		MaxTokens: maxTokens, Reserve: maxTokens, Steps: steps, Dump: f.Dump, Log: os.Stderr, ContextLimit: compactAt(f.CompactAt), CodeMap: f.CodeMap,
 		Frames: f.Frames,
 		Search: searcher, SearchFirst: f.SearchFirst, AllowList: chatcli.Split(f.Allow), Check: check, CheckFound: from != "",
 		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: chatcli.Split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,

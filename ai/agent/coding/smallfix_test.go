@@ -101,6 +101,22 @@ func TestCutCall(t *testing.T) {
 	if last.Role != "user" || !strings.Contains(last.Text, "Write it in parts") {
 		t.Errorf("sent back: %+v", last)
 	}
+	// a call parsed from an answer cut at the limit, its arguments cut (gpt-oss-20b's), is not
+	// run with {} but sent back the same way
+	parsed := text.Answer{Raw: `<|channel|>commentary to=functions.write<|message|>{"path":"big.go","content":"package main\n`, Finish: "tool_calls",
+		Stats:     text.Stats{Generated: 2048},
+		ToolCalls: []text.ToolCall{{ID: "call_0", Name: "write", Arguments: `{"path":"big.go","content":"package main\n`}}}
+	m = &script{answers: []text.Answer{parsed, said("written in parts")}}
+	s, _ = New(m, Config{Dir: dir, MaxTokens: 2048})
+	if got, err := s.Run(context.Background(), "write the big file", Events{}); err != nil || got != "written in parts" {
+		t.Fatalf("parsed cut: Run = %q, %v", got, err)
+	}
+	if last := m.seen[1][len(m.seen[1])-1]; last.Role != "user" || !strings.Contains(last.Text, "Write it in parts") {
+		t.Errorf("parsed cut, sent back: %+v", last)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "big.go")); err == nil {
+		t.Error("the cut write ran")
+	}
 	// a cut answer with no call is still ErrCut
 	m = &script{answers: []text.Answer{{Text: "a long explanation", Raw: "a long explanation", Finish: "length"}}}
 	s, _ = New(m, Config{Dir: dir, MaxTokens: 2048})

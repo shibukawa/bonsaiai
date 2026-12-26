@@ -22,8 +22,8 @@ import (
 )
 
 // Names are the tools, in the order they are offered: read, edit, write, bash, search, fetch,
-// check. With Config.Memory, remember and forget follow them.
-var Names = []string{"read", "edit", "write", "bash", "search", "fetch", "check"}
+// check, explore. With Config.Memory, remember and forget follow them.
+var Names = []string{"read", "edit", "write", "bash", "search", "fetch", "check", "explore"}
 
 // DefaultTools are the tools offered when Config.Tools names none: the four coding tools.
 // search (the web, or Wikipedia) and fetch (a page) are offered when named.
@@ -185,7 +185,7 @@ func (s *Session) tool(name string) *Tool {
 	case "write":
 		return &Tool{
 			Name:   "write",
-			Rule:   "Use write only for a new file or a complete rewrite.",
+			Rule:   "Use write only for a new file or a complete rewrite. Build new code in small steps: a short first file (under 120 lines) that compiles, then a piece at a time. Put code in the call, not in your thinking.",
 			Writes: true,
 			Decl: decl(`{"name": "write", "description": "Create a file, or replace its whole content. Parent directories are created.",
  "parameters": {"type": "object", "properties": {
@@ -241,6 +241,17 @@ func (s *Session) tool(name string) *Tool {
   "required": ["command"]}}`),
 			Describe: func(args map[string]any) string { return str(args, "command") },
 			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.setCheck(ctx, args) },
+		}
+	case "explore":
+		return &Tool{
+			Name: "explore",
+			Rule: "To find code, call explore with its name (a function, a type, Type.Method) or a few words before you grep or read files: one call shows its source, what uses it, what it uses and its tests.",
+			Decl: decl(`{"name": "explore", "description": "Find code by name: the source of a function, method or type with its file and lines, what uses it, what it uses and the tests that reach it. A name is Name, Type.Method, pkg.Name or a file's path; give several separated by spaces. Other words list the names whose names or comments have them.",
+ "parameters": {"type": "object", "properties": {
+  "query": {"type": "string", "description": "Names of the code, or words"}},
+  "required": ["query"]}}`),
+			Describe: func(args map[string]any) string { return str(args, "query") },
+			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.explore(args) },
 		}
 	case "remember":
 		return &Tool{
