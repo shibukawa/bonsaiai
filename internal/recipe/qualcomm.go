@@ -103,6 +103,10 @@ type Qualcomm struct {
 //   - Embedding: the token embedding's type (--token-embedding-type), llama-quantize's own when
 //     empty (q6_k for q4_0)
 //   - Tensors: the types of tensors by name (--tensor-type NAME=TYPE)
+//   - QAT: the grid the checkpoint was trained on (q4_0: Google's quantization-aware releases):
+//     the package's Q4_0 tensors are quantized again from the BF16 GGUF onto it
+//     (ggml.QuantizeQ4_0Grid), each block's scale fit, where llama-quantize puts about 4 blocks
+//     in 10 on another grid
 //   - Context: the positions the cache holds when it runs (32768 when 0); not of the package,
 //     so not in GGMLFingerprint
 //   - Memory: the machine's memory in GB it runs on ggml's graphs from (chat.MachineMemory),
@@ -116,6 +120,7 @@ type QualcommGGML struct {
 	Quant     string                 `yaml:"quant"`
 	Embedding string                 `yaml:"embedding,omitempty"`
 	Tensors   map[string]string      `yaml:"tensors,omitempty"`
+	QAT       string                 `yaml:"qat,omitempty" json:",omitempty"`
 	Context   int                    `yaml:"context,omitempty" json:"-"`
 	Memory    int                    `yaml:"memory,omitempty" json:"-"`
 	Requant   map[string]GGMLRequant `yaml:"requant,omitempty" json:"-"`
@@ -175,6 +180,10 @@ func (g QualcommGGML) check(at string) error {
 		return fmt.Errorf("%s.embedding: %q", at, g.Embedding)
 	case g.Context < 0:
 		return fmt.Errorf("%s.context: %d", at, g.Context)
+	case g.QAT != "" && g.QAT != "q4_0":
+		return fmt.Errorf("%s.qat: %q (q4_0, the one grid fit)", at, g.QAT)
+	case g.QAT != "" && g.Quant != g.QAT:
+		return fmt.Errorf("%s.qat: %s with quant %s (the grid is fit to the quant's tensors)", at, g.QAT, g.Quant)
 	}
 	for n, t := range g.Tensors {
 		if n == "" || !ggmlType.MatchString(t) {
