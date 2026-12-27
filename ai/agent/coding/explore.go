@@ -2,6 +2,7 @@ package coding
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -53,8 +54,86 @@ const exploreChars = 2500
 // offered explore, grepped 18 times a task and called it 0.4 times (agentbench, 2026-12-25).
 const maxGrepHints = 2
 
+// maxCodeHints is how many commands of a task are followed by what the code's map knows of
+// them (Config.CodeHints), and codeHintChars the most characters of one.
+const (
+	maxCodeHints  = 6
+	codeHintChars = 700
+)
+
 // grepWordRe matches a grep's pattern that is one name: Store.Save, AddComment, "liftToTop".
 var grepWordRe = regexp.MustCompile(`^['"]?(?:func |type |\(\*?)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\(?['"]?$`)
+
+// codeHints is what follows a command's output from the code's map. With Config.CodeHints: after
+// ls of a directory of Go code its files with their declarations, after a grep of a name (or a
+// word) where it is defined and who uses it, each once a task and maxCodeHints at most: what
+// explore would tell, in the commands every model already runs (agentbench's scrum track,
+// 2026-12-28: FrogNano-4B ran grep 272 times and explore 15, Gemma 4 E4B ls 41 times and
+// asked explore for directories). Without it, when explore is offered, a grep of a name is
+// followed by a hint to call explore (grepHint).
+func (s *Session) codeHints(command string) string {
+	if !s.cfg.CodeHints {
+		return s.grepHint(command)
+	}
+	g := s.codeGraph()
+	if g == nil {
+		return ""
+	}
+	if s.hinted == nil {
+		s.hinted = map[string]bool{}
+	}
+	var sb strings.Builder
+	add := func(key, text string) {
+		if text == "" || s.hinted[key] || s.codeHinted >= maxCodeHints {
+			return
+		}
+		s.hinted[key] = true
+		s.codeHinted++
+		sb.WriteString("\n[" + text + "]")
+	}
+	for _, dir := range lsDirs(command) {
+		if g.HasCode(dir) {
+			add("ls "+dir, g.Outline(dir, codeHintChars))
+		}
+	}
+	if name := grepName(command); name != "" {
+		add("grep "+name, g.Brief(name, codeHintChars/2))
+	}
+	if sb.Len() > 0 && s.has("explore") && !s.hinted["explore"] {
+		s.hinted["explore"] = true
+		sb.WriteString("\n[explore NAME shows a name's source, what uses it and its tests in one call.]")
+	}
+	return sb.String()
+}
+
+// lsDirs are the directories an ls of the command lists (relative to the working directory,
+// "." for it), nil for another command: ls -F internal/ web/ is internal and web.
+func lsDirs(command string) []string {
+	var out []string
+	for _, part := range strings.FieldsFunc(command, func(r rune) bool { return r == ';' || r == '&' }) {
+		f := strings.Fields(part)
+		if len(f) == 0 || f[0] != "ls" || strings.Contains(part, "|") {
+			continue
+		}
+		var dirs []string
+		for _, a := range f[1:] {
+			if !strings.HasPrefix(a, "-") {
+				dirs = append(dirs, a)
+			}
+		}
+		if len(dirs) == 0 {
+			dirs = []string{"."}
+		}
+		for _, d := range dirs {
+			d = path.Clean(strings.Trim(d, `'"`))
+			if path.IsAbs(d) || d == ".." || strings.HasPrefix(d, "../") || strings.ContainsAny(d, "*?") {
+				continue
+			}
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
 // grepHint is the line after a command that greps for a name of the code, when explore is
 // offered and the code's map knows the name: that explore shows its source, uses and tests in

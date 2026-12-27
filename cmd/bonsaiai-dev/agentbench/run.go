@@ -20,9 +20,10 @@ import (
 // Configs are the ways the agent is run: plain (its four tools, and --no-check, without which
 // it finds a check for the directory), check (--check with the track's test command), tool
 // (the tool check among its tools, for the model to register the command itself), explore
-// (check, and the tool explore of ai/codegraph) and map (explore, and the code's map in the
-// system prompt). Every config has the test command in AGENTS.md.
-var Configs = []string{"plain", "check", "tool", "explore", "map"}
+// (check, the tool explore of ai/codegraph and the map's hints after ls and grep), map (explore,
+// and the code's map in the system prompt) and hints (check and the hints alone, no new tool:
+// for a model that does not call explore). Every config has the test command in AGENTS.md.
+var Configs = []string{"plain", "check", "tool", "explore", "map", "hints"}
 
 // mapChars is the size of the code's map of the config map (--code-map).
 const mapChars = 2000
@@ -34,7 +35,7 @@ type RunCmd struct {
 	Work    string   `default:"agentbench/work" type:"path" placeholder:"DIR" help:"Where each exercise's files are kept: DIR/CONFIG/MODEL/LANG/NAME with the agent's copy (repo), what it printed (agent.log), its requests (dump) and the copy that was scored (score)."`
 	Agent   string   `default:"bonsaiai-agent" placeholder:"COMMAND" help:"The bonsaiai-agent to run (one built from the checkout being measured)."`
 	Model   string   `short:"m" required:"" placeholder:"NAME" help:"The chat model, as bonsaiai-agent -m takes it."`
-	Config  string   `default:"check" enum:"plain,check,tool,explore,map" help:"How the agent is run: plain (read, edit, write, bash), check (--check with the test command), tool (the tool check among the tools), explore (check and the tool explore: a name's source, uses and tests from a map of the code), map (explore and that map in the system prompt)."`
+	Config  string   `default:"check" enum:"plain,check,tool,explore,map,hints" help:"How the agent is run: plain (read, edit, write, bash), check (--check with the test command), tool (the tool check among the tools), explore (check, the tool explore: a name's source, uses and tests from a map of the code, and that map's hints after ls and grep), map (explore and that map in the system prompt), hints (check and the hints alone, no new tool)."`
 	Split   string   `default:"dev" enum:"dev,heldout,all" help:"The problems to run: dev (a third, to tune on), heldout (the others: only once the dev numbers are final), all."`
 	Only    []string `placeholder:"ID|LANG|TIER" help:"Only these problems: IDs (go/two-fer), languages (go) or tiers (easy, polyglot)."`
 	Limit   int      `placeholder:"N" help:"At most this many problems."`
@@ -141,9 +142,11 @@ func (c *RunCmd) one(ctx context.Context, p Problem, r *Result) error {
 	case "tool":
 		args = append(args, "--no-check", "--tools", "read,edit,write,bash,check")
 	case "explore":
-		args = append(args, "--check", t.Check, "--tools", "read,edit,write,bash,explore")
+		args = append(args, "--check", t.Check, "--tools", "read,edit,write,bash,explore", "--code-hints")
 	case "map":
-		args = append(args, "--check", t.Check, "--tools", "read,edit,write,bash,explore", fmt.Sprintf("--code-map=%d", mapChars))
+		args = append(args, "--check", t.Check, "--tools", "read,edit,write,bash,explore", "--code-hints", fmt.Sprintf("--code-map=%d", mapChars))
+	case "hints":
+		args = append(args, "--check", t.Check, "--code-hints")
 	default:
 		args = append(args, "--no-check") // the agent finds a check for the directory otherwise
 	}

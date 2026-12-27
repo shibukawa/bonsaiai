@@ -34,23 +34,34 @@ func (o *ExploreOptions) defaults() {
 	def(&o.Uses, 6)
 }
 
-// Explore answers a query of the agent's explore tool: names of the code (a function, a type,
-// Type.Method, pkg.Name, a file's path), separated by spaces or commas, or words. For each name
-// found, the symbol's source and where it is, who uses it, what it uses and its tests; for
-// words, the symbols whose names or comments have them. The files are read again first when
-// they changed. It returns the answer and the files whose lines it shows (relative, with
-// slashes).
+// Explore answers a query of the agent's explore tool, as small models ask it: names of the
+// code (a function, a type, Type.Method, pkg.Name), a file's or a directory's path, or words
+// ("close sprint": CloseSprint). The best match is shown with its source, where it is, who uses
+// it, what it uses and its tests; the others that match are listed after it. A directory is
+// its files with their declarations (Outline). The files are read again first when they
+// changed. It returns the answer and the files whose lines it shows (relative, with slashes).
+//
+// agentbench's scrum track (2026-12-28): of Gemma 4 E4B's 64 calls, 25 found nothing (a
+// directory, "close sprint" for CloseSprint) and 20 were a list to name one of, which cost a
+// round each.
 func (g *Graph) Explore(query string, o ExploreOptions) (string, []string) {
 	o.defaults()
 	g.Refresh()
+	q := strings.TrimSpace(query)
+	if dir, ok := g.dirOf(q); ok {
+		out := g.Outline(dir, o.Chars-120)
+		return out + "\nexplore NAME shows one's source, what uses it and its tests.", nil
+	}
+	if out := g.fileOutline(q, o.Chars); out != "" {
+		return out, nil
+	}
+	terms := strings.FieldsFunc(q, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' || r == ';' })
 	var found []*Symbol
-	var missing []string
-	terms := strings.FieldsFunc(query, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' || r == ';' })
+	exact := true // every term a name of the code
 	for _, t := range terms {
 		syms := g.Lookup(t)
 		if len(syms) == 0 {
-			missing = append(missing, t)
-			continue
+			exact = false
 		}
 		for _, s := range syms {
 			if !slices.Contains(found, s) {
@@ -58,46 +69,41 @@ func (g *Graph) Explore(query string, o ExploreOptions) (string, []string) {
 			}
 		}
 	}
-	var sb strings.Builder
-	if len(found) == 0 {
+	g.rank(found)
+	if len(terms) > 1 {
+		// a phrase of a name's words (board move: Board.Move, not Board): those first
+		var whole []*Symbol
+		for _, s := range g.search(terms, 5) {
+			if nameHasAll(s, terms) {
+				whole = append(whole, s)
+			}
+		}
+		found = append(whole, slices.DeleteFunc(found, func(s *Symbol) bool { return slices.Contains(whole, s) })...)
+	}
+	if !exact || len(found) == 0 {
+		// words, or names with words: the symbols the whole query's words name best first
 		hits := g.search(terms, 10)
-		if len(hits) == 0 {
-			return fmt.Sprintf("No code here is named %s, and no name or comment has those words. Try another name, or bash with grep.", strings.Join(terms, " or ")), nil
+		for _, s := range found {
+			if !slices.Contains(hits, s) {
+				hits = append(hits, s)
+			}
 		}
-		fmt.Fprintf(&sb, "No code is named %s. Names and comments with those words:\n", strings.Join(terms, " or "))
-		for _, s := range hits {
-			sb.WriteString(g.oneLiner(s) + "\n")
-		}
-		sb.WriteString("Call explore with one of these names to see its code.")
-		return sb.String(), nil
+		found = hits
 	}
-	if len(missing) > 0 {
-		fmt.Fprintf(&sb, "Nothing is named %s.\n", strings.Join(missing, ", "))
+	if len(found) == 0 {
+		return fmt.Sprintf("No code here matches %q. %s", q, g.packages(".", 600)), nil
 	}
-	// a file's path, or a name many things have: list them, the source of none
-	if len(found) > o.Shown*2 {
-		fmt.Fprintf(&sb, "%d definitions match; name one (Type.Method, pkg.Name) to see its code:\n", len(found))
-		for i, s := range found {
-			if sb.Len() > o.Chars-200 {
-				fmt.Fprintf(&sb, "[%d more]\n", len(found)-i)
+	var sb strings.Builder
+	best := found[0]
+	g.describe(&sb, best, o, o.Chars)
+	shown := []string{best.File}
+	if len(found) > 1 {
+		sb.WriteString("Also matching (explore NAME for its code):\n")
+		for _, s := range found[1:min(len(found), 9)] {
+			if sb.Len() > o.Chars-150 {
 				break
 			}
-			sb.WriteString(g.oneLiner(s) + "\n")
-		}
-		return strings.TrimRight(sb.String(), "\n"), nil
-	}
-	var shown []string
-	for i, s := range found {
-		if i >= o.Shown {
-			sb.WriteString("Also (explore " + s.Qual() + "): " + g.oneLiner(s) + "\n")
-			continue
-		}
-		if i > 0 {
-			sb.WriteString("\n")
-		}
-		g.describe(&sb, s, o, o.Chars-sb.Len())
-		if !slices.Contains(shown, s.File) {
-			shown = append(shown, s.File)
+			sb.WriteString("  " + s.Qual() + " " + g.oneLiner(s) + "\n")
 		}
 	}
 	out := strings.TrimRight(sb.String(), "\n")
@@ -105,6 +111,60 @@ func (g *Graph) Explore(query string, o ExploreOptions) (string, []string) {
 		out = string(r[:o.Chars]) + "\n[...]"
 	}
 	return out, shown
+}
+
+// nameHasAll says that the symbol's name (with its receiver) has every word of the terms.
+func nameHasAll(s *Symbol, terms []string) bool {
+	name := splitName(s.Qual())
+	for _, t := range terms {
+		for _, w := range splitName(t) {
+			if !stopWords[w] && !slices.Contains(name, w) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// rank orders symbols of one name: the code before its tests, functions and types before
+// variables, the most used first.
+func (g *Graph) rank(syms []*Symbol) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	score := func(s *Symbol) int {
+		n := len(g.in[s])
+		if s.Test || strings.HasSuffix(s.File, "_test.go") {
+			n -= 1000
+		}
+		if s.Kind == Var || s.Kind == Const {
+			n -= 100
+		}
+		if s.Abstract {
+			n -= 10
+		}
+		return n
+	}
+	slices.SortStableFunc(syms, func(a, b *Symbol) int { return score(b) - score(a) })
+}
+
+// dirOf is the directory of the code a query names ("internal/service", "./internal/api/"),
+// when it is one with Go files or packages beneath it.
+func (g *Graph) dirOf(q string) (string, bool) {
+	d := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(q), "./"), "/")
+	if d == "" || strings.ContainsAny(d, " ,") || strings.HasSuffix(d, ".go") {
+		return "", false
+	}
+	if d == "." {
+		return ".", true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for rel := range g.files {
+		if strings.HasPrefix(rel, d+"/") {
+			return d, true
+		}
+	}
+	return "", false
 }
 
 // describe writes a symbol: where it is, its source, its uses, its calls and its tests.
@@ -208,6 +268,7 @@ func (g *Graph) search(terms []string, n int) []*Symbol {
 			}
 		}
 	}
+	words = slices.DeleteFunc(words, func(w string) bool { return stopWords[w] })
 	if len(words) == 0 {
 		return nil
 	}
@@ -219,20 +280,25 @@ func (g *Graph) search(terms []string, n int) []*Symbol {
 	for _, s := range g.Symbols() {
 		name := splitName(s.Qual() + " " + s.File)
 		doc := strings.ToLower(s.Doc)
-		score := 0
+		score, inName := 0, 0
 		for _, w := range words {
 			switch {
 			case slices.Contains(name, w):
 				score += 3
-			case strings.Contains(strings.ToLower(s.Qual()), w):
+				inName++
+			case strings.Contains(strings.ToLower(s.Qual()), w) || slices.ContainsFunc(name, func(n string) bool { return len(w) > 3 && strings.HasPrefix(n, w) }):
 				score += 2
+				inName++
 			case strings.Contains(doc, w):
 				score++
 			}
 		}
+		if inName == len(words) && len(words) > 1 {
+			score += 3 // every word in its name: close sprint is CloseSprint
+		}
 		if score > 0 {
-			if s.Test {
-				score-- // the code first, its tests after
+			if s.Test || strings.HasSuffix(s.File, "_test.go") {
+				score -= 5 // the code first, its tests and their helpers after
 			}
 			hits = append(hits, hit{s, score})
 		}
@@ -244,6 +310,11 @@ func (g *Graph) search(terms []string, n int) []*Symbol {
 	}
 	return out
 }
+
+// stopWords are words of a query that name nothing.
+var stopWords = map[string]bool{"the": true, "a": true, "an": true, "of": true, "in": true, "to": true, "and": true,
+	"or": true, "for": true, "is": true, "on": true, "by": true, "with": true, "func": true, "function": true,
+	"method": true, "type": true, "code": true, "go": true}
 
 // splitName splits a name into its words in lower case: HTTPServer.ServeHTTP is http, server,
 // serve, http; read_file is read, file.

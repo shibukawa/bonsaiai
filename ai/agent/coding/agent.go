@@ -159,6 +159,11 @@ type Config struct {
 	CodeMap int
 	// codeMap is that map, made by New
 	codeMap string
+	// CodeHints follows commands' output with what the map of the code knows of them: after ls
+	// of a directory of Go code its files' declarations, after a grep of a name where it is
+	// defined and who uses it (explore.go). It brings explore's answers to a model that does
+	// not call explore.
+	CodeHints bool
 }
 
 func (c *Config) defaults() error {
@@ -339,8 +344,10 @@ type Session struct {
 	// graph is the map of the working directory's code, for explore and CodeMap (built when
 	// first wanted: explore.go)
 	graph *codegraph.Graph
-	// grepHints are the hints of explore given after a grep in this task (explore.go)
-	grepHints int
+	// grepHints are the hints of explore given after a grep in this task, codeHinted the hints of
+	// the code's map after a command (CodeHints) and hinted what they were of (explore.go)
+	grepHints, codeHinted int
+	hinted                map[string]bool
 }
 
 // New makes a session of the model with the config.
@@ -456,7 +463,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 // task is dropped from the conversation: nothing turns them into text for it.
 func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media, ev Events) (string, error) {
 	s.taskAt, s.compacted, s.note = len(s.msgs), 0, ev.Note
-	s.task, s.grepHints = task, 0
+	s.task, s.grepHints, s.codeHinted, s.hinted = task, 0, 0, map[string]bool{}
 	s.taskMsg = s.request(ctx, task)
 	s.msgs = append(s.msgs, text.Message{Role: "user", Text: s.taskMsg, Media: media})
 	var prev, prevCall string                     // the content and the call of the round before
@@ -838,7 +845,7 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) (string
 	} else {
 		out = t.Run(ctx, args)
 		if t.Name == "bash" {
-			out.Text += s.grepHint(str(args, "command")) // explore.go
+			out.Text += s.codeHints(str(args, "command")) // explore.go
 		}
 		if t.Name == "bash" && !out.Failed {
 			// files printed with cat, head, sed -n...: read, as with read (smallfix.go)

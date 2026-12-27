@@ -2,6 +2,9 @@ package coding
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -78,5 +81,51 @@ func TestGrepHint(t *testing.T) {
 	}
 	if got := sess(t, Config{Dir: dir, Tools: []string{"bash"}}).grepHint("grep -n add main.go"); got != "" {
 		t.Errorf("without explore: %q", got)
+	}
+}
+
+// With CodeHints, ls of a directory of Go code is followed by its files' declarations and a grep
+// of a name by where it is defined, each once a task.
+func TestCodeHints(t *testing.T) {
+	skipShell(t)
+	dir := project(t)
+	os.MkdirAll(filepath.Join(dir, "calc"), 0o755)
+	os.WriteFile(filepath.Join(dir, "calc", "calc.go"), []byte("package calc\n\n// Sum adds.\nfunc Sum(a, b int) int { return a + b }\n"), 0o644)
+	s := sess(t, Config{Dir: dir, Tools: []string{"bash"}, CodeHints: true})
+	ls := func(cmd string) string {
+		out, _ := s.call(context.Background(), call("bash", map[string]any{"command": cmd}), Events{})
+		return out
+	}
+	if got := ls("ls -F calc/"); !strings.Contains(got, "calc.go\n[Go code in calc (package calc):\ncalc.go: Sum]") {
+		t.Errorf("ls: %q", got)
+	}
+	if got := ls("ls calc"); strings.Contains(got, "[Go code") {
+		t.Errorf("ls again: %q", got)
+	}
+	if got := ls("grep -rn add ."); !strings.Contains(got, "[add is defined at main.go:5: func add(a, b int) int. Used by main (main.go:10)]") {
+		t.Errorf("grep: %q", got)
+	}
+	if got := ls("ls"); !strings.Contains(got, "[Go code in . (package main):\nmain.go: add, main]") {
+		t.Errorf("ls of the root: %q", got)
+	}
+	// without CodeHints nothing follows
+	if got, _ := sess(t, Config{Dir: dir, Tools: []string{"bash"}}).call(context.Background(), call("bash", map[string]any{"command": "ls calc"}), Events{}); strings.Contains(got, "[") {
+		t.Errorf("without CodeHints: %q", got)
+	}
+}
+
+func TestLsDirs(t *testing.T) {
+	for cmd, want := range map[string][]string{
+		"ls":                    {"."},
+		"ls -F internal/ web/":  {"internal", "web"},
+		"ls -la ./internal/api": {"internal/api"},
+		"cd x && ls internal":   {"internal"},
+		"ls internal | grep go": nil,
+		"ls ../other":           nil,
+		"grep -rn ls .":         nil,
+	} {
+		if got := lsDirs(cmd); !slices.Equal(got, want) {
+			t.Errorf("lsDirs(%q) = %q, want %q", cmd, got, want)
+		}
 	}
 }

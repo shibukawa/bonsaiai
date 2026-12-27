@@ -173,11 +173,34 @@ func TestExplore(t *testing.T) {
 	if !slices.Equal(shown, []string{"board/board.go"}) {
 		t.Errorf("shown: %v", shown)
 	}
-	if out, _ := g.Explore("stone", ExploreOptions{}); !strings.Contains(out, "board/board.go:15 func (b *Board) Move(x, y int) bool // Move puts a stone.") {
+	// words: the best match's source (a comment's word, a phrase of a name's words)
+	if out, _ := g.Explore("stone", ExploreOptions{}); !strings.HasPrefix(out, "board/board.go lines 15-18, method Board.Move:") {
 		t.Errorf("words:\n%s", out)
 	}
-	if out, _ := g.Explore("nothing_here", ExploreOptions{}); !strings.HasPrefix(out, "No code here is named nothing_here") {
+	if out, _ := g.Explore("board move", ExploreOptions{}); !strings.HasPrefix(out, "board/board.go lines 15-18, method Board.Move:") {
+		t.Errorf("a phrase:\n%s", out)
+	}
+	// a directory: its files and their names
+	if out, _ := g.Explore("board/", ExploreOptions{}); !strings.Contains(out, "Go code in board (package board):\nboard.go: type Board, New, Board.Move, Board.free, type Log, Log.Add, type Other, Other.Add\nand 1 test files") {
+		t.Errorf("a directory:\n%s", out)
+	}
+	// a name many things have: the most used one's source, the others listed
+	if out, _ := g.Explore("Add", ExploreOptions{}); !strings.HasPrefix(out, "board/board.go lines 25-25, method Log.Add:") || !strings.Contains(out, "Also matching (explore NAME for its code):\n  Other.Add ") {
+		t.Errorf("many:\n%s", out)
+	}
+	if out, _ := g.Explore("nothing_here", ExploreOptions{}); !strings.HasPrefix(out, `No code here matches "nothing_here". The Go packages: . (1 files), board (1 files)`) {
 		t.Errorf("none:\n%s", out)
+	}
+	// a file: its declarations with their lines
+	if out, _ := g.Explore("board/board.go", ExploreOptions{}); !strings.HasPrefix(out, "board/board.go declares:\n  line 6: type Board struct\n  line 12: func New(n int) *Board\n") {
+		t.Errorf("a file:\n%s", out)
+	}
+	// Brief: a name's definition and users; a word's names
+	if got := g.Brief("free", 300); got != "Board.free is defined at board/board.go:20: func (b *Board) free(x, y int) bool. Used by Board.Move (board/board.go:17)" {
+		t.Errorf("Brief(free) = %q", got)
+	}
+	if got := g.Brief("stone", 300); !strings.HasPrefix(got, "code named like stone: Board.Move (board/board.go:15)") {
+		t.Errorf("Brief(stone) = %q", got)
 	}
 	// a change on the disk is read before the next query
 	p := filepath.Join(dir, "main.go")

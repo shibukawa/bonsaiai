@@ -82,6 +82,7 @@ type agentFlags struct {
 	Notes       bool   `default:"true" negatable:"" help:"Keep notes between conversations: the tools remember and forget are offered, the newest notes are in the system prompt and the others are found for each task by its words. They are kept in the user's settings (~/.config/bonsaiai/memory), a set for each working directory (/session switches)."`
 	CoreChars   int    `default:"1200" placeholder:"CHARS" help:"Most characters of notes in the system prompt."`
 	Found       int    `default:"3" placeholder:"N" help:"Most notes found for each task besides those of the system prompt (-1 for none)."`
+	CodeHints   bool   `name:"code-hints" help:"Follow ls of a directory of Go code with its files' declarations, and a grep of a name with where it is defined and who uses it (a map of the code; for a model that does not call explore)."`
 	CodeMap     int    `name:"code-map" default:"0" placeholder:"CHARS" help:"Most characters of a map of the working directory's code in the system prompt: each file with the declarations others use most (Go); 0 for none."`
 	FoldMatches int    `default:"3" placeholder:"N" help:"Most lines of an old tool result kept when it is folded to fit the context, besides its first: those that share the most words with the task (-1 for none)."`
 	chatcli.LoadFlags
@@ -361,7 +362,7 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 	return coding.Config{
 		Dir: work, Tools: chatcli.Split(f.Tools), System: opening, Instructions: instructions,
 		Rules: ma.Rules, Think: think, KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.SamplingFor(e),
-		MaxTokens: maxTokens, Reserve: maxTokens, Steps: steps, Dump: f.Dump, Log: os.Stderr, ContextLimit: compactAt(f.CompactAt), CodeMap: f.CodeMap,
+		MaxTokens: maxTokens, Reserve: maxTokens, Steps: steps, Dump: f.Dump, Log: os.Stderr, ContextLimit: compactAt(f.CompactAt), CodeMap: f.CodeMap, CodeHints: f.CodeHints,
 		Frames: f.Frames,
 		Search: searcher, SearchFirst: f.SearchFirst, AllowList: chatcli.Split(f.Allow), Check: check, CheckFound: from != "",
 		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: chatcli.Split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,
