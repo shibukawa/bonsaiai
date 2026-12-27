@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -48,7 +49,7 @@ func planDrafter(ctx context.Context, s Setup, a *llm.Arch, backend, mtp, pdir s
 	if backend != llm.BackendCoreAI || s.Draft <= 1 || s.MTP == MTPOff || mtp != "" || devenv.IsOff("dflash") {
 		return nil, nil
 	}
-	repo := RecipeValue(s.Name, s.Repo, backend, "drafter")
+	repo := cmp.Or(s.Drafter, RecipeValue(s.Name, s.Repo, backend, "drafter"))
 	if repo == "" {
 		return nil, nil
 	}

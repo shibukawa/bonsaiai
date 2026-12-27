@@ -22,6 +22,8 @@ type RunEntry struct {
 	KV      *string `yaml:"kv"`
 	// FormatFor gives some tensors another weight format: SUBSTRING=FORMAT rules (Run.FormatFor).
 	FormatFor *[]string `yaml:"format_for"`
+	// Drafter is the drafter of its Core AI programs, OWNER/NAME@COMMIT (Run.Drafter).
+	Drafter *string `yaml:"drafter"`
 }
 
 // variantEntry is a variant in a definition file: variants: {16: {memory: 2.3, prefill: auto}}.
@@ -98,6 +100,12 @@ func toRun(e RunEntry) (Run, error) {
 		}
 		r.FormatFor = strings.Join(*e.FormatFor, ",")
 	}
+	if e.Drafter != nil {
+		r.Drafter = strings.TrimSpace(*e.Drafter)
+		if base, rev, _ := strings.Cut(r.Drafter, "@"); !strings.Contains(base, "/") || len(rev) < 8 {
+			return r, fmt.Errorf("drafter %q is not OWNER/NAME@COMMIT", r.Drafter)
+		}
+	}
 	if e.Tier != nil {
 		if r.Tier = strings.TrimSpace(*e.Tier); r.Tier == "" {
 			return r, fmt.Errorf("tier is empty (none for no shorter caches)")
@@ -118,7 +126,7 @@ func toChips(m Model, es map[string]*RunEntry) (map[string]Run, error) {
 			return nil, fmt.Errorf("chips: %q is not a chip whose exports differ (%s; the last stands for the later chips)", chip, strings.Join(ExportChips, ", "))
 		}
 		if m.Kind != KindChat {
-			return nil, fmt.Errorf("chips: %s: prefill, format, context, paged, tier, codes and format_for are for chat models (bonsaiai-chat)", chip)
+			return nil, fmt.Errorf("chips: %s: prefill, format, context, paged, tier, codes, format_for and drafter are for chat models (bonsaiai-chat)", chip)
 		}
 		if e == nil {
 			return nil, fmt.Errorf("chips: %s gives nothing", chip)

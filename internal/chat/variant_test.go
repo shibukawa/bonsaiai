@@ -188,6 +188,7 @@ func TestVariantErrors(t *testing.T) {
 		{"nothing", "    variants:\n      16: {}\n", "gives nothing"},
 		{"variant prefill", "    variants:\n      16: {prefill: never}\n", "variant of 16 GB: prefill"},
 		{"unknown key", "    variants:\n      16: {memroy: 3}\n", "memroy"},
+		{"drafter", "    chips:\n      M1: {drafter: test/drafter}\n", "not OWNER/NAME@COMMIT"},
 		{"not chat", "    kind: depth\n    prefill: \"off\"\n", "for chat models"},
 		// how an export for AMD's NPU is made is model-recipes.yaml's
 		{"amd_export", "    amd_export: gptoss\n", "amd_export"},
@@ -330,7 +331,7 @@ models:
     variants:
       16: {tier: auto}
     chips:
-      M1: {format: lut6, format_for: [mlp.gate_proj=lut4, embed_tokens=lut6r], prefill: "off"}
+      M1: {format: lut6, format_for: [mlp.gate_proj=lut4, embed_tokens=lut6r], prefill: "off", drafter: "test/drafter@0123456789abcdef"}
       M2: {context: 8192}
 `)
 	if err != nil || warn != "" {
@@ -342,8 +343,8 @@ models:
 		gb   int
 		want Run
 	}{
-		{"M1", 16, Run{Format: "lut6", FormatFor: "mlp.gate_proj=lut4,embed_tokens=lut6r", Prefill: PrefillOff, Tier: "auto"}},
-		{"M1", 8, Run{Format: "lut6", FormatFor: "mlp.gate_proj=lut4,embed_tokens=lut6r", Prefill: PrefillOff}},
+		{"M1", 16, Run{Format: "lut6", FormatFor: "mlp.gate_proj=lut4,embed_tokens=lut6r", Prefill: PrefillOff, Tier: "auto", Drafter: "test/drafter@0123456789abcdef"}},
+		{"M1", 8, Run{Format: "lut6", FormatFor: "mlp.gate_proj=lut4,embed_tokens=lut6r", Prefill: PrefillOff, Drafter: "test/drafter@0123456789abcdef"}},
 		{"M2", 16, Run{Format: "lut8", Context: 8192, Tier: "auto"}},
 		{"M4", 16, Run{Format: "lut8", Context: 8192, Tier: "auto"}},
 		{"", 16, Run{Format: "lut8", Tier: "auto"}},

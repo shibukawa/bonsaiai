@@ -281,6 +281,10 @@ type Setup struct {
 	// FormatFor gives some tensors another format than Format (llm.Options.FormatFor,
 	// "SUBSTRING=FORMAT" entries, such as per_layer=lut8); the programs' names carry them.
 	FormatFor []string
+	// Drafter is the drafter the programs draft with (Run.Drafter, OWNER/NAME@COMMIT), in place
+	// of the recipe's apple.convert drafter: a chip's own (models.yaml chips), which a Mac reads
+	// without the recipes. "" for the recipe's.
+	Drafter string
 	// Experts is the format of the experts the host runs (Run.Experts: a plan of the recipe's
 	// apple.experts in 2 and 3 bits, lowbitexperts.go), "" or ExpertsMXFP4 for the checkpoint's.
 	Experts string

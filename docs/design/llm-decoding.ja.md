@@ -164,6 +164,7 @@ Core AI だけ。MTP の層があるモデルはそちらを使う。
 | LFM3-1.7B | `LiquidAI/LFM3-1.7B-DFlash2@2e542886` (LFM Open License、Liquid AI 自身の DFlash2、0.34 B、ブロック 16、`internal/llm/dflash2` の Liquid 形式。2026-12-23 から) | 層 2 / 6 / 10 / 18 / 22 の出力 (0 始まり、層の後の残差) | 本体の埋め込みを `dv2` に (128000 行のうち 40464) | +0.30 GiB |
 | LFM3-VL-2B | `LiquidAI/LFM3-VL-2B-DFlash2@dcde2473` (LFM Open License、LFM3-1.7B のものと同じ形、2026-12-23) | 文のモデルの層 2 / 6 / 10 / 18 / 22 (画像の行も) | `dv2` | +0.32 GiB |
 | Gemma 4 E2B | `google/gemma-4-E2B-it-assistant@2d874ef7` (Apache-2.0、Google の MTP アシスタント、重み 12 M を fp16、`internal/llm/gemma4` の Assistant、`internal/chat/assist.go`。2026-12-24 から、下) | 本体の最終 norm の後の隠れ状態 (`hidden-out`) と層 13 / 14 の KV | 自身の埋め込み表をホストで、2048 のクラスタのうち上位 32 のトークンに | +0.02 GiB |
+| Gemma 4 E4B | `google/gemma-4-E4B-it-qat-q4_0-unquantized-assistant@27f8d204` (Apache-2.0、QAT 版用、E2B と同じ形で kv ヘッドが 2 つ。2026-12-27 から、下) | 最終 norm の後の隠れ状態 (`hidden-out`) と層 22 / 23 の KV | E2B と同じ | +0.03 GiB |
 
 Gemma 4 E2B は 2026-12-24 まで非公式の rasyosef の DFlash2 (`rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2`、0.32 B:
 層 3 / 13 / 23 / 33 に入る状態、本体の埋め込みで語彙全部、+0.47 GiB) で下書きしていた。下の測った値は、「Google の MTP
@@ -342,6 +343,30 @@ SinglePositionMultiTokenCandidateGenerator) はブロックのドラフタでは
   1 ステップはプログラム 0.8 ms、ホストの選び 0.3〜0.4 ms (1 つの goroutine では 1.5〜2.3 ms)、8 行の確かめ 33〜36 ms。
   Neural Engine で持つのは 1.66 GiB (DFlash2 は 2.10)。コード 5 ではまだ DFlash2 のほうが多く残る (1 回 4.29 対 3.06 トークン)。
   M3 以外のチップ、思考あり、サンプリング、長いプロンプトでは測っていない
+
+### Google の MTP アシスタントの Gemma 4 E4B (2026-12-27)
+
+`google/gemma-4-E4B-it-qat-q4_0-unquantized-assistant@27f8d204` は、E2B のアシスタントを E4B の QAT 版 (幅 2560) に合わせたもの。幅 256 の 4 層で、
+kv ヘッドが 2 つ (E2B は 1 つ)、本体の層 22 (sliding) と 23 (full) の KV を使う。コードは E2B と同じ (`internal/chat/assist.go`、
+レシピの `drafter`)。本体は Google の QAT 版 (`gemma-4-E4B-it-qat-q4_0-unquantized`) を lut6 で。
+
+- 測った値 (M3 16 GB、6 プロンプト、150 トークン、貪欲法、思考なし、1 回に下書き 7 つ):
+
+  | | アシスタントなし | Google のアシスタント |
+  |---|---|---|
+  | 日本語 0 / 1 | 16.2 / 16.0 | 25.0 / 24.9 |
+  | 英語 2 / 3 | 15.9 / 14.8 | 31.3 / 22.5 |
+  | コード 4 / 5 | 15.3 / 19.0 | 38.5 / 45.9 |
+  | 平均 | 16.2 | **31.3** (その前の回は 29.0) |
+
+  本体の 1 回 (8 行) は 65 ms、アシスタントの 1 ステップはプログラム 1.3 ms とホストの選び 0.7〜1.7 ms。1 回の確かめで進むのは
+  1.6〜3.4 トークン。Neural Engine で持つのは 3.36 GiB。思考ありのコードの答え 300 トークン (bonsaiai-chat) は 37.3 トークン/秒
+- 上の値は通常版のアシスタント (`google/gemma-4-E4B-it-assistant@8d0031ea`、プログラムは同じ) のもの。1 つのセッションで
+  交互に: 通常版 29.2、QAT 版 29.3 トークン/秒。QAT 版は文章で少し多く残り (日本語 69 / 70 対 68 / 65、英語 84 / 61 対
+  83 / 56)、コードで少し少ない。QAT 版を採る (M1 も同じ。models.yaml の `chips`、プログラムは MLP を lut4 にしたもの)
+- 1 回の下書きを減らす (7、6、5 行のプログラム): 31.3、32.1、31.7 トークン/秒で、回ごとのばらつきの中。既定の 8 のまま
+- q4_0 で学習した版でも lut4 は採らない: lut8 に対して次のトークンの一致 81 % (lut6 は 95 %)、8 行の 1 回 76.6 ms (lut6 は 82.1)。
+  M2 と長いプロンプトでは測っていない
 
 ## 思考の上限 (`chat.ThinkLimit`、`chat.Request.Think`)
 
