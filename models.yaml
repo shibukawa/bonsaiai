@@ -407,6 +407,11 @@ models:
     # AMD overlays' Q4_1 holds back: KL 0.74 to 0.05 against the plain release's in Q4_1 over the
     # same text, layer 17 the most sensitive)
     from: hf:google/gemma-4-E4B-it-qat-q4_0-unquantized@476025a01dbf99361c062bbeca3d6a76bb4c4566
+    hub:
+      bonsaiai/gemma-4-E4B-it:
+        amd-xdna2: 0e8e8dc07f1abe4f116b40b7248fa221eca0c670
+        apple: 0e8e8dc07f1abe4f116b40b7248fa221eca0c670
+        ggml-hexagon: 0e8e8dc07f1abe4f116b40b7248fa221eca0c670
     exports:
       amd-xdna2:
         gemma-4-E4B-it.amd-npu2: v1 sha256:e1bc6ac9d438806179424d52f66afa43a7466826118487a37ffe9b2d97a58c36
