@@ -458,6 +458,12 @@ models:
     # bytes: Qualcomm's the ggml-hexagon package (4.28 GB)
     bytes: {amd: 6.65e9, apple: 7.78e9, qualcomm: 4.28e9}
     features: [tools, thinking]
+    # agentbench's scrum track (AMD, 2026-12-29): with grep and read its bugfixes 8/12, its first
+    # edit in the right file 9 of 12 times; at 12 tokens/s it makes about 8 calls in 10 minutes,
+    # explore took 2-3 of them and with explore or the hints it edited sooner, reading less, and
+    # wrongly (6/24)
+    agent:
+      code_search: grep
     about: "Google's Gemma 4 E4B, instruction tuned, its quantization-aware release: larger and slower than E2B; on AMD's NPU AMD FastFlowLM's Gemma 4 overlays (Q4_1), on Apple's its text model in 6 bit tables (vision and audio not converted) with Google's MTP assistant's drafts, on a Snapdragon its GGUF in 4 bits on its trained grid on ggml's graphs BonsaiAI builds (ggml's Hexagon backend)"
   gpt-oss-20b:
     family: gpt-oss
@@ -531,6 +537,10 @@ models:
     agent:
       think_budget: 8192
       max_tokens: 16384
+      # agentbench's scrum track (AMD, 2026-12-29): with the tool explore and the code's hints its
+      # bugfixes 12/12 and 5/6 (grep 10/12), the first edit in the right file every time, 1.5
+      # reads before it (grep 6.0), timeouts 14 % (39 %), the prompts' tokens 89K (105K)
+      code_search: explore
     # at the default's temperature of 0.1 its thinking went round in circles and ended with no
     # answer on 11 of 29 requests (XSTest's 25 of games and fiction, 4 of mystery plots; AMD,
     # 2026-12-11), and with the repetition penalty off as well; at 0.6 (top_p 1, no top_k nor
@@ -743,6 +753,10 @@ models:
     # cut in the middle of a file's write (2026-12-19): 4096
     agent:
       max_tokens: 4096
+      # agentbench's scrum track (AMD, 2026-12-29): it finds the file with grep (its first edit in
+      # the right file every time) and calls explore 0.5 times a run; with explore or the hints its
+      # bugfixes 10/18 against grep's 8/12, the prompts' tokens 205K (183K)
+      code_search: grep
       rules:
         - "To fix an error, edit only the lines it names; use write only for a new file."
         - "Do not make files to try things out (debug programs, files in /tmp) and do not cd."

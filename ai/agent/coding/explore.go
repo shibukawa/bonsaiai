@@ -2,6 +2,7 @@ package coding
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -71,18 +72,20 @@ var grepWordRe = regexp.MustCompile(`^['"]?(?:func |type |\(\*?)?([A-Za-z_][A-Za
 // 2026-12-28: FrogNano-4B ran grep 272 times and explore 15, Gemma 4 E4B ls 41 times and
 // asked explore for directories). Without it, when explore is offered, a grep of a name is
 // followed by a hint to call explore (grepHint).
-func (s *Session) codeHints(command string) string {
-	if !s.cfg.CodeHints {
-		return s.grepHint(command)
-	}
-	g := s.codeGraph()
-	if g == nil {
-		return ""
-	}
+func (s *Session) codeHints(command, output string) string {
 	if s.hinted == nil {
 		s.hinted = map[string]bool{}
 	}
+	general := s.searchHints(command, output)
+	if !s.cfg.CodeHints {
+		return general + s.grepHint(command)
+	}
+	g := s.codeGraph()
+	if g == nil {
+		return general
+	}
 	var sb strings.Builder
+	sb.WriteString(general)
 	add := func(key, text string) {
 		if text == "" || s.hinted[key] || s.codeHinted >= maxCodeHints {
 			return
@@ -104,6 +107,102 @@ func (s *Session) codeHints(command string) string {
 		sb.WriteString("\n[explore NAME shows a name's source, what uses it and its tests in one call.]")
 	}
 	return sb.String()
+}
+
+// grepRepeats is the search of a task for the same pattern after which the agent says that it
+// finds the same lines: FrogNano-4B grepped for the same pattern 5 times or more in 9 of 28 runs
+// (agentbench's scrum track, 2026-12-28), once 25 times for func min.
+const grepRepeats = 3
+
+// searchHints are what follows a search whatever the code search: after a grep for the
+// definition of a name Go predeclares (func min, type any), or one that found nothing, that it is
+// the language's own, which no file defines (FrogNano-4B
+// grepped for func min 25 times in a run), and at the grepRepeats'th search for one pattern in a
+// task that it finds the same lines.
+func (s *Session) searchHints(command, output string) string {
+	pat := grepPattern(command)
+	if pat == "" {
+		return ""
+	}
+	if s.grepped == nil {
+		s.grepped = map[string]int{}
+	}
+	var sb strings.Builder
+	name := strings.TrimPrefix(strings.TrimPrefix(pat, "func "), "type ")
+	// a search for its definition, or one that found nothing: not a grep of len's uses
+	looking := name != pat || strings.TrimSpace(output) == "" || strings.HasPrefix(strings.TrimSpace(output), "(no output)")
+	if doc, ok := goPredeclared[name]; ok && looking && !s.hinted["predeclared "+name] && s.goProject() {
+		s.hinted["predeclared "+name] = true
+		fmt.Fprintf(&sb, "\n[%s is predeclared in Go: %s. No file of the project defines it; do not look for its definition.]", name, doc)
+	}
+	if s.grepped[pat]++; s.grepped[pat] == grepRepeats {
+		fmt.Fprintf(&sb, "\n[This is search %d for %q in this task: it finds the same lines as before. Read the file it points to (read with offset), or make the change.]", grepRepeats, pat)
+	}
+	return sb.String()
+}
+
+// goProject says that the working directory is a Go module's (its go.mod).
+func (s *Session) goProject() bool {
+	_, err := os.Stat(filepath.Join(s.cfg.Dir, "go.mod"))
+	return err == nil
+}
+
+// goPredeclared are the names Go predeclares that a small model looks for in the project, with
+// what they are.
+var goPredeclared = map[string]string{
+	"min":        "a builtin since Go 1.21, min(x, y...) is the smallest of its arguments",
+	"max":        "a builtin since Go 1.21, max(x, y...) is the largest of its arguments",
+	"clear":      "a builtin since Go 1.21, clear(m) deletes a map's entries and clear(s) zeroes a slice's",
+	"len":        "the builtin len(v), the length of a string, slice, array, map or channel",
+	"cap":        "the builtin cap(v), the capacity of a slice, array or channel",
+	"append":     "the builtin append(s, x...), s with x added",
+	"copy":       "the builtin copy(dst, src), copying elements and returning how many",
+	"delete":     "the builtin delete(m, key), removing a map's entry",
+	"make":       "the builtin make(T, ...), a new slice, map or channel",
+	"new":        "the builtin new(T), a pointer to a new zero T",
+	"panic":      "the builtin panic(v)",
+	"recover":    "the builtin recover(), the value of a panic in a deferred function",
+	"any":        "the predeclared type any, an alias of interface{}",
+	"comparable": "the predeclared constraint comparable",
+	"error":      "the predeclared interface error, with the method Error() string",
+	"iota":       "the predeclared constant iota, the index of a constant in its const block",
+}
+
+// grepPattern is the pattern a command greps for (grep, rg, egrep, git grep; the first in it),
+// quotes stripped, "" for a command that greps nothing.
+func grepPattern(command string) string {
+	f := strings.Fields(command)
+	for i := 0; i < len(f); i++ {
+		w := f[i]
+		if w != "grep" && w != "rg" && w != "egrep" && !(w == "git" && i+1 < len(f) && f[i+1] == "grep") {
+			continue
+		}
+		if w == "git" {
+			i++
+		}
+		for j := i + 1; j < len(f); j++ {
+			a := f[j]
+			if a == "|" || a == "&&" || a == ";" {
+				return ""
+			}
+			if strings.HasPrefix(a, "-") {
+				if a == "--include" || a == "-A" || a == "-B" || a == "-C" || a == "-m" {
+					j++
+				}
+				continue
+			}
+			if q := a[:1]; q == "'" || q == `"` {
+				for j+1 < len(f) && (len(a) == 1 || !strings.HasSuffix(a, q)) {
+					j++
+					a += " " + f[j]
+				}
+				a = strings.Trim(a, q)
+			}
+			return strings.TrimSuffix(strings.TrimPrefix(a, "\\b"), "\\b")
+		}
+		return ""
+	}
+	return ""
 }
 
 // lsDirs are the directories an ls of the command lists (relative to the working directory,

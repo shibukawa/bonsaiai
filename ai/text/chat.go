@@ -328,6 +328,8 @@ type AgentSettings struct {
 	// ThinkBudget is the most tokens of the thinking, MaxTokens of an answer, Steps the most
 	// rounds of a task.
 	ThinkBudget, MaxTokens, Steps int
+	// CodeSearch is how the model finds code: explore, hints or grep ("": the agent's default).
+	CodeSearch string
 }
 
 // Agent is how a coding agent runs the model when its own flags do not say: what the model's

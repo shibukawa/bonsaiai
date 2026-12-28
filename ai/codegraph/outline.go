@@ -103,12 +103,15 @@ func (g *Graph) packages(dir string, chars int) string {
 func (g *Graph) Brief(name string, chars int) string {
 	g.Refresh()
 	syms := g.Lookup(name)
+	// the code, not its tests' helpers (backlog: testServer.backlog of a test file)
+	syms = slices.DeleteFunc(syms, func(s *Symbol) bool { return s.Test || strings.HasSuffix(s.File, "_test.go") })
 	g.rank(syms)
 	if len(syms) == 0 {
-		syms = g.search([]string{name}, 3)
+		syms = slices.DeleteFunc(g.search([]string{name}, 6), func(s *Symbol) bool { return strings.HasSuffix(s.File, "_test.go") })
 		if len(syms) == 0 {
 			return ""
 		}
+		syms = syms[:min(len(syms), 3)]
 		var parts []string
 		for _, s := range syms {
 			parts = append(parts, fmt.Sprintf("%s (%s:%d)", s.Qual(), s.File, s.Line))

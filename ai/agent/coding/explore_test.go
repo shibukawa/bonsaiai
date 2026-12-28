@@ -129,3 +129,46 @@ func TestLsDirs(t *testing.T) {
 		}
 	}
 }
+
+// Whatever the code search: a grep for the definition of a name Go predeclares says so, once,
+// and the third search for one pattern says that it finds the same lines.
+func TestSearchHints(t *testing.T) {
+	skipShell(t)
+	dir := project(t)
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module m\n\ngo 1.24\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "size.go"), []byte("package main\n\nfunc size(s []int) int { return len(s) }\n"), 0o644)
+	s := sess(t, Config{Dir: dir, Tools: []string{"bash"}})
+	run := func(cmd string) string {
+		out, _ := s.call(context.Background(), call("bash", map[string]any{"command": cmd}), Events{})
+		return out
+	}
+	if got := run(`grep -rn "func min" .`); !strings.Contains(got, "[min is predeclared in Go: a builtin since Go 1.21") {
+		t.Errorf("func min: %q", got)
+	}
+	if got := run(`grep -rn "func min" . --include=*.go`); strings.Contains(got, "predeclared") {
+		t.Errorf("twice: %q", got)
+	}
+	if got := run(`grep -n len size.go`); strings.Contains(got, "predeclared") {
+		t.Errorf("a grep of uses: %q", got)
+	}
+	if got := run(`grep -rn 'func min' internal`); !strings.Contains(got, `[This is search 3 for "func min" in this task`) {
+		t.Errorf("the third: %q", got)
+	}
+	if got := run(`grep -rn "func min" .`); strings.Contains(got, "This is search") {
+		t.Errorf("the fourth: %q", got)
+	}
+}
+
+func TestGrepPattern(t *testing.T) {
+	for cmd, want := range map[string]string{
+		`grep -rn "func min" . --include='*.go'`:                 "func min",
+		`find . -name '*.go' | xargs grep -n "move" 2>/dev/null`: "move",
+		`grep -n shift internal/service/ranking.go -A 20`:        "shift",
+		`git grep -n 'liftToTop'`:                                "liftToTop",
+		`ls internal`:                                            "",
+	} {
+		if got := grepPattern(cmd); got != want {
+			t.Errorf("grepPattern(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+}

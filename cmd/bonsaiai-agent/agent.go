@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -82,7 +83,7 @@ type agentFlags struct {
 	Notes       bool   `default:"true" negatable:"" help:"Keep notes between conversations: the tools remember and forget are offered, the newest notes are in the system prompt and the others are found for each task by its words. They are kept in the user's settings (~/.config/bonsaiai/memory), a set for each working directory (/session switches)."`
 	CoreChars   int    `default:"1200" placeholder:"CHARS" help:"Most characters of notes in the system prompt."`
 	Found       int    `default:"3" placeholder:"N" help:"Most notes found for each task besides those of the system prompt (-1 for none)."`
-	CodeHints   bool   `name:"code-hints" help:"Follow ls of a directory of Go code with its files' declarations, and a grep of a name with where it is defined and who uses it (a map of the code; for a model that does not call explore)."`
+	CodeSearch  string `name:"code-search" enum:",explore,hints,grep" default:"" placeholder:"HOW" help:"How the model finds code: explore (the tool explore, a name's source, uses and tests from a map of the code, and that map's hints after ls and grep), hints (the hints alone: ls of a directory of Go code followed by its files' declarations, a grep of a name by where it is defined; no new tool), grep (neither). Default: the model's agent settings (models.yaml's code_search), else grep."`
 	CodeMap     int    `name:"code-map" default:"0" placeholder:"CHARS" help:"Most characters of a map of the working directory's code in the system prompt: each file with the declarations others use most (Go); 0 for none."`
 	FoldMatches int    `default:"3" placeholder:"N" help:"Most lines of an old tool result kept when it is folded to fit the context, besides its first: those that share the most words with the task (-1 for none)."`
 	chatcli.LoadFlags
@@ -347,22 +348,42 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 	if budget <= 0 {
 		budget = -1 // no limit
 	}
+	tools, hints := chatcli.Split(f.Tools), false
+	search := f.CodeSearch
+	if search == "" {
+		search = ma.CodeSearch
+	}
+	switch search {
+	case "explore":
+		if !slices.Contains(tools, "explore") {
+			if len(tools) == 0 {
+				tools = slices.Clone(coding.DefaultTools)
+			}
+			tools = append(tools, "explore")
+		}
+		hints = true
+	case "hints":
+		hints = true
+	case "", "grep":
+	default:
+		return coding.Config{}, fmt.Errorf("%s's agent settings: code_search %q is none of explore, hints, grep", e.Model(), search)
+	}
 	think := f.Thinks(e)
 	if f.Think == nil && ma.Think != nil {
 		think = *ma.Think
 	}
-	if ma.System != "" || len(ma.Rules) > 0 || ma.Think != nil || ma.ThinkBudget != 0 || ma.MaxTokens > 0 || ma.Steps > 0 {
-		fmt.Fprintf(chatcli.Logw(), "%s's agent settings: thinking %v (budget %d), answers of %d tokens, %d rounds, %d rules of its own\n",
-			e.Model(), think, budget, maxTokens, steps, len(ma.Rules))
+	if ma.System != "" || len(ma.Rules) > 0 || ma.Think != nil || ma.ThinkBudget != 0 || ma.MaxTokens > 0 || ma.Steps > 0 || ma.CodeSearch != "" {
+		fmt.Fprintf(chatcli.Logw(), "%s's agent settings: thinking %v (budget %d), answers of %d tokens, %d rounds, %d rules of its own, code search %s\n",
+			e.Model(), think, budget, maxTokens, steps, len(ma.Rules), cmp.Or(search, "grep"))
 	}
 	check, from := f.checkOf(work)
 	if from != "" {
 		fmt.Fprintf(chatcli.Logw(), "check after every change: %s (found %s; --check COMMAND for another, --no-check for none)\n", check, from)
 	}
 	return coding.Config{
-		Dir: work, Tools: chatcli.Split(f.Tools), System: opening, Instructions: instructions,
+		Dir: work, Tools: tools, System: opening, Instructions: instructions,
 		Rules: ma.Rules, Think: think, KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.SamplingFor(e),
-		MaxTokens: maxTokens, Reserve: maxTokens, Steps: steps, Dump: f.Dump, Log: os.Stderr, ContextLimit: compactAt(f.CompactAt), CodeMap: f.CodeMap, CodeHints: f.CodeHints,
+		MaxTokens: maxTokens, Reserve: maxTokens, Steps: steps, Dump: f.Dump, Log: os.Stderr, ContextLimit: compactAt(f.CompactAt), CodeMap: f.CodeMap, CodeHints: hints,
 		Frames: f.Frames,
 		Search: searcher, SearchFirst: f.SearchFirst, AllowList: chatcli.Split(f.Allow), Check: check, CheckFound: from != "",
 		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: chatcli.Split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,

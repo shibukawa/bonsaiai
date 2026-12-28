@@ -108,6 +108,9 @@ func (c *chatter) Agent() text.AgentSettings {
 	if a.Steps != nil {
 		s.Steps = *a.Steps
 	}
+	if a.CodeSearch != nil {
+		s.CodeSearch = *a.CodeSearch
+	}
 	return s
 }
 
