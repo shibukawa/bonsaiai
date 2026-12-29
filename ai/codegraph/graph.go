@@ -15,12 +15,19 @@
 // variable assigned a composite literal or a field of one of those says it, else every method
 // M of the project (a few at most; a name more common than that is dropped).
 //
-// Go now; a language is a parser of one file (lang), so JavaScript and Python can follow.
+// Go with go/parser; JavaScript and TypeScript (jslang.go) and Python (pylang.go) with lexers
+// of their own, their modules (a file's path without its extension) in place of Go's packages
+// and their imports resolved to the project's modules when the graph is linked: import
+// {f as g} from './x', import * as x, a default export, require('./x'); from .x import f,
+// import a.b as c. A method call is resolved through this. and self. to the class's method.
+// Their tests: test() and it() of *.test.js, test_* functions and Test* classes' test* methods
+// of test_*.py. A language is a parser of one file (lang).
 package codegraph
 
 import (
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -98,6 +105,11 @@ type ref struct {
 	recv   string
 	method bool
 	call   bool
+	// imp are the modules a JavaScript or Python import may name (relative to the root, without
+	// an extension), the first known one taken for pkg when the graph is linked; none known: a
+	// package outside the project, and the use is dropped. A name "default" is the module's
+	// default export (export default function save: save)
+	imp []string
 	// path are the fields after the receiver whose type recv is: s.cfg.M() is recv Session,
 	// path [cfg], and the type of the field cfg of Session is the method's receiver. A step
 	// m() is the result of the method m; a recv ()f the result of the function f of the
@@ -113,10 +125,14 @@ type file struct {
 	syms   []Symbol
 	refs   []ref
 	fields []field
-	// imports are the directories of the project's packages the file imports
+	// imports are the directories of the project's packages the file imports (Go), the modules
+	// it imports (JavaScript, Python: imps, resolved by link)
 	imports map[string]bool
-	mod     time.Time
-	size    int64
+	imps    [][]string
+	// defaultExport is the name a JavaScript module exports as its default ("" for none)
+	defaultExport string
+	mod           time.Time
+	size          int64
 }
 
 // lang parses the files of one language.
@@ -126,6 +142,25 @@ type lang interface {
 	// parse parses a file; g is the graph, for what the language needs of the project (Go's
 	// module path).
 	parse(g *Graph, rel string, src []byte) (*file, error)
+}
+
+// TestFile says that a file (relative, with slashes) is one of tests: Go's *_test.go, Python's
+// test_*.py, *_test.py and those under tests/, JavaScript's and TypeScript's *.test.js,
+// *.spec.ts and those under __tests__/.
+func TestFile(rel string) bool {
+	base := path.Base(rel)
+	switch {
+	case strings.HasSuffix(base, "_test.go"):
+		return true
+	case strings.HasSuffix(base, ".py"):
+		return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") || base == "conftest.py" ||
+			strings.HasPrefix(rel, "tests/") || strings.Contains(rel, "/tests/")
+	case jsExt(base) != "":
+		stem := strings.TrimSuffix(base, jsExt(base))
+		return strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") ||
+			strings.HasPrefix(rel, "__tests__/") || strings.Contains(rel, "/__tests__/")
+	}
+	return false
 }
 
 // Edge is a use of a symbol by another, resolved.
@@ -175,7 +210,7 @@ func Build(root string) (*Graph, error) {
 	}
 	g := &Graph{root: abs, files: map[string]*file{}, dirty: true}
 	g.module = goModule(abs)
-	g.langs = []lang{goLang{}}
+	g.langs = []lang{goLang{}, jsLang{}, pyLang{}}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.refresh()
@@ -298,6 +333,35 @@ func (g *Graph) link() {
 			fields[k] = append(fields[k], fl)
 		}
 	}
+	// the modules of JavaScript and Python (their files' Pkg) and their default exports, for
+	// the imports' resolution
+	modules := map[string]string{}
+	for _, rel := range rels {
+		f := g.files[rel]
+		if len(f.syms) > 0 && (jsExt(path.Base(rel)) != "" || strings.HasSuffix(rel, ".py")) {
+			modules[f.syms[0].Pkg] = f.defaultExport
+		}
+	}
+	resolve := func(cands []string) (string, bool) {
+		for _, c := range cands {
+			if _, ok := modules[c]; ok {
+				return c, true
+			}
+		}
+		return "", false
+	}
+	for _, rel := range rels {
+		f := g.files[rel]
+		if len(f.imps) == 0 {
+			continue
+		}
+		f.imports = map[string]bool{}
+		for _, cands := range f.imps {
+			if m, ok := resolve(cands); ok {
+				f.imports[m] = true
+			}
+		}
+	}
 	result := func(pkg, recv, name string) string {
 		var t []*Symbol
 		for _, s := range byName[name] {
@@ -334,6 +398,18 @@ func (g *Graph) link() {
 		f := g.files[rel]
 		for _, r := range f.refs {
 			from := &f.syms[r.from]
+			if len(r.imp) > 0 {
+				m, ok := resolve(r.imp)
+				if !ok {
+					continue // a package outside the project
+				}
+				r.pkg = m
+				if r.name == "default" {
+					if r.name = modules[m]; r.name == "" {
+						continue
+					}
+				}
+			}
 			if fn, ok := strings.CutPrefix(r.recv, "()"); ok {
 				r.recv = result(from.Pkg, "", fn)
 			}
@@ -373,9 +449,9 @@ func (g *Graph) link() {
 				// file imports (most often)
 				to = slices.DeleteFunc(to, func(s *Symbol) bool { return s.Pkg != from.Pkg && !f.imports[s.Pkg] })
 			}
-			if r.method && r.recv == "" && len(to) > 1 && !strings.HasSuffix(from.File, "_test.go") {
+			if r.method && r.recv == "" && len(to) > 1 && !TestFile(from.File) {
 				// code does not call the methods of its tests' types
-				if c := slices.DeleteFunc(slices.Clone(to), func(s *Symbol) bool { return strings.HasSuffix(s.File, "_test.go") }); len(c) > 0 {
+				if c := slices.DeleteFunc(slices.Clone(to), func(s *Symbol) bool { return TestFile(s.File) }); len(c) > 0 {
 					to = c
 				}
 			}
@@ -463,7 +539,7 @@ func dedupe(es []Edge, key func(Edge) *Symbol) []Edge {
 		if !e.Call {
 			r += 2
 		}
-		if e.From.Test || strings.HasSuffix(e.From.File, "_test.go") {
+		if e.From.Test || TestFile(e.From.File) {
 			r++
 		}
 		return r
@@ -500,12 +576,14 @@ func (g *Graph) Tests(s *Symbol) []*Symbol {
 		}
 		level = next
 	}
-	// and the tests of its package named after it (TestEdit for edit), which reach it in more
-	// calls (through a table of tools) or through an interface
+	// and the tests of its package (or of a file that imports its module: JavaScript's, Python's)
+	// named after it (TestEdit for edit), which reach it in more calls (through a table of tools)
+	// or through an interface
 	if len([]rune(s.Name)) >= 3 {
 		low := strings.ToLower(s.Name)
 		for _, t := range g.syms {
-			if t.Test && !seen[t] && t.Pkg == s.Pkg && strings.Contains(strings.ToLower(t.Name), low) {
+			if t.Test && !seen[t] && (t.Pkg == s.Pkg || g.files[t.File] != nil && g.files[t.File].imports[s.Pkg]) &&
+				strings.Contains(strings.ToLower(t.Name), low) {
 				seen[t] = true
 				out = append(out, t)
 			}

@@ -20,12 +20,12 @@ func (g *Graph) Map(chars int) string {
 	var all []pick
 	files := map[string]int{} // the symbols of each file
 	for _, s := range g.syms {
-		if s.Test || strings.HasSuffix(s.File, "_test.go") {
+		if s.Test || TestFile(s.File) {
 			continue
 		}
 		users := map[string]bool{}
 		for _, e := range g.in[s] {
-			if e.From.File != s.File && !strings.HasSuffix(e.From.File, "_test.go") {
+			if e.From.File != s.File && !TestFile(e.From.File) {
 				users[e.From.File+"\x00"+e.From.Name] = true
 			}
 		}

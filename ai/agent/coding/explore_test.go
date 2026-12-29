@@ -96,7 +96,7 @@ func TestCodeHints(t *testing.T) {
 		out, _ := s.call(context.Background(), call("bash", map[string]any{"command": cmd}), Events{})
 		return out
 	}
-	if got := ls("ls -F calc/"); !strings.Contains(got, "calc.go\n[Go code in calc (package calc):\ncalc.go: Sum]") {
+	if got := ls("ls -F calc/"); !strings.Contains(got, "calc.go\n[Code in calc (package calc):\ncalc.go: Sum]") {
 		t.Errorf("ls: %q", got)
 	}
 	if got := ls("ls calc"); strings.Contains(got, "[Go code") {
@@ -105,7 +105,7 @@ func TestCodeHints(t *testing.T) {
 	if got := ls("grep -rn add ."); !strings.Contains(got, "[add is defined at main.go:5: func add(a, b int) int. Used by main (main.go:10)]") {
 		t.Errorf("grep: %q", got)
 	}
-	if got := ls("ls"); !strings.Contains(got, "[Go code in . (package main):\nmain.go: add, main]") {
+	if got := ls("ls"); !strings.Contains(got, "[Code in . (package main):\nmain.go: add, main]") {
 		t.Errorf("ls of the root: %q", got)
 	}
 	// without CodeHints nothing follows

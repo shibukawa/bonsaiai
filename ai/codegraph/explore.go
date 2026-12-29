@@ -133,7 +133,7 @@ func (g *Graph) rank(syms []*Symbol) {
 	defer g.mu.Unlock()
 	score := func(s *Symbol) int {
 		n := len(g.in[s])
-		if s.Test || strings.HasSuffix(s.File, "_test.go") {
+		if s.Test || TestFile(s.File) {
 			n -= 1000
 		}
 		if s.Kind == Var || s.Kind == Const {
@@ -297,7 +297,7 @@ func (g *Graph) search(terms []string, n int) []*Symbol {
 			score += 3 // every word in its name: close sprint is CloseSprint
 		}
 		if score > 0 {
-			if s.Test || strings.HasSuffix(s.File, "_test.go") {
+			if s.Test || TestFile(s.File) {
 				score -= 5 // the code first, its tests and their helpers after
 			}
 			hits = append(hits, hit{s, score})

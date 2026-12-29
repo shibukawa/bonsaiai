@@ -160,7 +160,7 @@ type Config struct {
 	// codeMap is that map, made by New
 	codeMap string
 	// CodeHints follows commands' output with what the map of the code knows of them: after ls
-	// of a directory of Go code its files' declarations, after a grep of a name where it is
+	// of a directory of code (Go, JavaScript, TypeScript, Python) its files' declarations, after a grep of a name where it is
 	// defined and who uses it (explore.go). It brings explore's answers to a model that does
 	// not call explore.
 	CodeHints bool

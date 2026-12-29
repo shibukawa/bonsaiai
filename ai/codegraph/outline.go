@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Outline is a directory's Go code in a few lines: each file with the names it declares (types
+// Outline is a directory's code in a few lines: each file with the names it declares (types
 // with "type", methods as Recv.Name), at most chars characters; the tests counted, not listed.
 // For a directory with no Go files of its own, the packages beneath it (packages).
 func (g *Graph) Outline(dir string, chars int) string {
@@ -18,13 +18,13 @@ func (g *Graph) Outline(dir string, chars int) string {
 		if path.Dir(s.File) != dir {
 			continue
 		}
-		if strings.HasSuffix(s.File, "_test.go") {
+		if TestFile(s.File) {
 			continue
 		}
 		byFile[s.File] = append(byFile[s.File], s)
 	}
 	for rel := range g.files {
-		if path.Dir(rel) == dir && strings.HasSuffix(rel, "_test.go") {
+		if path.Dir(rel) == dir && TestFile(rel) {
 			tests++
 		}
 	}
@@ -38,7 +38,11 @@ func (g *Graph) Outline(dir string, chars int) string {
 	}
 	slices.Sort(files)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Go code in %s (package %s):\n", dir, byFile[files[0]][0].Package)
+	if strings.HasSuffix(files[0], ".go") {
+		fmt.Fprintf(&sb, "Code in %s (package %s):\n", dir, byFile[files[0]][0].Package)
+	} else {
+		fmt.Fprintf(&sb, "Code in %s:\n", dir)
+	}
 	for i, f := range files {
 		var names []string
 		for _, s := range byFile[f] {
@@ -64,13 +68,13 @@ func (g *Graph) Outline(dir string, chars int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-// packages lists the directories with Go code beneath dir ("." for all) and their files'
+// packages lists the directories with code beneath dir ("." for all) and their files'
 // count, in at most chars characters.
 func (g *Graph) packages(dir string, chars int) string {
 	g.mu.Lock()
 	n := map[string]int{}
 	for rel := range g.files {
-		if !strings.HasSuffix(rel, "_test.go") && (dir == "." || strings.HasPrefix(rel, dir+"/")) {
+		if !TestFile(rel) && (dir == "." || strings.HasPrefix(rel, dir+"/")) {
 			n[path.Dir(rel)]++
 		}
 	}
@@ -82,9 +86,9 @@ func (g *Graph) packages(dir string, chars int) string {
 	slices.Sort(dirs)
 	var sb strings.Builder
 	if dir == "." {
-		sb.WriteString("The Go packages:")
+		sb.WriteString("The directories with code:")
 	} else {
-		sb.WriteString("The Go packages in " + dir + ":")
+		sb.WriteString("The directories with code in " + dir + ":")
 	}
 	for _, d := range dirs {
 		item := fmt.Sprintf(" %s (%d files),", d, n[d])
@@ -104,10 +108,10 @@ func (g *Graph) Brief(name string, chars int) string {
 	g.Refresh()
 	syms := g.Lookup(name)
 	// the code, not its tests' helpers (backlog: testServer.backlog of a test file)
-	syms = slices.DeleteFunc(syms, func(s *Symbol) bool { return s.Test || strings.HasSuffix(s.File, "_test.go") })
+	syms = slices.DeleteFunc(syms, func(s *Symbol) bool { return s.Test || TestFile(s.File) })
 	g.rank(syms)
 	if len(syms) == 0 {
-		syms = slices.DeleteFunc(g.search([]string{name}, 6), func(s *Symbol) bool { return strings.HasSuffix(s.File, "_test.go") })
+		syms = slices.DeleteFunc(g.search([]string{name}, 6), func(s *Symbol) bool { return TestFile(s.File) })
 		if len(syms) == 0 {
 			return ""
 		}
@@ -172,7 +176,8 @@ func (g *Graph) fileOutline(q string, chars int) string {
 	return sb.String()
 }
 
-// HasCode says that the directory ("." for the root) has Go code or packages beneath it.
+// HasCode says that the directory ("." for the root) has code (Go, JavaScript, TypeScript,
+// Python) or directories of code beneath it.
 func (g *Graph) HasCode(dir string) bool {
 	_, ok := g.dirOf(dir)
 	return ok

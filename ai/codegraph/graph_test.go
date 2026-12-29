@@ -181,14 +181,14 @@ func TestExplore(t *testing.T) {
 		t.Errorf("a phrase:\n%s", out)
 	}
 	// a directory: its files and their names
-	if out, _ := g.Explore("board/", ExploreOptions{}); !strings.Contains(out, "Go code in board (package board):\nboard.go: type Board, New, Board.Move, Board.free, type Log, Log.Add, type Other, Other.Add\nand 1 test files") {
+	if out, _ := g.Explore("board/", ExploreOptions{}); !strings.Contains(out, "Code in board (package board):\nboard.go: type Board, New, Board.Move, Board.free, type Log, Log.Add, type Other, Other.Add\nand 1 test files") {
 		t.Errorf("a directory:\n%s", out)
 	}
 	// a name many things have: the most used one's source, the others listed
 	if out, _ := g.Explore("Add", ExploreOptions{}); !strings.HasPrefix(out, "board/board.go lines 25-25, method Log.Add:") || !strings.Contains(out, "Also matching (explore NAME for its code):\n  Other.Add ") {
 		t.Errorf("many:\n%s", out)
 	}
-	if out, _ := g.Explore("nothing_here", ExploreOptions{}); !strings.HasPrefix(out, `No code here matches "nothing_here". The Go packages: . (1 files), board (1 files)`) {
+	if out, _ := g.Explore("nothing_here", ExploreOptions{}); !strings.HasPrefix(out, `No code here matches "nothing_here". The directories with code: . (1 files), board (1 files)`) {
 		t.Errorf("none:\n%s", out)
 	}
 	// a file: its declarations with their lines

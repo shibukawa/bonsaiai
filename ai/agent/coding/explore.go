@@ -66,7 +66,7 @@ const (
 var grepWordRe = regexp.MustCompile(`^['"]?(?:func |type |\(\*?)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\(?['"]?$`)
 
 // codeHints is what follows a command's output from the code's map. With Config.CodeHints: after
-// ls of a directory of Go code its files with their declarations, after a grep of a name (or a
+// ls of a directory of code (Go, JavaScript, TypeScript, Python) its files with their declarations, after a grep of a name (or a
 // word) where it is defined and who uses it, each once a task and maxCodeHints at most: what
 // explore would tell, in the commands every model already runs (agentbench's scrum track,
 // 2026-12-28: FrogNano-4B ran grep 272 times and explore 15, Gemma 4 E4B ls 41 times and
