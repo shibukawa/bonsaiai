@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scrum backlog</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <h1>Scrum backlog</h1>
+    <div id="session" hidden>
+      <select id="product" aria-label="Product"></select>
+      <span id="who"></span>
+      <button id="logout" type="button">Log out</button>
+    </div>
+  </header>
+
+  <p id="message" class="message" role="status" hidden></p>
+
+  <section id="login" class="panel">
+    <h2>Log in</h2>
+    <form id="login-form">
+      <label>Email <input id="email" type="email" required autocomplete="email"></label>
+      <button type="submit">Log in</button>
+    </form>
+  </section>
+
+  <main id="app" hidden>
+    <section class="panel" id="backlog-panel">
+      <h2>Backlog <small id="backlog-count"></small></h2>
+      <form id="search-form" class="row">
+        <input id="search" type="search" placeholder="Search titles and descriptions">
+        <select id="status-filter" aria-label="Status">
+          <option value="">All open and done</option>
+          <option value="new">New</option>
+          <option value="ready">Ready</option>
+          <option value="in_progress">In progress</option>
+          <option value="done">Done</option>
+          <option value="removed">Removed</option>
+        </select>
+        <button type="submit">Filter</button>
+      </form>
+      <ol id="backlog" class="backlog"></ol>
+      <form id="item-form" class="row owner-only">
+        <input id="item-title" placeholder="New item" required>
+        <select id="item-kind" aria-label="Kind">
+          <option value="story">Story</option>
+          <option value="bug">Bug</option>
+          <option value="chore">Chore</option>
+        </select>
+        <select id="item-points" aria-label="Points">
+          <option value="0">?</option>
+          <option>1</option><option>2</option><option>3</option><option>5</option>
+          <option>8</option><option>13</option><option>21</option>
+        </select>
+        <button type="submit">Add</button>
+      </form>
+    </section>
+
+    <section class="panel" id="sprint-panel">
+      <h2>Sprint <small id="sprint-name"></small></h2>
+      <p id="sprint-goal" class="goal"></p>
+      <div id="board" class="board">
+        <div class="column" data-status="ready"><h3>Ready</h3><ul></ul></div>
+        <div class="column" data-status="in_progress"><h3>In progress</h3><ul></ul></div>
+        <div class="column" data-status="done"><h3>Done</h3><ul></ul></div>
+      </div>
+      <h3>Burndown</h3>
+      <svg id="burndown" class="burndown" viewBox="0 0 400 200" role="img" aria-label="Burndown chart"></svg>
+      <p id="velocity" class="velocity"></p>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

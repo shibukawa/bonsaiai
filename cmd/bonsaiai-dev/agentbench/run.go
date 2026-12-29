@@ -596,7 +596,7 @@ func verifyScrum(ctx context.Context, ex Exercise, t Track, work string) (string
 	if err != nil {
 		return "", err
 	}
-	if len(ex.Scrum.hiddenTests()) == 0 {
+	if len(ex.Scrum.hiddenFiles()) == 0 || ex.Scrum.Lang == "scrum" && len(ex.Scrum.hiddenTests()) == 0 {
 		return "no hidden tests", nil
 	}
 	if s.TestsTotal == 0 {

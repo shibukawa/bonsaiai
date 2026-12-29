@@ -1,0 +1,17 @@
+{
+  "name": "scrum",
+  "version": "1.0.0",
+  "description": "A Scrum team's backlog: a JSON API and a page, on Node's standard library alone.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "scrumd": "bin/scrumd.js"
+  },
+  "scripts": {
+    "start": "node bin/scrumd.js",
+    "test": "node --test"
+  }
+}

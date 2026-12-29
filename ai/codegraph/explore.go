@@ -118,12 +118,24 @@ func nameHasAll(s *Symbol, terms []string) bool {
 	name := splitName(s.Qual())
 	for _, t := range terms {
 		for _, w := range splitName(t) {
-			if !stopWords[w] && !slices.Contains(name, w) {
+			if !stopWords[w] && !slices.ContainsFunc(name, func(n string) bool { return wordMatch(n, w) }) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// wordMatch says that a name's word is a query's word, or begins with it, or the other way round,
+// when the shorter has 4 letters or more: sprint is Sprints's.
+func wordMatch(n, w string) bool {
+	if n == w {
+		return true
+	}
+	if len(w) < 4 || len(n) < 4 {
+		return false
+	}
+	return strings.HasPrefix(n, w) || strings.HasPrefix(w, n)
 }
 
 // rank orders symbols of one name: the code before its tests, functions and types before

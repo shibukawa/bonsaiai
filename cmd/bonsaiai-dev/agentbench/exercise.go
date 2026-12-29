@@ -36,6 +36,10 @@ var Tracks = []Track{
 		Check: `python3 -m unittest discover -p "*_test.py"`, Test: []string{"python3", "-m", "unittest", "discover", "-p", "*_test.py"}, Tiers: exercismTiers},
 	// -v: the tests that passed of those that ran are counted (Score.TestsPassed)
 	{Lang: "scrum", Check: "go test ./...", Test: []string{"go", "test", "-v", "./..."}, Tiers: scrumTiers},
+	// the scrum track's ports: the same service and problems in JavaScript (Node's built-in
+	// modules) and Python (its standard library)
+	{Lang: "scrum-js", Check: "node --test", Test: []string{"node", "--test"}, Tiers: scrumLangTiers},
+	{Lang: "scrum-py", Check: "python3 -m unittest discover -s tests -t .", Test: []string{"python3", "-m", "unittest", "discover", "-s", "tests", "-t", "."}, Tiers: scrumLangTiers},
 }
 
 // exercismTiers are the kinds of Exercism's problems: the easiest of a track, and those of
@@ -177,7 +181,7 @@ type Exercise struct {
 // load reads a problem's exercise from the track under bench, or the scrum track's from the
 // files agentbench embeds.
 func load(bench string, p Problem) (Exercise, error) {
-	if p.Lang == "scrum" {
+	if isScrum(p.Lang) {
 		return loadScrum(p)
 	}
 	ex := Exercise{Problem: p, Dir: filepath.Join(bench, p.Lang, "exercises", "practice", p.Name)}

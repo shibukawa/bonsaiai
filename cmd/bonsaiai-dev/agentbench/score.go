@@ -41,7 +41,7 @@ func score(ctx context.Context, ex Exercise, t Track, work, dir string) (Score, 
 			return Score{}, err
 		}
 		s, err := runTests(ctx, t, dir)
-		s.TestsPassed, s.TestsTotal = passedOf(s.out, ex.Scrum.hiddenTests()), ex.Scrum.count()
+		s.TestsPassed, s.TestsTotal = ex.Scrum.hiddenPassed(ctx, dir, s.out), ex.Scrum.count()
 		return s, err
 	}
 	if err := prepare(ex, t, dir); err != nil {

@@ -218,7 +218,7 @@ func TestTestFile(t *testing.T) {
 	for rel, want := range map[string]bool{
 		"a/b_test.go": true, "a/b.go": false,
 		"tests/test_x.py": true, "test_x.py": true, "x_test.py": true, "pkg/x.py": false, "pkg/tests/helpers.py": true,
-		"src/x.test.ts": true, "src/x.spec.js": true, "src/__tests__/x.js": true, "src/x.js": false,
+		"src/x.test.ts": true, "src/x.spec.js": true, "src/__tests__/x.js": true, "src/x.js": false, "test/helpers/server.js": true,
 	} {
 		if got := TestFile(rel); got != want {
 			t.Errorf("TestFile(%q) = %v", rel, got)

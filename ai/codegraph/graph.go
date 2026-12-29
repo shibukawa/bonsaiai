@@ -146,7 +146,7 @@ type lang interface {
 
 // TestFile says that a file (relative, with slashes) is one of tests: Go's *_test.go, Python's
 // test_*.py, *_test.py and those under tests/, JavaScript's and TypeScript's *.test.js,
-// *.spec.ts and those under __tests__/.
+// *.spec.ts and those under __tests__/, test/ and tests/ (their helpers too).
 func TestFile(rel string) bool {
 	base := path.Base(rel)
 	switch {
@@ -157,8 +157,12 @@ func TestFile(rel string) bool {
 			strings.HasPrefix(rel, "tests/") || strings.Contains(rel, "/tests/")
 	case jsExt(base) != "":
 		stem := strings.TrimSuffix(base, jsExt(base))
-		return strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") ||
-			strings.HasPrefix(rel, "__tests__/") || strings.Contains(rel, "/__tests__/")
+		for _, d := range []string{"__tests__/", "test/", "tests/"} {
+			if strings.HasPrefix(rel, d) || strings.Contains(rel, "/"+d) {
+				return true // tests and their helpers
+			}
+		}
+		return strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec")
 	}
 	return false
 }
