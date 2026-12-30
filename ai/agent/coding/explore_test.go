@@ -172,3 +172,16 @@ func TestGrepPattern(t *testing.T) {
 		}
 	}
 }
+
+// An old that occurs more than once is answered with where, and in which declarations.
+func TestEditOccurs(t *testing.T) {
+	dir := t.TempDir()
+	src := "package main\n\nfunc a() int {\n\treturn 1\n}\n\nfunc b() int {\n\treturn 1\n}\n"
+	os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o644)
+	s := sess(t, Config{Dir: dir})
+	s.call(context.Background(), call("read", map[string]any{"path": "x.go"}), Events{})
+	got, _ := s.call(context.Background(), call("edit", map[string]any{"path": "x.go", "old": "\treturn 1", "new": "\treturn 2"}), Events{})
+	if !strings.Contains(got, "old occurs 2 times in x.go: at line 4 (in a), line 8 (in b).") {
+		t.Errorf("edit: %q", got)
+	}
+}

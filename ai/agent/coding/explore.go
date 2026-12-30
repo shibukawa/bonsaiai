@@ -28,18 +28,23 @@ func (s *Session) codeGraph() *codegraph.Graph {
 // explore answers a call of explore from the code's map (ai/codegraph), read again where the
 // files changed. The files whose lines it shows count as read, for edit.
 func (s *Session) explore(args map[string]any) Outcome {
-	q := str(args, "query")
+	q, within := str(args, "query"), str(args, "path")
 	if q == "" {
 		q = str(args, "name")
 	}
-	if q == "" {
+	if q == "" && within == "" {
 		return failed("query is required: a name of the code, like main or Game.Update.")
+	}
+	if within != "" && rooted(within) {
+		if rel, err := filepath.Rel(s.cfg.Dir, s.cfg.resolve(within, false)); err == nil && !strings.HasPrefix(rel, "..") {
+			within = filepath.ToSlash(rel)
+		}
 	}
 	g := s.codeGraph()
 	if g == nil {
 		return failed("explore cannot read the code here; use bash with grep.")
 	}
-	out, shown := g.Explore(q, codegraph.ExploreOptions{Chars: min(exploreChars, s.cfg.ReadBytes)})
+	out, shown := g.Explore(q, codegraph.ExploreOptions{Chars: min(exploreChars, s.cfg.ReadBytes), Within: within})
 	for _, f := range shown {
 		s.seen[filepath.Join(s.cfg.Dir, filepath.FromSlash(f))] = true
 	}
@@ -293,4 +298,39 @@ func grepName(command string) string {
 		return ""
 	}
 	return ""
+}
+
+// occursMessage is edit's answer when old occurs n times in the file: the lines where it does,
+// each with the declaration that holds it when the code's map knows the file, so that the next
+// old takes in a line that tells them apart. gpt-oss-20b, shown one function by explore, wrote
+// allow(actor, Action.READ) alone where three functions of the file have it, and was told only
+// to include more lines; it never made the edit (agentbench's scrum track, 2026-12-30).
+func (s *Session) occursMessage(abs, path, text, old string, n int) string {
+	var at []string
+	rel, _ := filepath.Rel(s.cfg.Dir, abs)
+	var g *codegraph.Graph
+	if codegraph.Supported(rel) {
+		g = s.codeGraph()
+	}
+	for from := 0; len(at) < 5; {
+		i := strings.Index(text[from:], old)
+		if i < 0 {
+			break
+		}
+		line := strings.Count(text[:from+i], "\n") + 1
+		where := fmt.Sprintf("line %d", line)
+		if g != nil {
+			if sym := g.Enclosing(filepath.ToSlash(rel), line); sym != nil {
+				where += " (in " + sym.Qual() + ")"
+			}
+		}
+		at = append(at, where)
+		from += i + max(len(old), 1)
+	}
+	more := ""
+	if n > len(at) {
+		more = fmt.Sprintf(" and %d more", n-len(at))
+	}
+	return fmt.Sprintf("old occurs %d times in %s: at %s%s. Make old take in a line that differs between them, such as one just before it (the line of the declaration that holds it), so that it occurs once.",
+		n, path, strings.Join(at, ", "), more)
 }

@@ -246,9 +246,10 @@ func (s *Session) tool(name string) *Tool {
 		return &Tool{
 			Name: "explore",
 			Rule: "To find code, call explore with its name (a function, a type, Type.Method) or a few words before you grep or read files: one call shows its source, what uses it, what it uses and its tests.",
-			Decl: decl(`{"name": "explore", "description": "Find code by name: the source of a function, method or type with its file and lines, what uses it, what it uses and the tests that reach it. A name is Name, Type.Method, pkg.Name or a file's path; give several separated by spaces. Other words list the names whose names or comments have them.",
+			Decl: decl(`{"name": "explore", "description": "Find code by name: the source of a function, method or type with its file and lines, what uses it, what it uses and the tests that reach it. A name is Name, Type.Method, pkg.Name, a file's or a directory's path; give several separated by spaces. Words, a route or a message find the names and the lines of the code that have them.",
  "parameters": {"type": "object", "properties": {
-  "query": {"type": "string", "description": "Names of the code, or words"}},
+  "query": {"type": "string", "description": "Names of the code, or words"},
+  "path": {"type": "string", "description": "A directory or a file to look in (optional)"}},
   "required": ["query"]}}`),
 			Describe: func(args map[string]any) string { return str(args, "query") },
 			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.explore(args) },
@@ -507,7 +508,7 @@ func (s *Session) edit(ctx context.Context, args map[string]any) Outcome {
 	case n == 0:
 		return failed(fmt.Sprintf("old was not found in %s. Read the file and copy the text exactly, with its indentation.", path))
 	case n > 1:
-		return failed(fmt.Sprintf("old occurs %d times in %s. Include more of the lines around it so that it occurs once.", n, path))
+		return failed(s.occursMessage(abs, path, text, old, n))
 	}
 	i := strings.Index(text, old)
 	line := 1 + strings.Count(text[:i], "\n")

@@ -144,6 +144,13 @@ type lang interface {
 	parse(g *Graph, rel string, src []byte) (*file, error)
 }
 
+// Supported says that the graph reads a file of the kind (relative or a base name): Go,
+// JavaScript, TypeScript, Python.
+func Supported(rel string) bool {
+	base := path.Base(filepath.ToSlash(rel))
+	return strings.HasSuffix(base, ".go") || strings.HasSuffix(base, ".py") || jsExt(base) != ""
+}
+
 // TestFile says that a file (relative, with slashes) is one of tests: Go's *_test.go, Python's
 // test_*.py, *_test.py and those under tests/, JavaScript's and TypeScript's *.test.js,
 // *.spec.ts and those under __tests__/, test/ and tests/ (their helpers too).
@@ -627,7 +634,9 @@ func (g *Graph) Lookup(name string) []*Symbol {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	name = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(name), "()"))
-	name = strings.TrimPrefix(strings.TrimPrefix(name, "func "), "type ")
+	for _, kw := range []string{"func ", "type ", "class ", "async def ", "def ", "function ", "interface ", "struct ", "const ", "enum "} {
+		name = strings.TrimSpace(strings.TrimPrefix(name, kw))
+	}
 	name = strings.NewReplacer("(*", "", "*", "", "(", "", ")", "").Replace(name)
 	if name == "" {
 		return nil

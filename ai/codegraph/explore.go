@@ -3,6 +3,7 @@ package codegraph
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +21,10 @@ type ExploreOptions struct {
 	Shown int
 	// Uses is the most uses, calls and tests listed of one symbol. Default 6.
 	Uses int
+	// Within narrows the answer to a directory or a file (relative; its path's end will do:
+	// api/items for scrum/api/items.py): gpt-oss-20b passed explore such a path almost every
+	// call. "" for the whole project.
+	Within string
 }
 
 func (o *ExploreOptions) defaults() {
@@ -48,12 +53,32 @@ func (g *Graph) Explore(query string, o ExploreOptions) (string, []string) {
 	o.defaults()
 	g.Refresh()
 	q := strings.TrimSpace(query)
-	if dir, ok := g.dirOf(q); ok {
-		out := g.Outline(dir, o.Chars-120)
-		return out + "\nexplore NAME shows one's source, what uses it and its tests.", nil
+	within := ""
+	if w := strings.TrimSpace(o.Within); w != "" && w != "." {
+		rel, _, ok := g.resolvePath(w)
+		if !ok {
+			return fmt.Sprintf("There is no code at %s. %s", w, g.packages(".", 600)), nil
+		}
+		within = rel
+		if q == "" {
+			q = rel // its outline
+		}
 	}
-	if out := g.fileOutline(q, o.Chars); out != "" {
-		return out, nil
+	if rel, dir, ok := g.resolvePath(q); ok {
+		if dir {
+			out := g.Outline(rel, o.Chars-120)
+			return out + "\nexplore NAME shows one's source, what uses it and its tests.", nil
+		}
+		return g.fileOutline(rel, o.Chars), nil
+	}
+	in := func(s *Symbol) bool { return within == "" || s.File == within || strings.HasPrefix(s.File, within+"/") }
+	// a keyword before a name (class Sprint, def move, function shift): the name, of that kind
+	var kinds []Kind
+	for kw, ks := range queryKeywords {
+		if rest, ok := strings.CutPrefix(q, kw+" "); ok && strings.TrimSpace(rest) != "" {
+			q, kinds = strings.TrimSpace(rest), ks
+			break
+		}
 	}
 	terms := strings.FieldsFunc(q, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' || r == ';' })
 	var found []*Symbol
@@ -90,10 +115,41 @@ func (g *Graph) Explore(query string, o ExploreOptions) (string, []string) {
 		}
 		found = hits
 	}
-	if len(found) == 0 {
+	found = slices.DeleteFunc(found, func(s *Symbol) bool { return !in(s) })
+	if len(kinds) > 0 {
+		// the kind the keyword says first
+		slices.SortStableFunc(found, func(a, b *Symbol) int {
+			ka, kb := slices.Contains(kinds, a.Kind), slices.Contains(kinds, b.Kind)
+			switch {
+			case ka && !kb:
+				return -1
+			case kb && !ka:
+				return 1
+			}
+			return 0
+		})
+	}
+	// a route, a message, a word of a string: the lines of the code that have it (POST
+	// /api/items/{id}/comments: the route's line), first when the query looks like one
+	var lines []lineHit
+	if len(found) == 0 || routeLike(q) {
+		lines = g.grepLines(q, within, 8)
+	}
+	if len(found) == 0 && len(lines) == 0 {
 		return fmt.Sprintf("No code here matches %q. %s", q, g.packages(".", 600)), nil
 	}
 	var sb strings.Builder
+	if len(lines) > 0 {
+		sb.WriteString("Lines of the code with those words:\n")
+		for _, h := range lines {
+			sb.WriteString("  " + h.String() + "\n")
+		}
+		if len(found) == 0 {
+			sb.WriteString("explore NAME shows a name's source, what uses it and its tests.")
+			return sb.String(), nil
+		}
+		sb.WriteString("\n")
+	}
 	best := found[0]
 	g.describe(&sb, best, o, o.Chars)
 	shown := []string{best.File}
@@ -157,6 +213,150 @@ func (g *Graph) rank(syms []*Symbol) {
 		return n
 	}
 	slices.SortStableFunc(syms, func(a, b *Symbol) int { return score(b) - score(a) })
+}
+
+// resolvePath is the file or the directory of the code a query names: its path, or the end of
+// one (api/items for scrum/api/items.py, service for internal/service) when one alone has it.
+func (g *Graph) resolvePath(q string) (rel string, dir, ok bool) {
+	q = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(q), "./"), "/")
+	if q == "" || strings.ContainsAny(q, " ,(){}") {
+		return "", false, false
+	}
+	if d, ok := g.dirOf(q); ok {
+		return d, true, true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.files[q] != nil {
+		return q, false, true
+	}
+	if !strings.Contains(q, "/") && !strings.Contains(q, ".") {
+		// one word: a directory of that name alone (service), not a file's name
+		var dirs []string
+		for rel := range g.files {
+			for d := path.Dir(rel); d != "." && d != "/"; d = path.Dir(d) {
+				if path.Base(d) == q && !slices.Contains(dirs, d) {
+					dirs = append(dirs, d)
+				}
+			}
+		}
+		if len(dirs) == 1 {
+			return dirs[0], true, true
+		}
+		return "", false, false
+	}
+	var files, dirs []string
+	for rel := range g.files {
+		stem := strings.TrimSuffix(rel, path.Ext(rel))
+		if strings.HasSuffix(rel, "/"+q) || strings.HasSuffix(stem, "/"+q) || stem == q {
+			files = append(files, rel)
+		}
+		if d := path.Dir(rel); strings.HasSuffix(d, "/"+q) && !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	if len(files) == 1 {
+		return files[0], false, true
+	}
+	if len(files) == 0 && len(dirs) == 1 {
+		return dirs[0], true, true
+	}
+	return "", false, false
+}
+
+// queryKeywords are the words a query may put before a name, and the kinds they say.
+var queryKeywords = map[string][]Kind{"class": {Type}, "type": {Type}, "interface": {Type}, "struct": {Type},
+	"enum": {Type}, "func": {Func, Method}, "def": {Func, Method}, "function": {Func, Method}, "async def": {Func, Method},
+	"method": {Method}, "const": {Const, Var}, "var": {Var, Const}}
+
+// routeLike says that a query is text of the code rather than a name: a route, a path with a
+// method, a quoted string.
+func routeLike(q string) bool {
+	return strings.ContainsAny(q, "/{}'\"") || strings.HasPrefix(q, "GET ") || strings.HasPrefix(q, "POST ") ||
+		strings.HasPrefix(q, "PATCH ") || strings.HasPrefix(q, "DELETE ") || strings.HasPrefix(q, "PUT ")
+}
+
+// lineHit is a line of the code that grepLines found.
+type lineHit struct {
+	file  string
+	line  int
+	text  string
+	in    string // the declaration that holds it
+	score int
+}
+
+func (h lineHit) String() string {
+	s := fmt.Sprintf("%s:%d", h.file, h.line)
+	if h.in != "" {
+		s += " (in " + h.in + ")"
+	}
+	return s + ": " + cut(strings.TrimSpace(h.text), 120)
+}
+
+// grepLines finds the lines of the code (within a directory or a file, "" for all) that have the
+// query as it is, or every word of it (the words of a route: api, items, comments), at most n,
+// the exact ones first, then by file and line; tests after the code.
+func (g *Graph) grepLines(q, within string, n int) []lineHit {
+	low := strings.ToLower(strings.Trim(q, `"'`))
+	var words []string
+	for _, w := range splitName(q) {
+		if len(w) > 1 && !stopWords[w] && !slices.Contains([]string{"get", "post", "patch", "delete", "put", "id"}, w) {
+			words = append(words, w)
+		}
+	}
+	if len(words) == 0 && low == "" {
+		return nil
+	}
+	g.mu.Lock()
+	rels := make([]string, 0, len(g.files))
+	for rel := range g.files {
+		if within == "" || rel == within || strings.HasPrefix(rel, within+"/") {
+			rels = append(rels, rel)
+		}
+	}
+	g.mu.Unlock()
+	slices.Sort(rels)
+	var hits []lineHit
+	for _, rel := range rels {
+		data, err := os.ReadFile(filepath.Join(g.root, filepath.FromSlash(rel)))
+		if err != nil {
+			continue
+		}
+		for i, l := range strings.Split(string(data), "\n") {
+			ll := strings.ToLower(l)
+			score := 0
+			switch {
+			case low != "" && strings.Contains(ll, low):
+				score = 100
+			case len(words) > 0:
+				all := true
+				for _, w := range words {
+					if !strings.Contains(ll, w) {
+						all = false
+						break
+					}
+				}
+				if all {
+					score = 10 * len(words)
+				}
+			}
+			if score == 0 {
+				continue
+			}
+			if TestFile(rel) {
+				score -= 5
+			}
+			hits = append(hits, lineHit{file: rel, line: i + 1, text: l, score: score})
+		}
+	}
+	slices.SortStableFunc(hits, func(a, b lineHit) int { return b.score - a.score })
+	hits = hits[:min(len(hits), n)]
+	for i := range hits {
+		if s := g.enclosing(hits[i].file, hits[i].line); s != nil {
+			hits[i].in = s.Qual()
+		}
+	}
+	return hits
 }
 
 // dirOf is the directory of the code a query names ("internal/service", "./internal/api/"),

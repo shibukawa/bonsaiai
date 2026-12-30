@@ -225,3 +225,33 @@ func TestTestFile(t *testing.T) {
 		}
 	}
 }
+
+// Within narrows the answer; a path's end names a file; a route finds its lines; keywords
+// before a name are dropped.
+func TestExploreWithin(t *testing.T) {
+	g, err := Build(write(t, pyProject))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := g.Explore("board.py", ExploreOptions{}); !strings.HasPrefix(out, "pkg/board.py declares:") {
+		t.Errorf("a path's end:\n%s", out)
+	}
+	if out, _ := g.Explore("", ExploreOptions{Within: "pkg"}); !strings.HasPrefix(out, "Code in pkg:") {
+		t.Errorf("within alone:\n%s", out)
+	}
+	if out, _ := g.Explore("Board", ExploreOptions{Within: "tests"}); strings.Contains(out, "pkg/board.py lines") {
+		t.Errorf("within tests, the class's source:\n%s", out)
+	}
+	if out, _ := g.Explore("class Board", ExploreOptions{}); !strings.HasPrefix(out, "pkg/board.py lines 5-26, type Board:") {
+		t.Errorf("class Board:\n%s", out)
+	}
+	if out, _ := g.Explore("def new_board", ExploreOptions{}); !strings.HasPrefix(out, "pkg/board.py lines 29-30, func new_board:") {
+		t.Errorf("class Board:\n%s", out)
+	}
+	if out, _ := g.Explore(`"moved {x}"`, ExploreOptions{}); !strings.Contains(out, "pkg/board.py:24 (in Board.log): print(f\"moved {x}, {y}\")") {
+		t.Errorf("a string:\n%s", out)
+	}
+	if out, _ := g.Explore("x", ExploreOptions{Within: "nowhere"}); !strings.HasPrefix(out, "There is no code at nowhere.") {
+		t.Errorf("a path of nothing:\n%s", out)
+	}
+}
