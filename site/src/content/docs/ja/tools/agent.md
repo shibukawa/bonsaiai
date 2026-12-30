@@ -34,6 +34,16 @@ bonsaiai-agent                                            # ターミナルで�
 - 会話をまたぐメモをフォルダーごとに残します。「テストは make check で動くと覚えておいて」と言えば覚えます (`/memory` で見る、`--no-notes` で止める)。
 - `--tools search` で、思い出す代わりに調べる (Wikipedia、Brave、SearXNG) アシスタントになります。
 
+## 大きなプロジェクトでコードを探す
+
+エージェントはプロジェクトのコードの地図を作って、そこからコードを引けます。Go、JavaScript、TypeScript、Python の定義、それを呼ぶ側と呼ぶもの、届くテストです。どう使うかはモデルごとの設定です (models.yaml の `code_search`、または `--code-search`):
+
+- `explore`: 名前のソース、呼ぶ側、テストを 1 回で見せるツール (gpt-oss-20b)
+- `hints`: ツールは増やさず、`ls` と `grep` の後に地図の知っていること (ディレクトリの宣言、名前の定義の場所) を添える
+- `grep`: どちらもなし (既定)
+
+自前のベンチマーク (Go、JavaScript、Python の約 7,000 行の Web サービスで、バグを直し機能を足す) では、gpt-oss-20b は `explore` でプロンプトのトークンが 15〜30 % 減り、解けたバグの数は同じでした。小さいモデルはもともと `grep` でコードを見つけられていて、新しいツールは効きませんでした (Gemma 4 E4B はかえって悪くなった)。ヒントは少し効きました。
+
 ## エディターで (ACP)
 
 `bonsaiai-agent acp` は同じエージェントを、Agent Client Protocol を話すエディター (Zed など) 向けにしたものです。Zed の `settings.json` に:
@@ -59,7 +69,8 @@ bonsaiai-agent opencode -- run "main.go のバグを直して"
 | `-C DIR` | 作業ディレクトリ |
 | `-y`、`--allow PATTERNS` | 聞かずに実行、聞かずに動かすコマンド |
 | `--check COMMAND`、`--no-check` | 作業を確かめるコマンド |
-| `--tools LIST` | 既定は `read,edit,write,bash`。`search`、`fetch`、`check` も |
+| `--tools LIST` | 既定は `read,edit,write,bash`。`search`、`fetch`、`check`、`explore` も |
+| `--code-search HOW` | `explore`、`hints`、`grep` (既定はモデルの設定) |
 | `--steps N`、`-n N` | 1 つの作業の最大の回数 (30)、答えのトークン数 (2048) |
 | `--yes-download` | ないモデルを聞かずに落とす |
 

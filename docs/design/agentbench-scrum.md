@@ -170,3 +170,22 @@ for it: `explore` (check, and the tool explore of ai/codegraph among the tools) 
 report's table "Finding the way" holds what tells them apart: the hidden tests passed, the
 tokens of all the prompts of a run (each round reads the conversation again), and the calls of
 each tool.
+
+## Ports: scrum-js, scrum-py
+
+The seed and its feature and bugfix problems ported to JavaScript (`testdata/scrum-js`: Node's
+built-in modules, `node --test`, about 5,600 lines) and Python (`testdata/scrum-py`: its
+standard library, unittest, about 6,000 lines), with the same HTTP API and the same task.md
+(bugfix-page-offset's symptom is the last item shown again: neither language's slicing fails
+past the end). Their test files are those under test/ and tests/; the hidden tests that pass are
+counted from node's "# pass N" and unittest's "Ran N tests" less its failures and errors.
+
+## What it has shown (AMD, 2026-12)
+
+- gpt-oss-20b with explore: 15–30 % fewer tokens of prompt for the same bugs solved, in all
+  three languages; its one miss was an edit whose `old` occurred twice in the file (explore
+  shows one function).
+- Gemma 4 E4B and FrogNano-4B find the code with grep already (their first edit in the right
+  file 75 % and 100 % of the time): explore cost Gemma 4 E4B the rounds it had (6/24 against
+  8/12); the hints helped FrogNano-4B a little. The models' code_search follows this.
+- No model solved more than one of the feature problems.

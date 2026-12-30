@@ -101,3 +101,13 @@ problems.txt に Exercism の問題と並べて `scrum/ID TIER DIFFICULTY` で�
     bonsaiai-dev agentbench report
 
 fetch は要らない (ファイルは agentbench に go:embed で入っている)。check のほかに、このトラック向けの設定が 2 つある: `explore` (check に加え、ai/codegraph のツール explore をツールに入れる) と `map` (explore に加え、2,000 文字のコードの地図をシステムプロンプトに入れる、`--code-map`)。レポートの表「Finding the way」がこれらの違いを示す: 通った隠しテスト、1 回の実行のすべてのプロンプトのトークン (ラウンドごとに会話を読み直す)、ツールごとの呼び出し回数。
+
+## 移植: scrum-js、scrum-py
+
+土台と feature・bugfix の問題を JavaScript (`testdata/scrum-js`: Node の組み込みモジュール、`node --test`、約 5,600 行) と Python (`testdata/scrum-py`: 標準ライブラリ、unittest、約 6,000 行) に移したもの。HTTP API も task.md も同じ (bugfix-page-offset の症状は「最後の項目がまた出る」: どちらの言語も範囲外の切り出しが失敗しない)。テストのファイルは test/ と tests/ の下、通った隠しテストは node の "# pass N" と、unittest の "Ran N tests" から失敗とエラーを引いて数える。
+
+## 分かったこと (AMD、2026-12)
+
+- gpt-oss-20b は explore で、3 言語とも解けたバグの数は同じまま、プロンプトのトークンが 15〜30 % 減った。落とした 1 問は、`old` がファイルに 2 度ある編集 (explore は関数 1 つを見せる)。
+- Gemma 4 E4B と FrogNano-4B は grep でもうコードを見つけている (最初の編集が正しいファイルに 75 % と 100 %)。explore は Gemma 4 E4B の少ないラウンドを使ってしまい (6/24、grep は 8/12)、FrogNano-4B にはヒントが少し効いた。モデルごとの code_search はこれに従う。
+- feature の問題はどのモデルも 1 問より多くは解けていない。
