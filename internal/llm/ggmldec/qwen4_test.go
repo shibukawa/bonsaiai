@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shibukawa/bonsaiai/internal/energymeter"
 	"github.com/shibukawa/bonsaiai/internal/ggml"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
@@ -284,4 +285,32 @@ func TestQwen4Long(t *testing.T) {
 	if !strings.Contains(ans, "PELICAN-7342") {
 		t.Errorf("the answer %q has not the password", ans)
 	}
+}
+
+// TestQwen4Power: the energy of QWEN4_GEN (200) greedy tokens after a short prompt, by rail
+// (internal/energymeter), for A/B runs of the process's settings (GGML_HEXAGON_OPPOLL).
+func TestQwen4Power(t *testing.T) {
+	m, tok := qwen4(t, "", 4096)
+	em, err := energymeter.Open()
+	if err != nil {
+		t.Skip(err)
+	}
+	defer em.Close()
+	n := envInt("QWEN4_GEN", 200)
+	logits, err := m.Forward(tok.Encode(qwen4Prompt("Goで、ファイルを1行ずつ読んで単語の数を数えるプログラムを書いてください。")), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp, err := em.Measure(func() error {
+		for range n {
+			if logits, err = m.Forward([]int32{argmax(logits)}, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d tokens at %.1f tokens/s: %s", n, float64(n)/sp.Time.Seconds(), sp.PerItem(n))
 }

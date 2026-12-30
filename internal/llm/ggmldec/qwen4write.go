@@ -37,7 +37,14 @@ func WriteQwen4GGUF(ck, out string) error {
 	}
 	srcs := []string{Qwen4GGUFBase + "/Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf",
 		Qwen4GGUFBase + "/UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00002-of-00002.gguf"}
-	if err := mixGGUF(ctx, l, srcs, out, regexp.MustCompile(`ffn_(gate|up|down)_exps`), im); err != nil {
+	exps := regexp.MustCompile(`ffn_(gate|up|down)_exps`)
+	to := func(name string, typ uint32, dims []uint64) uint32 {
+		if exps.MatchString(name) && typ == 8 && dims[0]%256 == 0 && len(dims) >= 2 {
+			return uint32(ggml.Q3_K)
+		}
+		return typ
+	}
+	if err := mixGGUF(ctx, l, srcs, out, to, im); err != nil {
 		return err
 	}
 	b, err := os.ReadFile(filepath.Join(ck, "tokenizer-compat", "tokenizer.json"))
@@ -212,11 +219,11 @@ func mixSize(typ uint32, dims []uint64) (uint64, error) {
 	return n / b[0] * b[1], nil
 }
 
-// mixGGUF writes one GGUF of the srcs' tensors in order, with the first's metadata, those matching
-// q3 turned from Q8_0 into Q3_K (each matrix with its importance from im, by its name), the data
-// read by ranges on 8 connections.
-func mixGGUF(ctx context.Context, l *ggml.Lib, urls []string, out string, q3 *regexp.Regexp, im map[string][][]float32) error {
-	const q8, q3k = 8, 11
+// mixGGUF writes one GGUF of the srcs' tensors in order, with the first's metadata, each Q8_0
+// tensor turned into the type to gives it (each matrix with its importance from im, by its name),
+// the data read by ranges on 8 connections.
+func mixGGUF(ctx context.Context, l *ggml.Lib, urls []string, out string, to func(name string, typ uint32, dims []uint64) uint32, im map[string][][]float32) error {
+	const q8 = 8
 	var hs []*ggufHeader
 	var all []mixTensor
 	for i, u := range urls {
@@ -234,9 +241,12 @@ func mixGGUF(ctx context.Context, l *ggml.Lib, urls []string, out string, q3 *re
 			return err
 		}
 		t.otyp, t.osize = t.typ, t.size
-		if q3.MatchString(t.name) && t.typ == q8 && t.dims[0]%256 == 0 && len(t.dims) >= 2 {
-			t.otyp = q3k
-			if t.osize, err = mixSize(q3k, t.dims); err != nil {
+		if o := to(t.name, t.typ, t.dims); o != t.typ {
+			if t.typ != q8 || len(t.dims) < 2 {
+				return fmt.Errorf("ggmldec: %s: only Q8_0 matrices are turned into other types", t.name)
+			}
+			t.otyp = o
+			if t.osize, err = mixSize(o, t.dims); err != nil {
 				return err
 			}
 		}
@@ -285,7 +295,8 @@ func mixGGUF(ctx context.Context, l *ggml.Lib, urls []string, out string, q3 *re
 	}
 	pad()
 
-	// chunks of up to 34 << 21 bytes (whole Q8_0 blocks; whole matrices for Q3_K), fetched on
+	// chunks of up to 34 << 21 bytes (whole Q8_0 blocks; whole rows of a matrix, or whole
+	// matrices, for those turned into another type), fetched on
 	// 8 connections, written in order
 	type chunk struct {
 		t       int
@@ -298,9 +309,17 @@ func mixGGUF(ctx context.Context, l *ggml.Lib, urls []string, out string, q3 *re
 	var chunks []*chunk
 	for i, t := range all {
 		step := uint64(csz)
-		if t.otyp == q3k {
-			mat := t.dims[1] * (t.dims[0] / 32 * 34)
-			step = max(1, uint64(csz)/mat) * mat
+		if t.otyp != t.typ {
+			row := t.dims[0] / 32 * 34
+			mat := t.dims[1] * row
+			if mat <= csz {
+				step = csz / mat * mat
+			} else { // rows of one matrix (a large one: the head), a divisor of it
+				step = csz / row * row
+				for mat%step != 0 {
+					step -= row
+				}
+			}
 		}
 		for o := uint64(0); o < t.size; o += step {
 			chunks = append(chunks, &chunk{t: i, from: o, n: min(step, t.size-o), last: o+step >= t.size, data: make(chan []byte, 1), err: make(chan error, 1)})
@@ -344,8 +363,10 @@ func mixGGUF(ctx context.Context, l *ggml.Lib, urls []string, out string, q3 *re
 		if t.otyp == t.typ {
 			return buf, nil
 		}
-		npr, rows := int(t.dims[0]), int(t.dims[1])
-		mat := uint64(rows) * uint64(npr/32*34)
+		npr := int(t.dims[0])
+		row := uint64(npr / 32 * 34)
+		mat := t.dims[1] * row
+		rows := int(min(c.n, mat) / row) // a chunk's rows of one matrix
 		vals := make([]float32, c.n/34*32)
 		for b := 0; b*34 < len(buf); b++ {
 			blk := buf[b*34 : b*34+34]
@@ -354,16 +375,17 @@ func mixGGUF(ctx context.Context, l *ggml.Lib, urls []string, out string, q3 *re
 				vals[b*32+j] = d * float32(int8(blk[2+j]))
 			}
 		}
-		qrow := npr / 256 * 110
-		o := make([]byte, int(c.n/mat)*rows*qrow)
-		for e := 0; uint64(e)*mat < c.n; e++ {
+		qrow := int(l.RowSize(ggml.Type(t.otyp), int64(npr)))
+		parts := int(c.n / row / uint64(rows))
+		o := make([]byte, parts*rows*qrow)
+		for e := range parts {
 			var iw []float32
 			if per := im[t.name]; per != nil {
-				if idx := int(c.from/mat) + e; idx < len(per) {
+				if idx := int((c.from + uint64(e)*uint64(rows)*row) / mat); idx < len(per) {
 					iw = per[idx]
 				}
 			}
-			if _, err := l.Quantize(ggml.Q3_K, vals[e*rows*npr:(e+1)*rows*npr], o[e*rows*qrow:(e+1)*rows*qrow], rows, npr, iw); err != nil {
+			if _, err := l.Quantize(ggml.Type(t.otyp), vals[e*rows*npr:(e+1)*rows*npr], o[e*rows*qrow:(e+1)*rows*qrow], rows, npr, iw); err != nil {
 				return nil, err
 			}
 		}

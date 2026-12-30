@@ -113,6 +113,10 @@ type ops struct {
 	lightning   func(Context, Tensor, Tensor, Tensor, Tensor) Tensor
 	topK        func(Context, Tensor, int32) Tensor
 	topKMask    func(Context, Tensor, Tensor, Tensor, Tensor, Tensor) Tensor
+
+	getData     func(Tensor) uintptr
+	tensorAlloc func(Buffer, Tensor, uintptr) Status
+	allocSize   func(Buffer, Tensor) uintptr
 }
 
 func (o *ops) bind(base *dl.Library) error {
@@ -206,6 +210,9 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.lightning, "ggml_lightning_indexer"},
 		{&o.topK, "ggml_top_k"},
 		{&o.topKMask, "ggml_top_k_mask"},
+		{&o.getData, "ggml_get_data"},
+		{&o.tensorAlloc, "ggml_backend_tensor_alloc"},
+		{&o.allocSize, "ggml_backend_buffer_get_alloc_size"},
 	}
 	for _, b := range binds {
 		if err := base.Bind(b.fptr, b.name); err != nil {
@@ -587,4 +594,20 @@ func (c *Ctx) TopK(a Tensor, k int) Tensor { return c.L.topK(c.C, a, int32(k)) }
 // -inf elsewhere; cells out of range skipped.
 func (c *Ctx) TopKMask(mask, top, score, blocks, extra Tensor) Tensor {
 	return c.L.topKMask(c.C, mask, top, score, blocks, extra)
+}
+
+// AllocSize is the bytes buffer b gives tensor t (ggml_backend_buffer_get_alloc_size): more than
+// its data's for a type a backend repacks larger (the HTP's Q3_K).
+func (l *Lib) AllocSize(b Buffer, t Tensor) uintptr { return l.allocSize(b, t) }
+
+// Over makes an I8 tensor of n bytes over tensor src's memory in buffer b from byte off: written
+// and read as they are, the layout the backend keeps them in (the HTP's repacked weights, which
+// ggml_backend_tensor_set on src would take as raw ones). docs/design/qualcomm-hexagon.md, "Expert
+// slots on the HTP".
+func (c *Ctx) Over(b Buffer, src Tensor, off uintptr, n int) (Tensor, error) {
+	x := c.New1D(I8, int64(n))
+	if st := c.L.tensorAlloc(b, x, c.L.getData(src)+off); st != 0 {
+		return nil, fmt.Errorf("ggml: placing a tensor over another: status %d", st)
+	}
+	return x, nil
 }

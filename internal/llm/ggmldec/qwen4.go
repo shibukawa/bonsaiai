@@ -211,6 +211,8 @@ type Qwen4 struct {
 	sched *ggml.Scheduler
 	last  *q4graph
 	rope  ggml.Rope
+	// sl: the experts in slots on the HTP (qwen4slots.go, OpenQwen4Slots); nil: every expert held
+	sl *q4slots
 
 	Stats Stats
 }
@@ -219,6 +221,12 @@ type Qwen4 struct {
 // with a cache of ctx positions. The token table and the n-gram table stay in the file (the host
 // reads their rows).
 func OpenQwen4(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Qwen4, error) {
+	return openQwen4(l, be, path, ctx, 0)
+}
+
+// openQwen4 is OpenQwen4, with slots routed experts a layer on be in place of them all when
+// slots > 0 (OpenQwen4Slots finishes it: no graphs of whole calls, no warm-up).
+func openQwen4(l *ggml.Lib, be ggml.Backend, path string, ctx, slots int) (*Qwen4, error) {
 	f, err := gguf.Open(path)
 	if err != nil {
 		return nil, err
@@ -231,6 +239,9 @@ func OpenQwen4(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Qwen4, erro
 	m := &Qwen4{Cfg: cfg, l: l, ctx: ctx, file: f, w: map[string]ggml.Tensor{},
 		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, kidx: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, ssm: map[int]ggml.Tensor{},
 		bconv: map[int]ggml.Tensor{}, bssm: map[int]ggml.Tensor{}, pend: map[int]*q4pend{}}
+	if slots > 0 {
+		m.sl = &q4slots{n: slots}
+	}
 	m.rope = ggml.Rope{Dims: cfg.RopeDims, Sections: cfg.Sections, Mode: ggml.RopeIMRoPE, CtxOrig: cfg.CtxTrain,
 		FreqBase: cfg.FreqBase, FreqScale: 1, ExtFactor: 0, AttnFactor: 1, BetaFast: 32, BetaSlow: 1}
 	if m.fm, err = mapped.View(path); err != nil {
@@ -280,6 +291,9 @@ func OpenQwen4(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Qwen4, erro
 	if err := m.makeState(); err != nil {
 		m.Close()
 		return nil, err
+	}
+	if m.sl != nil {
+		return m, nil
 	}
 	var bes []ggml.Backend
 	for _, d := range m.devs[1:] {
@@ -350,7 +364,8 @@ func (m *Qwen4) loadWeights() error {
 		return int64(gguf.Size(t.Type, t.Len()))
 	}
 	skip := func(n string) bool {
-		return n == "token_embd.weight" || n == "per_layer_token_embd.weight" || layerOf(n) > cfg.Layers
+		return n == "token_embd.weight" || n == "per_layer_token_embd.weight" || layerOf(n) > cfg.Layers ||
+			(m.sl != nil && isRouted(n)) // the slots' banks hold them (slotsOpen)
 	}
 	byLayer := make([]int64, cfg.Layers)
 	var head int64
@@ -368,6 +383,9 @@ func (m *Qwen4) loadWeights() error {
 	// the caches past 8192 positions (what the budget was found with) take its room: the attention
 	// layers' keys and values and the indexer's raw keys, all f16
 	budget := Qwen4HTPBytes
+	if m.sl != nil {
+		budget -= m.slotBytes(m.sl.n)
+	}
 	if m.ctx > 8192 {
 		attn := 0
 		for il := range cfg.Layers {
@@ -400,6 +418,9 @@ func (m *Qwen4) loadWeights() error {
 		}
 	}
 	m.on[cfg.Layers] = 0
+	if m.sl != nil && m.CPULayers > 0 {
+		return fmt.Errorf("ggmldec: with %d slots a layer (%.1f GB) %d layers do not fit on the HTP (Qwen4HTPBytes)", m.sl.n, float64(m.slotBytes(m.sl.n))/1e9, m.CPULayers)
+	}
 	// the CPU's Q4_0 and Q8_0 matrices in its repack buffer type (rows a multiple of its
 	// interleaves), the rest in its plain buffers
 	repack := func(n string) bool {
@@ -574,6 +595,9 @@ func (m *Qwen4) Pos() int { return m.pos }
 
 // Close frees everything.
 func (m *Qwen4) Close() {
+	if m.sl != nil {
+		m.sl.close(m.l)
+	}
 	if m.last != nil {
 		m.last.c.Free()
 	}
@@ -712,6 +736,9 @@ func (m *Qwen4) forward(toks []int32, all bool) ([]float32, error) {
 	if b.sparse {
 		b.setSparse()
 	}
+	if m.sl != nil {
+		b.setSlots()
+	}
 	t4 := time.Now()
 	if err := m.sched.Compute(gr.g); err != nil {
 		return nil, err
@@ -733,6 +760,11 @@ func (m *Qwen4) forward(toks []int32, all bool) ([]float32, error) {
 		m.hid = m.hid[:hr*W]
 		ggml.Get(m.l, gr.hidden, m.hid)
 		m.hidPos = m.pos + n - hr
+	}
+	if m.sl != nil {
+		if err := m.slotsAfter(b); err != nil {
+			return nil, err
+		}
 	}
 	t6 := time.Now()
 	st.Embed += t1.Sub(t0)
@@ -802,6 +834,9 @@ type q4builder struct {
 	saveRows bool
 
 	inEmb, inPle, inPos, inMask, inIdx ggml.Tensor
+	// the slots' (one graph a call, qwen4slots.go): each layer's order of its experts (the slots'
+	// first) and their mask (-inf: not in a slot), its true top k (out)
+	slotPerm, slotMask, slotTrue []ggml.Tensor
 	// sparse: the indexer chooses the attention's keys (kv past the dense context); its inputs:
 	// the blocks' rope positions, their visibility a row, their cells, each row's unfinished
 	// block's cells, the heads' weights
@@ -1109,6 +1144,9 @@ func (b *q4builder) linear(il int, x ggml.Tensor) ggml.Tensor {
 // moe is a layer's mixture of experts (llama.cpp's build_moe_ffn, softmax gating, the chosen
 // weights normalized) plus its shared expert gated by sigmoid of its own gate.
 func (b *q4builder) moe(il int, x ggml.Tensor) ggml.Tensor {
+	if b.m.sl != nil {
+		return b.fusedSlotMoE(il, x) // qwen4slots.go: the experts from the slots
+	}
 	c, cfg := b.c, &b.m.Cfg
 	n, d, k := x.Ne[1], x.Ne[0], int64(cfg.ExpertsUsed)
 	probs := c.SoftMax(c.MulMat(b.wt(il, "ffn_gate_inp.weight"), x)) // [experts, n]

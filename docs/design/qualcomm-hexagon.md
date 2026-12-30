@@ -446,3 +446,222 @@ The MXFP4 package takes 14.1–14.5 GB of commit at 32768 positions, so 16 GB ma
   - With the indexer forced on within the dense context the logits are dense attention's (KL 0.000).
   - A password at the start of a prompt is found at 8K tokens (read at 213 tokens/s, then 12.6 generated) and at 24K (136 tokens/s, 11.5). QNN read 2.5K tokens at 17 tokens/s.
   - The cache is 32768 positions (`context: 32768`). The caches past 8192 positions take the weights' room on the HTP (`Qwen4HTPBytes`), so 7 layers run on the CPU, not 6.
+
+### Expert slots on the HTP: P0 (2026-12-21, Snapdragon X2 Plus)
+
+The idea, from MobiInfer-Android (IPADS-SAI, a llama.cpp fork running Qwen4-35B-A3B on 16 GB phones; its license adds terms for commercial use, so the idea only, none of its code): the HTP holds a few slots a layer, not a layer's 256 experts, and the host writes the experts a token lacks into them. The session's 16 GiB would then hold every layer (no layers on the CPU), and 16 and 24 GB machines could run Qwen4 on ggml. P0 measures what that costs with Qwen4's shapes (hidden 2048, 256 experts of 512, top 8, 40 layers) and random Q2_K experts (1.03 MB each), the experts alone, no attention (`internal/ggml/slots_test.go`).
+
+- **The round trip** (`TestExpertSlotsRoundTrip`, 50 tokens):
+  - One graph of 40 layers, each choosing its experts on the HTP (as now): 9.1 ms a token, 227 µs a layer.
+  - A graph a layer: the residual kept on the HTP in two states, the host reading the layer's top 8 and the probabilities and setting the next layer's slot ids and weights: 19.1 ms a token, 476 µs a layer. That is 250 µs more a layer, about 10 ms a token. Reading and setting take 2 µs; the rest is a graph's launch.
+  - Each graph is allocated once on a scheduler of its own (two here, one for each direction of the states).
+- **The HTP repacks a weight in place** at the first graph-optimize that uses it (`rt-repack` with `GGML_HEXAGON_VERBOSE=1`), once a tensor: later graphs over it do not repack it again.
+  - Bytes written through `ggml_backend_tensor_set` after that are read as repacked ones. The written slot gave NaN, or the DSP's session ended (`dspqueue_read` 0xd), even with the expert's own bytes. Slots not written stayed right.
+  - `GGML_HEXAGON_RT_REPACK=0` makes such writes right, but then `MUL_MAT_ID` of Q2_K runs on the CPU (the 40-layer graph had 201 splits, 40 ms a token), so it is no way out.
+- **Writing repacked bytes works** (`TestExpertSlotsWrite`):
+  - The repacked bytes can be read and written as they are through an I8 tensor placed over the slot (`ggml_get_data` and `ggml_backend_tensor_alloc` at the slot's address).
+  - An expert's repacked bytes are the same at any slot of any bank (a bank of 256 and one of 64), so they don't depend on where the expert sits.
+  - Repacked experts written after a computation give the full bank's output exactly (relative error 0): 8 slots at once, a slot beside ones never written, and a second graph over them.
+  - A write of 1.03 MB takes 35–65 µs (about 16–30 GB/s; Windows' clock is coarse, so 8 writes were timed at a time). 2 misses a layer would cost 2.7–5 ms a token, before reading the expert from the file.
+- **A trap seen along the way:** a graph with two banks of experts, allocated again on the same scheduler, ended the DSP's session at its next computation (`dspqueue_read` 0xd), with or without the I8 tensors. A graph with one bank did not. The slots' graphs are allocated once.
+- **What this means:**
+  - A token would cost about 10 ms of round trips plus the misses' writes and reads.
+  - Against that, the 6–7 layers run on the CPU now, at about 4.5 ms against 1.2 ms on the HTP, so about 20–23 ms a token could be saved.
+  - The repacked bytes are the bundle's own layout, so a package of repacked experts must be keyed by the GenieX pin (made on the HTP: fill a bank, compute once, read it through the I8 tensors).
+- **How often a token's experts are in the slots** (`tools/moeusage/slots.py` over traces of Qwen4's real routing: QNN's package, its experts on the host, `BONSAIAI_DEV=moe.trace=FILE`; a Japanese and an English explanation, 299 generated tokens each, the first 20 not counted; Go code in the note under the table). The share of a token's expert runs that missed, and the misses a token over 40 layers:
+
+  | slots a layer | on the HTP (Q2_K, 40 layers) | LRU | AMD's places' scores |
+  |---|---|---|---|
+  | 32 | 1.3 GB | 25.3–25.4 %, 81 a token | 30.5–31.4 % |
+  | 48 | 2.0 GB | 17.6–17.9 %, 57 | 23.6–23.7 % |
+  | 64 | 2.6 GB | 12.6–13.0 %, 40–42 | 17.5–17.9 % |
+  | 96 | 4.0 GB | 7.1–7.2 %, 23 | 8.9–9.3 % |
+  | 128 | 5.3 GB | 4.1–4.5 %, 13–15 | 4.7–5.1 % |
+  | 192 | 7.9 GB | 2.8–3.0 %, 9–10 | 2.8–3.0 % |
+
+  - Go code (299 tokens) misses a little more with LRU: 29.1 / 19.9 / 14.0 / 7.5 / 4.3 / 2.6 % at 32–192 slots (64: 45 a token).
+  - The slot used longest ago is a better victim than AMD's scores (+1 a use, ×0.995 a token) at 32–96 slots. At 192 both are at the traces' first uses: 299 tokens are short.
+  - AMD's Qwen4 export copies 19.4 % in 48 places (docs/design/llm-qwen.md), between the two. Its next layer's guess (top 8) took that to 14.9 %; on these numbers 64 slots with a guess would be near 9 %.
+- **What a token would cost:**
+  - At 128 slots (5.3 GB, room for every layer): about 14 misses, each a write of 35–65 µs and a read of 1 MB, from the page cache or the disk, beside the 10 ms of round trips.
+  - At 64 slots (2.6 GB, a 16 GB machine's room): about 40 misses, 40 MB a token, about 0.8 GB/s at 20 tokens/s, so the reads must go in parallel and ahead.
+- **Not measured yet:**
+  - The traces of longer answers. The Go code's run was turned away once by QNN ("Could not allocate persistent weights buffer", after two runs one after another) and ran on its retry.
+  - Reads from the file without the page cache (`FILE_FLAG_NO_BUFFERING`) at 16 GB.
+
+### Expert slots in Qwen4's graph (2026-12-21, Snapdragon X2 Plus, 31.6 GB)
+
+`ggmldec.OpenQwen4Slots` (`qwen4slots.go`, `TestQwen4Slots`): every layer on HTP0 with 128 or 160 slots a layer of the package's Q3_K experts, the rest of the model 2.5 GB. A 43-token Japanese prompt, then 128 tokens greedily; against the package with its experts held (`OpenQwen4`: layers 0–5 on the CPU, 3.3 GB, and 6–39 on HTP0, 13.4 GB), whose tokens the slots' model reads.
+
+- **The repacked experts** (`BuildQwen4Slots`): each layer's 256 experts loaded onto HTP0, repacked by one graph, read out through I8 tensors (`ggml.Ctx.Over`). That makes a file of 16.1 GB in 1 min 17 s, with each expert's three tensors together (one read a miss).
+  - Q3_K repacks to 1.57 MB an expert (the file's 1.35 MB). A slot is the tensor's allocation over its slots (`ggml.Lib.AllocSize`), not its stride.
+  - A layer's bank needs a buffer of its own. A bank of every layer in one buffer (8 GB) became a multi-buffer, and `ggml_backend_tensor_alloc` asserted on the I8 tensors.
+- **Two forms, both measured:**
+
+  | form | tokens/s | a token | KL against held | top-1 |
+  |---|---|---|---|---|
+  | held (now) | 18.7–19.0 | 53 ms | – | – |
+  | segments, 128 slots (exact) | 11.0–12.1 | 83–91 ms: compute 67–70, reads 12–13 | 0.060 | 29/32 |
+  | one graph, 128 slots | 16.5–16.8 | 59–60 ms: compute 39–40, reads 11–12 | 0.200 | 113/128 |
+  | one graph, 160 slots | 17.2–17.5 | 57–58 ms: compute 39–40, reads 8–9 | 0.108 | 114/128 |
+  | one graph, 160 slots, reads beside the next token | 20.0–20.2 | 49.5–50 ms: compute 38–39 | 0.19–0.20 | 111–114/128 |
+
+  - **Segments** (a token as 41 graphs: layer s-1's experts from the slots the host set, layer s's mixer and router; the residual streams, the experts' input and the injection kept on the HTP between them; the host reading each layer's top 8 and writing the misses before the next):
+    - Exact: KL 0.06 is the held model's 6 CPU layers against the HTP's.
+    - Every segment ran in one split, at 1.3–2.0 ms (the head 5.2 ms). Held, an HTP layer takes about 0.8 ms in one graph, so a graph's launch costs about 0.7 ms here, not P0's 250 µs (its graphs had 27 nodes, these 103–163). The 40 launches eat what the CPU's layers cost.
+  - **One graph** a token:
+    - Each layer's router probabilities are put in the layer's order (`GetRows` by `perm`: the slots' experts first, place j < slots being slot j). The experts not in a slot are masked to -inf, and the top 8 of the rest are slot ids for `MUL_MAT_ID`.
+    - An expert of the true top 8 that is not in a slot is left out, the next one in a slot in its place. The true top 8 is an output, and after the call the host writes what it lacked over the slots run longest ago (`slotsAfter`).
+    - Compute is 38–40 ms a token against the held model's 53 ms, all on the HTP. It is not exact, and the misses (3.4 % of runs at 160 slots, 4.5 % at 128) cost KL 0.1–0.2 (the exact segments: 0.06).
+    - The prompt read exactly (as segments, `QWEN4_SLOTS_EXACT_PROMPT`) gave the same KL (0.196 against 0.192): the loss is the generated tokens' misses.
+  - **Reads beside the next token** (`async`):
+    - The file's reads run during the next call; their slots are masked until they are written, so a new expert comes a call later. The writes go between calls: `ggml_backend_tensor_set` on a slot during a graph's computation hung the process (no error, 10 minutes).
+    - The 8–9 ms of reads leave the token's time: 20.2 tokens/s against held 19.0. But KL rose to 0.19 at 160 slots, against 0.11 when the reads wait.
+- **What this means:**
+  - On 32 GB the slots are not worth it: the exact form is slower than held, and the fast form costs quality.
+  - The slots are for machines where the held package does not fit. Their HTP side is 2.5 GB plus 8.1 GB (128 slots) or 10.1 GB (160), against held's 16.7 GB.
+  - On 24 GB (QNN now, 10.5–11.2 tokens/s), the choice would be between:
+    - the exact segments, at QNN's speed, with Qwen4's Q3_K experts and fp weights in place of QNN's int8;
+    - the one graph at 17–20 tokens/s, with KL 0.1–0.2 lost.
+  - The next costs to cut:
+    - A segment's launch (0.7 ms × 40). Segments of two layers cannot be made: each layer's choice must reach the host.
+    - About 10 ms a token outside the graph (the inputs, 80 of them for the slots' order and mask, and the logits).
+- **Not measured yet:**
+  - A 24 GB or 16 GB machine (or this one with memory held by another process, as for gpt-oss-20b above). The repacked file's reads then come from the disk, not the page cache.
+  - 64 slots.
+  - The next layer's guess, which fits the segments: the reads could start during the layer before.
+  - A longer generation.
+
+
+### Why MobiInfer-Android is fast (2026-12-21, read from its repository; Snapdragon X2 Plus for our numbers)
+
+MobiInfer-Android (IPADS-SAI) claims Qwen4-35B-A3B Q2_K at up to 76.7 tokens/s on a 16 GB Snapdragon 8 Elite Gen 5. Read from its README, `docs/` and `src/llama-moe-*` (ideas only: its licence asks for an agreement for commercial use). Their speed is several factors multiplied, and the largest is one we can switch on today.
+
+- **The host spins for the DSP** (`GGML_HEXAGON_OPPOLL=1`, their app's default). Their measurement: decode 9.8 → 13.2 tokens/s. GenieX's `ggml-hexagon.dll` has the same switch (0 blocks, 1 spins; their `2`, spin for decode only, is not in it), and we never set it. Ours, the same binaries and output:
+
+  | | OPPOLL=0 (now) | OPPOLL=1 |
+  |---|---|---|
+  | held, `TestQwen4Generate` (80 tokens) | 11.7–13.0 tokens/s (compute 78 ms a token) | 19.6–21.6 (50 ms) |
+  | held, `TestQwen4Slots` (64 tokens) | 12.0 | 18.6 |
+  | one graph, 160 slots, async | 11.0 | 20.1 |
+  | segments, 128 slots | – | 11.0 (unchanged: a segment still 1.5 ms) |
+
+  The section above measured held at 19 tokens/s without it; today the blocking wait cost 40 % on AC power, balanced plan. The blocking wait's cost depends on the machine's state; the spin does not. Its cost is a core spinning while the HTP computes (power not measured yet).
+- **Fewer bytes a token.** Decode is bound by the HTP's bandwidth (their measure on v81: about 72 GB/s peak). Our package has Q8_0 dense weights (1.91 GB, read every token), a Q8_0 head (0.54 GB) and Q3_K experts (14.2 GB, 0.44 GB a token): about 2.9 GB a token, 41 ms at 70 GB/s, which is what we see. Their Q2_K tier has Q4_0 dense weights, a Q6_K head and imatrix Q2_K experts: about 1.8 GB, 25 ms. They pay for it in quality (wikitext-2 perplexity +17.8 % against F16). Their Q3_K tier (Q4_K_M dense, Q3_K experts, +2.4 %) is 52.6 tokens/s with drafts, not 76.7.
+- **Drafts.** All the headline numbers are with DFlash2 (a block-parallel draft model of 284 MB, Q4_0, trained on the Q2_K model's own outputs, 70–80 % accepted). Without drafts their notes say about 30 % less. Our checks of 4 rows cost 1.7 steps (each row's experts its own, matrix products of up to 4 rows on HVX). Their `MUL_MAT_ID` kernels for a few rows are their own.
+- **Their own DSP code.** Android runs an unsigned DSP library, so they ship a forked `htp/`:
+  - fused ops: `SWIGLU+MUL_MAT_ID`, the router's `SOFT_MAX+TOP_K+GET_ROWS+norm` as one op, `HC_POST+RMS_NORM`, `CONCAT+SSM_CONV`, RoPE with the cache write;
+  - "0-spill" HVX dot kernels;
+  - a Q3_K layout without the repack's 16 % growth.
+
+  Windows needs signed DSP libraries, so none of this is ours to use.
+- **Misses are exact, and cheap where they happen.** A layer's expert ids go to a CPU custom op (`ggml_map_custom`, `llama_moe_slot_runtime::process`). It loads the misses into the window's slots and returns slot ids: a split a layer, as our segments.
+  - What makes about 41 splits a token affordable for them:
+    - the spin;
+    - a host-side cache of prepared graphs per split. Their note: the stock backend kept one, so alternating graphs repaid repack, fusion tagging and parameter solving each time.
+  - LES computes the experts already in slots first and loads the rest meanwhile ("phase A/B"). A guess of the next layers starts reads early.
+  - The window `W` is 192 of 256 experts at Q2_K on 16 GB, so misses are few. With `W` = 256 (24 GB) the CPU splits go and the token is one graph.
+- **Their 16 GB fits for these reasons:**
+  - the experts at Q2_K are 10.8 GB, not our Q3_K's 14.2;
+  - reads with `O_DIRECT` into the window;
+  - the n-gram table mapped.
+- **What carries over to us (Windows, the signed bundle):**
+  1. `GGML_HEXAGON_OPPOLL=1` for decode: +55–65 % on held and on the one-graph slots, at no change to the output. Its power cost should be measured (the NPU and machine rails, as in M2d) before it becomes the default.
+  2. A Q4_0-dense package: about 1.6× fewer bytes a token, for a measured loss of quality.
+  3. The per-split graph cache: it is host code, but only in a `ggml-hexagon.dll` built by us, matched to GenieX's DSP library. It may be what our segments' 1.5 ms is. Not verified.
+  4. LES's order (hits first, misses read meanwhile) and the next layer's guess, for the exact segments.
+  5. Drafts that pay on MoE need cheaper checks of a few rows. Without our own kernels that means fewer experts in a check; not available to us yet.
+- **The spin's power** (`TestQwen4Power`: 200 greedy tokens of Go after a short prompt, held, the Energy Meter rails over the tokens alone; OPPOLL 0, 1, 0, 1 in turn, AC power, balanced plan):
+
+  | | tokens/s | NPU | CPU cluster 1 | SoC | system |
+  |---|---|---|---|---|---|
+  | OPPOLL=0 | 11.7–12.0 | 88–91 mJ a token (1.05 W) | 83–84 (1.0 W) | 295–302 (3.5 W) | 1039–1040 (12.2–12.5 W) |
+  | OPPOLL=1 | 19.1–19.6 | 84–85 (1.6 W) | 382–401 (7.3–7.9 W) | 568–585 (10.9–11.5 W) | 1247–1298 (23.9–25.4 W) |
+
+  The spin is 1.6× faster for 20–25 % more energy a token on the machine (twice the power). The NPU's energy a token does not change.
+- **The host DLL can be rebuilt** (upstream's `docs/backend/snapdragon/windows.md`):
+  - It needs MSVC's arm64 libraries, clang and the Hexagon SDK Community Edition 6.6, for `build_idl(htp_iface.idl)`'s FastRPC stub and the SDK's headers. The SDK is not installed here.
+  - Only the DSP `.so` files need the signed catalog.
+  - GenieX's `ggml-hexagon.dll` reads the same environment variables as llama.cpp 56354d9's `ggml-hexagon.cpp`, save `GGML_HEXAGON_LIBHTP_DIR` (theirs) and `GGML_HEXAGON_MAX_SESSIONS` (upstream's). Its host side looks close to upstream at that commit.
+  - Upstream's backend keeps one prepared graph (`cached_uid`). Our 41 segments, each its own graph, miss it every call, which fits the hypothesis above.
+  - Upstream's `GGML_HEXAGON_OPPOLL` above 1 is a budget in ms: spin that long, then block. Our test of 2 was such a budget, not MobiInfer's auto.
+- **What else was tried without a DLL of our own** (2026-12-21, held, `TestQwen4Power` and `TestQwen4Compare`, nothing else running):
+  - **Why blocking is slow:** a busy thread of our own beside the blocking wait gives the spin's 19.6 tokens/s. A thread busy a third of the time gives 13.8. The cause is the machine's clocks when the CPU idles (the NPU's energy a token is the same, its time longer), not the wait itself. These did not help:
+    - a 1 ms timer (`timeBeginPeriod`): 11.6;
+    - batches of 8192 or 512 ops (`OPBATCH`): 11.9 and 11.3.
+  - Windows' Best performance mode: 13.5–14.2 tokens/s blocking against 12.1, and 7–10 % less energy a token. The X2 Plus has no efficiency cores to put a spinning thread on.
+  - Upstream's spin budget (`OPPOLL` > 1 ms): 5 ms 12.3 tokens/s (12.5 W), 15 ms 17.0 (20.4 W), 30 ms 19.3 (24.6 W). Speed and power move together.
+  - **Where a token's time goes** (`GGML_HEXAGON_PROFILE=1`, spinning): the HTP's part is one batch of 1867 ops, 29.5 ms:
+    - dense Q8_0 matrices 16.4 ms;
+    - the experts' `MUL_MAT_ID` 6.4;
+    - the Gated DeltaNet 1.1.
+
+    The rest of the 52 ms is the CPU: its 6 layers (4.5 ms each) and the 540 MB head. The head runs on the CPU whenever the first layers do (`m.head = 0`). Moving it to HTP0 made the Q4_0-dense file outgrow the mapping (`Qwen4HTPBytes` counts it), so it stays.
+  - **The dense matrices in Q4_0** (`TestQwen4WriteDense`: the package's Q8_0 attention, Gated DeltaNet, shared-expert matrices into Q4_0 by unsloth's importance matrix, the head and the hyper-connections' matrices kept; 28.0 GB; `mixGGUF` now takes a type per tensor):
+    - layers 0–3 on the CPU, not 0–5;
+    - the HTP's part 25.9 ms;
+    - against the package, KL 0.166, top-1 119/129;
+    - interleaved, 2 rounds: spinning 18.6–19.2 tokens/s against 18.5–18.6, the machine 1191–1193 mJ a token against 1301–1332; blocking 13.3–14.1 against 11.2–11.8, 955–956 mJ against 1053–1080.
+    - The head in Q6_K is slower: the CPU runs it, and Q6_K is slow there.
+  - **Experts of 16 layers in Q2_K** (layers 10–25, from unsloth's Q8_0; the rest Q3_K, dense Q4_0, head Q6_K; 26.7 GB): only layer 0 on the CPU, but 16.6 tokens/s against 18.6, KL 0.387, top-1 102/129.
+    - Q2_K's `MUL_MAT_ID` costs what Q3_K's does on the HTP (0.10 ms each).
+    - The Q6_K head on the CPU ate the gain.
+  - **So:** without our own DSP code or DLL, held Qwen4 gets about 19 tokens/s spinning, about 14 blocking with Q4_0 dense. The HTP's own part (26–30 ms a token) is the floor while one session holds at most about 13.5 GB.
+- **Our own build of llama.cpp 56354d9** (2026-12-23):
+  - Tools: the Hexagon SDK 6.7.0.1 (Hexagon Tools 21.0.04), LLVM 23.1.7 arm64, Visual Studio 18's MSVC 14.52 and ninja.
+  - `docs/backend/snapdragon/CMakeUserPresets.json` copied to the root, `arm64-windows-snapdragon-release`, OpenCL off. The script is outside the tree (~/build/scripts).
+  - The DSP skels are ExternalProjects (`--target htp-v81`). Without `GGML_HEXAGON_HTP_CERT` they are built unsigned, and no catalog is made.
+  - Our `ggml-hexagon.dll` alone in GenieX's set, with GenieX's signed skels: Qwen4's output the same token for token, 19.7 tokens/s against 20.8 (spinning). So host-side changes can be tried without any signing.
+  - Our whole set (`ggml-base`, `ggml`, `ggml-cpu` too) is slower: 15.8 tokens/s, and its output differs from the first answer's middle on. Its `ggml-cpu` runs the CPU's layers otherwise than GenieX's; keep GenieX's.
+  - Our v81 skel has GenieX's size (1,962,120 bytes) but differs in 7,691 bytes. GenieX's catalog does not cover it, so it needs a catalog signed by us: test-signing on this machine. Shipping it to users would need Microsoft's attestation signing.
+- **Our own skels run** (2026-12-23):
+  - Our catalog of the 5 skels (`inf2cat /os:10_25H2_ARM64`), signed with a self-signed code-signing certificate (`CN=BonsaiAI.HTP.test`, in LocalMachine Root and TrustedPublisher, test-signing on).
+  - With our skels and our `ggml-hexagon.dll`, Qwen4's output is the same token for token (18.9 tokens/s).
+  - Before the certificate was trusted, opening the session failed with 0x80000406.
+- **Two sessions for more mapping** (`TestHTPSessionsIOVA`, `GGML_HEXAGON_DEVICES=2`, 1 GiB weight buffers, each read by a graph):
+  - HTP0 maps up to 14 GiB (20 failed).
+  - HTP1 is domain 7. With 14 GiB on HTP0 its first GiB mapped, but its graph never returned; it was stopped after 10 minutes. With 8 GiB on HTP0, HTP1's mapping failed.
+  - So a second session gives no more room as it is, and its queue hangs, as the earlier `dspqueue_write` 0xe did. That is DSP-side debugging, now possible with our own skels.
+- **HTP1 in one process cannot add room** (2026-12-23):
+  - A second session in the process is `FASTRPC_RESERVE_NEW_SESSION` on the same CDSP (session 1, effective domain 7). Alone, it opens and maps, but its first `dspqueue_write` fails with 0xe (AEE_EBADPARM) in the driver's `libcdsprpc`, not in our code.
+  - Its mapping also shares the process's limit: with 8 GiB on HTP0, HTP1's failed.
+- **Mapping is checked per process, but the DSP's room is shared:**
+  - Two processes can each *map* 13 GiB at once, with GenieX's bundle too, while one process alone maps 15 GiB and fails at 16.
+  - But past about 17 GiB mapped in all, every session crawls, even when the other process is idle.
+  - Measured with a part of Qwen4 (`qwen4Part`, `TestQwen4Split`, removed with the idea): layers 20–39 and the head (8.5 GB) run 23 ms a token alone.
+  - Beside an idle `TestHTPSessionsIOVA` peer they ran:
+
+    | Idle peer | Back half's speed |
+    | --- | --- |
+    | 2, 6 or 8 GiB | 23 ms a token (slow only while the peer maps, reads or unmaps) |
+    | 9 or 10 GiB | 0.6–3.4 s a token throughout |
+    | the real front half, layers 0–19 (7.9 GB) | 3 s a token; the front itself 18 ms alone, 3.9 s after |
+  - Host RAM is not the cause: 6 GiB of ordinary memory held beside the 8 GiB peer (2 GB free) left the 23 ms alone.
+  - The whole model split at layer 20 gave the right answer at 0.05 tokens/s. Even layers 0–3 (1.6 GB) in a second process, beside this package's usual process, gave 0.1 tokens/s.
+  - So a second process adds no usable room. The idea is dropped.
+- **The handoff between processes** (`TestHTPPingPong`, removed with the idea: two processes taking turns on a graph of 100 adds, over local TCP):
+  - With GenieX's skels: 27.8 ms a pair against 0.30 ms for one process computing both, about 14 ms a turn.
+  - The cause is the skel: after a batch it polls its queue for 10 ms (100 × 100 µs, `DSPQUEUE_POLL_COUNT`) before releasing VTCM and HMX. The other session's request does not cut that short, as both sessions drop their priority by the same 10 after acquiring.
+  - Our skel with 2 polls (200 µs): 1.70 ms a pair (0.85 a turn), one process 0.37 ms.
+  - So a two-process split would also need our skel, which runs only on test-signed machines.
+- With one process the shorter poll window costs nothing: 18.4 and 18.2 tokens/s with our skel against 18.4 and 17.7 with GenieX's, at the same power (`TestQwen4Power`, spinning).
+- **Upstream master (962e7fd, 2026-12-24) against 56354d9** (master's `ggml-hexagon.dll` and skels, GenieX's other DLLs, test-signed):
+  - Qwen4 decode: 19.7, 20.7 and 20.6 tokens/s against 18.5, 18.6 and 18.5, and about 5 % less energy a token (`TestQwen4Power`, 128 tokens, alternating runs). The greedy answers differ from the fourth sentence on.
+  - An idle process holding a large mapping no longer slows the others:
+    - `llama-server` holding gpt-oss-20b (11.3 GiB) idle, beside `llama-bench` of the same model: 34.5 tokens/s (35.2 alone).
+    - The back half of Qwen4 beside an idle 10 GiB `TestHTPSessionsIOVA` peer: 21 ms a token, slow only while the peer mapped and read.
+  - Two processes both decoding with more than about 17 GiB in all are still slow: two `llama-bench` runs of gpt-oss-20b took about 20 minutes, one at 23.8 +- 19.5 tokens/s.
+- **The skel's 10 ms poll window costs only when one process waits for the other's result:**
+  - Two `llama-bench` decodes of LFM3-1.7B at once get half each (40.2 tokens/s against 80.5 alone), with 100 or 10 polls: the DSP's time is shared, none lost.
+  - Turns taken one after the other (`TestHTPPingPong`) on master: 27 ms a pair with 100 polls, 4.4 ms with 10 (1 ms), 1.7 ms with 2.
+  - One process: no change with 10 polls (LFM3-1.7B 71.3 against 71.0 tokens/s, Qwen4 21.1 and 21.0 against 20.2 and 21.8); 2 polls is sometimes 1-2 % slower on LFM3, the VTCM released and acquired again between tokens.
+  - The skel drops its context's priority by 10 after acquiring, so that another session's request gets a release callback. Holding at 255, or that and the thread's priority set back before release: 37-44 of 200 turns fast, the median still 10 ms.
+- **For upstream:** nothing to report now. The poll window matters only to a split across processes, which the shared mapping rules out. The idle-holder slowdown is fixed in master. Two large models decoding at once is likely a limit of the driver or the SMMU. A GenieX bundle on a newer llama.cpp brings the 10 % and the idle-holder fix.
+- **MoE expert matmuls on the DSP** (2026-12-24, master's skel built by us, `GGML_HEXAGON_PROFILE=1`, Qwen4 decode, 26.1 ms of HTP ops a token):
+  - The largest ops: the attention and shared projections (`MUL_MAT_NX`, 5.3 ms, 128 GB/s), the experts' down projection (`MUL_MAT_ID`, q3_K 512:2048 × 8 experts, 3.3 ms, 37 GB/s), their gate and up (`MUL_MAT_ID_NX`, 3.1 ms, 78 GB/s), the hc mixers (q8_0 8192:260, 2.0 ms, 76 GB/s).
+  - The down projection is slow because each expert gets its own input row (8 rows), so it takes `hvx_mm_id_tiled`, which loads one tile ahead and waits for the DMA queue to empty after each tile.
+  - Our change: when each expert has at most 32 rows, walk all (expert, tile) pairs as one sequence, keep the reads several tiles ahead, and write the results without waiting. The host asks for 16 tiles ahead when an expert gets at most 4 rows (`htp-kparams.cpp`).
+  - Down projection 96 → 46 µs a call (79 GB/s); with no DMA at all it takes 35 µs, so it is now mostly the q3_K decode.
+  - HTP ops 26.1 → 24.2 ms a token; Qwen4 21.3, 21.6, 20.8 tokens/s against 20.8, 19.3, 20.1 for master (alternating), less energy in each pair. The greedy answer is the same as master's.
+  - `test-backend-ops -o MUL_MAT_ID -b HTP0`: 1467 of 1609 pass, the same 142 failing as with master's skel (q8_0 error 0.0025 > 0.0005, bf16 NaN with a wide range).
+  - Upstream has the same problem for dense rows in issue #35500 (2–4 row matmuls lost their prefetch); the MoE case goes there as a follow-up.
