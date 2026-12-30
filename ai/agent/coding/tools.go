@@ -173,11 +173,12 @@ func (s *Session) tool(name string) *Tool {
 			Name:   "edit",
 			Rule:   "Use edit to change an existing file: old is copied exactly from the file and occurs once.",
 			Writes: true,
-			Decl: decl(`{"name": "edit", "description": "Replace one passage of a file. old must match the file exactly and occur once.",
+			Decl: decl(`{"name": "edit", "description": "Replace one passage of a file. old must match the file exactly and occur once (or give line to say which).",
  "parameters": {"type": "object", "properties": {
   "path": {"type": "string", "description": "Path of the file, relative to the working directory"},
   "old": {"type": "string", "description": "Text to replace, copied exactly from the file"},
-  "new": {"type": "string", "description": "Text that replaces it"}},
+  "new": {"type": "string", "description": "Text that replaces it"},
+  "line": {"type": "integer", "description": "When old occurs more than once: the line where the one to change begins"}},
   "required": ["path", "old", "new"]}}`),
 			Describe: func(args map[string]any) string { return str(args, "path") },
 			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.edit(ctx, args) },
@@ -504,13 +505,18 @@ func (s *Session) edit(ctx context.Context, args map[string]any) Outcome {
 			old, new, n = o, strings.Trim(new, "\r\n"), 1
 		}
 	}
+	i := strings.Index(text, old)
 	switch {
 	case n == 0:
-		return failed(fmt.Sprintf("old was not found in %s. Read the file and copy the text exactly, with its indentation.", path))
+		return failed(fmt.Sprintf("old was not found in %s.", path) + closestLines(text, old))
 	case n > 1:
-		return failed(s.occursMessage(abs, path, text, old, n))
+		// line says which: the occurrence that begins there (or nearest it, 3 lines at most)
+		at := occurrenceAt(text, old, intArg(args, "line", 0))
+		if at < 0 {
+			return failed(s.occursMessage(abs, path, text, old, n))
+		}
+		i = at
 	}
-	i := strings.Index(text, old)
 	line := 1 + strings.Count(text[:i], "\n")
 	after := text[:i] + new + text[i+len(old):]
 	if msg := shortcut(path, text, after); msg != "" {

@@ -260,6 +260,12 @@ var (
 // (text.ErrState).
 const maxLost = 2
 
+// maxBroken is how many answers of a task with a call that could not be read are sent back.
+const maxBroken = 2
+
+// afterBroken sends back an answer whose tool call could not be read.
+const afterBroken = "Your last tool call could not be read: its arguments were not a JSON object. Make the call again, with its arguments as JSON."
+
 // maxCuts is how many calls cut at the answer limit in a row (no file written between them) are
 // sent back to be written in parts.
 const maxCuts = 2
@@ -486,6 +492,7 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 	checked := false   // the check has run in this task
 	nudged := false    // an answer right after a cut thinking has been sent back
 	announced := false // an answer that says its next step and calls nothing has been sent back
+	broken := 0        // answers with a call that could not be read, sent back
 	lost := 0          // requests asked again after the model lost its state
 	cuts := 0          // calls cut at the answer limit, sent back to be written in parts
 	for range s.cfg.Steps {
@@ -584,6 +591,18 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 					ev.Note("an answer right after the thinking was cut; sent back")
 				}
 				s.msgs = append(s.msgs, text.Message{Role: "user", Text: afterCut})
+				prev = ""
+				continue
+			}
+			if c.Finish != "length" && broken < maxBroken && ctx.Err() == nil && callCut(c.Raw) {
+				// a call begun whose arguments could not be read (gpt-oss-20b:
+				// "to=functions.explore<|constrain|>??"): the task ended on it in 4 of 66 runs
+				// (agentbench's scrum track, 2026-12-30). Sent back to be made again
+				broken++
+				if ev.Note != nil {
+					ev.Note("a tool call that could not be read; sent back")
+				}
+				s.msgs = append(s.msgs, text.Message{Role: "user", Text: afterBroken})
 				prev = ""
 				continue
 			}

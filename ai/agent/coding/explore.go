@@ -331,6 +331,73 @@ func (s *Session) occursMessage(abs, path, text, old string, n int) string {
 	if n > len(at) {
 		more = fmt.Sprintf(" and %d more", n-len(at))
 	}
-	return fmt.Sprintf("old occurs %d times in %s: at %s%s. Make old take in a line that differs between them, such as one just before it (the line of the declaration that holds it), so that it occurs once.",
+	return fmt.Sprintf("old occurs %d times in %s: at %s%s. Say which with line (the line where it begins), or make old take in a line that differs between them, such as one just before it, so that it occurs once.",
 		n, path, strings.Join(at, ", "), more)
+}
+
+// occurrenceAt is the index in text of the occurrence of old that begins at the line, or the
+// nearest one within 3 lines of it; -1 for none (or no line).
+func occurrenceAt(text, old string, line int) int {
+	if line <= 0 {
+		return -1
+	}
+	best, dist := -1, 4
+	for from := 0; ; {
+		i := strings.Index(text[from:], old)
+		if i < 0 {
+			break
+		}
+		at := from + i
+		l := strings.Count(text[:at], "\n") + 1
+		if d := max(l-line, line-l); d < dist {
+			best, dist = at, d
+		}
+		from = at + max(len(old), 1)
+	}
+	return best
+}
+
+// closestLines is what follows "old was not found": the lines of the file most like old's, as
+// they are with their numbers, for the next old to copy. gpt-oss-20b sent one old 8 times with the
+// "} " of its first line left out, told only to read the file and copy it exactly (agentbench's
+// scrum track, 2026-12-30).
+func closestLines(text, old string) string {
+	const tail = " Read the file and copy the text exactly, with its indentation."
+	ol := strings.Split(strings.Trim(old, "\n"), "\n")
+	fl := strings.Split(text, "\n")
+	if len(ol) == 0 || len(ol) > len(fl) || len(ol) > 60 {
+		return tail
+	}
+	norm := func(l string) string { return strings.Join(strings.Fields(l), " ") }
+	want := make([]string, len(ol))
+	for i, l := range ol {
+		want[i] = norm(l)
+	}
+	best, score := -1, 0
+	for start := 0; start+len(ol) <= len(fl); start++ {
+		sc := 0
+		for k, w := range want {
+			got := norm(fl[start+k])
+			switch {
+			case w == "":
+			case got == w:
+				sc += 2
+			case strings.Contains(got, w) || (len(got) > 3 && strings.Contains(w, got)):
+				sc++
+			}
+		}
+		if sc > score {
+			best, score = start, sc
+		}
+	}
+	if best < 0 || score < len(ol) { // most lines alike, at least
+		return tail
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, " The lines most like it are lines %d-%d, as the file has them:\n", best+1, best+len(ol))
+	for k := 0; k < len(ol); k++ {
+		sb.WriteString(fl[best+k] + "\n")
+	}
+	sb.WriteString("Copy old from them exactly.")
+	return sb.String()
 }
