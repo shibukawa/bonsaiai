@@ -3,6 +3,7 @@ package agentbench
 import (
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -102,6 +103,62 @@ func report(w io.Writer, rs []Result) {
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Folded: runs in which old tool results were folded to fit the context. Cut or no room: the answer was cut by -n or the context, or the conversation did not fit even folded. No answer: the task ended with an answer that was empty. Check failing: the task ended while the agent's check failed, which the agent reports (a false claim among them is one the agent itself did not believe). The last seven columns count runs.")
+	finding(w, groups)
+}
+
+// finding is the table of what the runs read and called to find their way: the hidden tests
+// passed (scrum), the prompts' tokens and the calls of each tool, a run's mean. Nothing when no
+// run has them (results of before they were kept).
+func finding(w io.Writer, groups []*group) {
+	tools := map[string]bool{}
+	any := false
+	for _, g := range groups {
+		for _, r := range g.rs {
+			any = any || r.PromptTokens > 0 || r.TestsTotal > 0
+			for name := range r.ToolCalls {
+				tools[name] = true
+			}
+		}
+	}
+	if !any {
+		return
+	}
+	names := slices.Sorted(maps.Keys(tools))
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "## Finding the way")
+	fmt.Fprintln(w)
+	head, rule := "| model | config | hidden tests passed | mean prompt tokens | mean calls |", "|---|---|---:|---:|---:|"
+	for _, n := range names {
+		head += " " + n + " |"
+		rule += "---:|"
+	}
+	fmt.Fprintln(w, head)
+	fmt.Fprintln(w, rule)
+	for _, g := range groups {
+		passed, total := 0, 0
+		for _, r := range g.rs {
+			passed, total = passed+r.TestsPassed, total+r.TestsTotal
+		}
+		share := "-"
+		if total > 0 {
+			share = fmt.Sprintf("%d/%d (%.0f %%)", passed, total, pct(passed, total))
+		}
+		line := fmt.Sprintf("| %s | %s | %s | %.0f | %.1f |", g.model, g.config, share,
+			mean(g.rs, func(r Result) float64 { return float64(r.PromptTokens) }),
+			mean(g.rs, func(r Result) float64 {
+				n := 0
+				for _, c := range r.ToolCalls {
+					n += c
+				}
+				return float64(n)
+			}))
+		for _, n := range names {
+			line += fmt.Sprintf(" %.1f |", mean(g.rs, func(r Result) float64 { return float64(r.ToolCalls[n]) }))
+		}
+		fmt.Fprintln(w, line)
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Hidden tests passed: the hidden tests and subtests of the scrum track's problems that passed, of all of them, over the runs (a problem's share counts though it is not solved). Prompt tokens: those of all the requests of a run, each round's read again. Calls: by tool, a run's mean.")
 }
 
 // tier is the solved of a tier's results, "3/10" ("-" for none).

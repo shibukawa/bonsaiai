@@ -15,24 +15,36 @@ import (
 	"strings"
 )
 
-// Track is a language's track of Exercism: its repository at a pinned commit, and how its
-// exercises are tested.
+// Track is a language's track of Exercism, its repository at a pinned commit, or the scrum
+// track of agentbench's own (scrum.go; no repository), and how its exercises are tested.
 type Track struct {
 	Lang, Repo, Commit string
 	// Check is the test command as the agent gets it (AGENTS.md, --check); Test is the same as
 	// arguments, which scoring runs.
 	Check string
 	Test  []string
+	// Tiers are the kinds of its problems.
+	Tiers []string
 }
 
 // Tracks are the tracks the problems are from. A new commit may rename or change exercises:
 // verify them again and write problems.txt anew.
 var Tracks = []Track{
 	{Lang: "go", Repo: "https://github.com/exercism/go", Commit: "514d499c3d7ea7e9d03fc52fbe6774cbc6a5e0b3",
-		Check: "go test ./...", Test: []string{"go", "test", "./..."}},
+		Check: "go test ./...", Test: []string{"go", "test", "./..."}, Tiers: exercismTiers},
 	{Lang: "python", Repo: "https://github.com/exercism/python", Commit: "9cdb9ea4b19ab2124a3b78b473eb356173d2a3d9",
-		Check: `python3 -m unittest discover -p "*_test.py"`, Test: []string{"python3", "-m", "unittest", "discover", "-p", "*_test.py"}},
+		Check: `python3 -m unittest discover -p "*_test.py"`, Test: []string{"python3", "-m", "unittest", "discover", "-p", "*_test.py"}, Tiers: exercismTiers},
+	// -v: the tests that passed of those that ran are counted (Score.TestsPassed)
+	{Lang: "scrum", Check: "go test ./...", Test: []string{"go", "test", "-v", "./..."}, Tiers: scrumTiers},
+	// the scrum track's ports: the same service and problems in JavaScript (Node's built-in
+	// modules) and Python (its standard library)
+	{Lang: "scrum-js", Check: "node --test", Test: []string{"node", "--test"}, Tiers: scrumLangTiers},
+	{Lang: "scrum-py", Check: "python3 -m unittest discover -s tests -t .", Test: []string{"python3", "-m", "unittest", "discover", "-s", "tests", "-t", "."}, Tiers: scrumLangTiers},
 }
+
+// exercismTiers are the kinds of Exercism's problems: the easiest of a track, and those of
+// Aider's polyglot benchmark.
+var exercismTiers = []string{"easy", "polyglot"}
 
 func track(lang string) (Track, bool) {
 	for _, t := range Tracks {
@@ -43,9 +55,8 @@ func track(lang string) (Track, bool) {
 	return Track{}, false
 }
 
-// Tiers are the kinds of problems: the easiest of a track, and those of Aider's polyglot
-// benchmark.
-var Tiers = []string{"easy", "polyglot"}
+// Tiers are the kinds of problems, of every track.
+var Tiers = append(slices.Clone(exercismTiers), scrumTiers...)
 
 // Problem is a line of problems.txt.
 type Problem struct {
@@ -76,11 +87,12 @@ func parseProblems(text string) ([]Problem, error) {
 			return nil, bad("want LANG/NAME TIER DIFFICULTY")
 		}
 		lang, name, ok := strings.Cut(f[0], "/")
-		if _, known := track(lang); !ok || !known || name == "" {
+		t, known := track(lang)
+		if !ok || !known || name == "" {
 			return nil, bad("no track for " + f[0])
 		}
-		if !slices.Contains(Tiers, f[1]) {
-			return nil, bad("no tier " + f[1])
+		if !slices.Contains(t.Tiers, f[1]) {
+			return nil, bad("no tier " + f[1] + " in the track " + lang)
 		}
 		d, err := strconv.Atoi(f[2])
 		if err != nil {
@@ -161,10 +173,17 @@ type Exercise struct {
 	// Solution are the files the agent is asked to change, Test the tests and Example the
 	// track's own solution, as paths in Dir with forward slashes (.meta/config.json's files).
 	Solution, Test, Example []string
+	// Scrum is a problem of the scrum track (nil for Exercism's): Dir, Solution, Test and
+	// Example are not set.
+	Scrum *scrumTask
 }
 
-// load reads a problem's exercise from the track under bench.
+// load reads a problem's exercise from the track under bench, or the scrum track's from the
+// files agentbench embeds.
 func load(bench string, p Problem) (Exercise, error) {
+	if isScrum(p.Lang) {
+		return loadScrum(p)
+	}
 	ex := Exercise{Problem: p, Dir: filepath.Join(bench, p.Lang, "exercises", "practice", p.Name)}
 	b, err := os.ReadFile(filepath.Join(ex.Dir, ".meta", "config.json"))
 	if err != nil {
@@ -205,6 +224,9 @@ Only use standard libraries, don't suggest installing any packages.
 // Prompt is the task the agent gets: the exercise's introduction and instructions (.docs),
 // then the addendum naming the solution files.
 func (ex Exercise) Prompt() string {
+	if ex.Scrum != nil {
+		return ex.Scrum.prompt()
+	}
 	var sb strings.Builder
 	for _, f := range []string{"introduction.md", "instructions.md", "instructions.append.md"} {
 		b, _ := os.ReadFile(filepath.Join(ex.Dir, ".docs", f))
@@ -228,6 +250,9 @@ func prepare(ex Exercise, t Track, dir string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
+	if ex.Scrum != nil {
+		return ex.Scrum.start(t, dir)
+	}
 	err := filepath.WalkDir(ex.Dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -247,6 +272,11 @@ func prepare(ex Exercise, t Track, dir string) error {
 	if err != nil {
 		return err
 	}
+	return writeAgents(t, dir)
+}
+
+// writeAgents writes the AGENTS.md of a copy: the test command.
+func writeAgents(t Track, dir string) error {
 	agents := "# Exercise\n\nRun the tests with this command in the current directory:\n\n    " + t.Check + "\n"
 	return os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(agents), 0o644)
 }

@@ -1,0 +1,6 @@
+body { font-family: sans-serif; max-width: 40em; margin: 2em auto; }
+#new-item { display: flex; gap: 0.5em; margin-bottom: 1em; }
+#new-item input[name="title"] { flex: 1; }
+#error { color: #b00020; min-height: 1.2em; }
+#backlog li { display: flex; align-items: center; gap: 0.5em; padding: 0.3em 0; border-bottom: 1px solid #ddd; }
+#backlog li span { flex: 1; }

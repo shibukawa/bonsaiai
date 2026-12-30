@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai/ai/agent/memory"
+	"github.com/shibukawa/bonsaiai/ai/codegraph"
 	"github.com/shibukawa/bonsaiai/ai/text"
 )
 
@@ -153,6 +154,16 @@ type Config struct {
 	Frames int
 	// Log receives warnings (nil for none).
 	Log io.Writer
+	// CodeMap is the most characters of the map of the working directory's code in the system
+	// prompt (ai/codegraph: each file with the declarations others use most); 0 for none.
+	CodeMap int
+	// codeMap is that map, made by New
+	codeMap string
+	// CodeHints follows commands' output with what the map of the code knows of them: after ls
+	// of a directory of code (Go, JavaScript, TypeScript, Python) its files' declarations, after a grep of a name where it is
+	// defined and who uses it (explore.go). It brings explore's answers to a model that does
+	// not call explore.
+	CodeHints bool
 }
 
 func (c *Config) defaults() error {
@@ -249,7 +260,8 @@ var (
 // (text.ErrState).
 const maxLost = 2
 
-// maxCuts is how many calls of a task cut at the answer limit are sent back to be written in parts.
+// maxCuts is how many calls cut at the answer limit in a row (no file written between them) are
+// sent back to be written in parts.
 const maxCuts = 2
 
 // afterCut asks for the next step when the model answered without a call right after its
@@ -260,6 +272,13 @@ const afterCut = "Your thinking was cut short. If the task is not done, call a t
 // object keeps {} (the result of its call says why), since the next prompt renders the calls'
 // arguments again and a model's broken JSON (gpt-oss-20b: a newline inside a string) would end
 // the task.
+// argsWhole says that a call's arguments are a whole JSON object (or none).
+func argsWhole(tc text.ToolCall) bool {
+	a := strings.TrimSpace(tc.Arguments)
+	var args map[string]any
+	return a == "" || a == "null" || json.Unmarshal([]byte(a), &args) == nil
+}
+
 func wellFormed(tcs []text.ToolCall) []text.ToolCall {
 	var out []text.ToolCall
 	for i, tc := range tcs {
@@ -322,6 +341,15 @@ type Session struct {
 	passedAtStart map[string]bool
 	n             int // requests, for Dump
 	calls         int // tool calls run, for Call.ID
+	// graph is the map of the working directory's code, for explore and CodeMap (built when
+	// first wanted: explore.go)
+	graph *codegraph.Graph
+	// grepHints are the hints of explore given after a grep in this task, codeHinted the hints of
+	// the code's map after a command (CodeHints) and hinted what they were of (explore.go)
+	grepHints, codeHinted int
+	hinted                map[string]bool
+	// grepped counts the searches of each pattern in this task (explore.go's searchHints)
+	grepped map[string]int
 }
 
 // New makes a session of the model with the config.
@@ -337,6 +365,11 @@ func New(m Model, cfg Config) (*Session, error) {
 	s.tools = tools
 	for _, t := range tools {
 		s.decls = append(s.decls, t.Decl)
+	}
+	if s.cfg.CodeMap > 0 {
+		if g := s.codeGraph(); g != nil {
+			s.cfg.codeMap = g.Map(s.cfg.CodeMap)
+		}
 	}
 	s.Reset()
 	return s, nil
@@ -432,7 +465,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 // task is dropped from the conversation: nothing turns them into text for it.
 func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media, ev Events) (string, error) {
 	s.taskAt, s.compacted, s.note = len(s.msgs), 0, ev.Note
-	s.task = task
+	s.task, s.grepHints, s.codeHinted, s.hinted, s.grepped = task, 0, 0, map[string]bool{}, map[string]int{}
 	s.taskMsg = s.request(ctx, task)
 	s.msgs = append(s.msgs, text.Message{Role: "user", Text: s.taskMsg, Media: media})
 	var prev, prevCall string                     // the content and the call of the round before
@@ -452,6 +485,7 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 	sentBack := false  // an answer while the check failed has been sent back
 	checked := false   // the check has run in this task
 	nudged := false    // an answer right after a cut thinking has been sent back
+	announced := false // an answer that says its next step and calls nothing has been sent back
 	lost := 0          // requests asked again after the model lost its state
 	cuts := 0          // calls cut at the answer limit, sent back to be written in parts
 	for range s.cfg.Steps {
@@ -505,6 +539,19 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 				}
 			}
 		}
+		// an answer with calls is tool_calls though the limit cut it (ai/text/engine): its tokens tell
+		limited := c.Finish == "length" || (s.cfg.MaxTokens > 0 && c.Stats.Generated >= s.cfg.MaxTokens)
+		if limited && len(c.ToolCalls) > 0 && !argsWhole(c.ToolCalls[len(c.ToolCalls)-1]) {
+			// the last call cut at the answer limit, its arguments not whole (gpt-oss-20b writes
+			// a file of 300 lines in one write, cut at 2048 tokens: run with {} it was "write
+			// with no content", 5 times a task; agentbench's scrum track, 2026-12-26): not run,
+			// but sent back to be written in parts, as a call cut before it was parsed
+			c.ToolCalls = c.ToolCalls[:len(c.ToolCalls)-1]
+			if len(c.ToolCalls) == 0 {
+				c.Finish = "length"
+				c.Raw += "<tool_call>" // callCut: a call was cut
+			}
+		}
 		msg := text.Message{Role: "assistant", Text: c.Text, ToolCalls: wellFormed(c.ToolCalls)}
 		if s.cfg.KeepThinking {
 			msg.Reasoning = c.Reasoning
@@ -537,6 +584,17 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 					ev.Note("an answer right after the thinking was cut; sent back")
 				}
 				s.msgs = append(s.msgs, text.Message{Role: "user", Text: afterCut})
+				prev = ""
+				continue
+			}
+			if !announced && ctx.Err() == nil && announces(c.Text) {
+				// the answer says what it does next and calls nothing (gpt-oss-20b: "Open
+				// internal/api/items.go." and the task ended in 4 rounds): sent back once
+				announced = true
+				if ev.Note != nil {
+					ev.Note("an answer that says its next step without a call; sent back")
+				}
+				s.msgs = append(s.msgs, text.Message{Role: "user", Text: afterAnnounce})
 				prev = ""
 				continue
 			}
@@ -613,6 +671,12 @@ func (s *Session) RunMedia(ctx context.Context, task string, media []text.Media,
 				}
 			}
 			s.msgs = append(s.msgs, text.Message{Role: "tool", Name: tc.Name, ToolCallID: tc.ID, Text: out})
+		}
+		if s.change {
+			// a file written: the parts come; the cuts counted are those in a row
+			// (gpt-oss-20b, sent back twice, wrote its first part, then was cut a third
+			// time and the task ended: agentbench's scrum track, 2026-12-27)
+			cuts = 0
 		}
 		if s.change && s.check != "" && ctx.Err() == nil {
 			s.msgs[len(s.msgs)-1].Text += "\n\n" + s.runCheck(ctx, ev)
@@ -782,6 +846,9 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) (string
 		out = failed("Not allowed by the user.")
 	} else {
 		out = t.Run(ctx, args)
+		if t.Name == "bash" {
+			out.Text += s.codeHints(str(args, "command"), out.Text) // explore.go
+		}
 		if t.Name == "bash" && !out.Failed {
 			// files printed with cat, head, sed -n...: read, as with read (smallfix.go)
 			for _, f := range s.cfg.shownFiles(str(args, "command")) {

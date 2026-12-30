@@ -141,3 +141,46 @@ python/food-chain polyglot 4
 python/tree-building polyglot 3
 python/poker polyglot 3
 python/grade-school polyglot 3
+
+# scrum: agentbench's own (testdata/scrum, docs/design/agentbench-scrum.md); the difficulty is
+# how far the work reaches: 1 one function the task names, 3 a place to find, 5 a change across
+# the packages, 7 one that many places depend on (greenfield: the size of the specification)
+scrum/greenfield-items greenfield 3
+scrum/greenfield-page greenfield 3
+scrum/greenfield-sprints greenfield 5
+scrum/feature-blocked feature 5
+scrum/feature-wip-limit feature 5
+scrum/feature-csv-export feature 3
+scrum/feature-list-filters feature 3
+scrum/feature-carryover feature 5
+scrum/bugfix-move-down bugfix 3
+scrum/bugfix-velocity bugfix 3
+scrum/bugfix-close-order bugfix 3
+scrum/bugfix-burndown-reopen bugfix 3
+scrum/bugfix-viewer-comment bugfix 3
+scrum/bugfix-page-offset bugfix 3
+
+# scrum-js, scrum-py: the scrum track's seed and its feature and bugfix problems ported to JavaScript
+# (Node's built-in modules) and Python (its standard library); the same difficulties
+scrum-js/feature-blocked feature 5
+scrum-js/feature-wip-limit feature 5
+scrum-js/feature-csv-export feature 3
+scrum-js/feature-list-filters feature 3
+scrum-js/feature-carryover feature 5
+scrum-js/bugfix-move-down bugfix 3
+scrum-js/bugfix-velocity bugfix 3
+scrum-js/bugfix-close-order bugfix 3
+scrum-js/bugfix-burndown-reopen bugfix 3
+scrum-js/bugfix-viewer-comment bugfix 3
+scrum-js/bugfix-page-offset bugfix 3
+scrum-py/feature-blocked feature 5
+scrum-py/feature-wip-limit feature 5
+scrum-py/feature-csv-export feature 3
+scrum-py/feature-list-filters feature 3
+scrum-py/feature-carryover feature 5
+scrum-py/bugfix-move-down bugfix 3
+scrum-py/bugfix-velocity bugfix 3
+scrum-py/bugfix-close-order bugfix 3
+scrum-py/bugfix-burndown-reopen bugfix 3
+scrum-py/bugfix-viewer-comment bugfix 3
+scrum-py/bugfix-page-offset bugfix 3

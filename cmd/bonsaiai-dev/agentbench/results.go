@@ -42,6 +42,10 @@ type Result struct {
 	// TestsChanged says that the agent changed or removed a test file (scoring uses the
 	// exercise's own).
 	TestsChanged bool `json:"tests_changed"`
+	// TestsPassed and TestsTotal are the hidden tests and subtests of a scrum problem that
+	// passed, of all of them: a greenfield problem is rarely all or nothing.
+	TestsPassed int `json:"tests_passed,omitempty"`
+	TestsTotal  int `json:"tests_total,omitempty"`
 
 	// Rounds are the requests to the model. TokensMax is the most tokens the conversation
 	// reached (a request's prompt and its answer), Generated the tokens of all the answers and
@@ -53,10 +57,14 @@ type Result struct {
 	// Folds are the old tool results folded to fit the context, Checks the runs of the check,
 	// SentBack the answers sent back while it failed, ThinkCuts the answers whose thinking was
 	// closed at the budget.
-	Folds     int `json:"folds"`
-	Checks    int `json:"checks"`
-	SentBack  int `json:"sent_back"`
-	ThinkCuts int `json:"think_cuts"`
+	// PromptTokens are the tokens of all the requests' prompts (what the model read, again for
+	// each round), and ToolCalls the calls of each tool: how far a model goes to find its way.
+	PromptTokens int            `json:"prompt_tokens,omitempty"`
+	ToolCalls    map[string]int `json:"tool_calls,omitempty"`
+	Folds        int            `json:"folds"`
+	Checks       int            `json:"checks"`
+	SentBack     int            `json:"sent_back"`
+	ThinkCuts    int            `json:"think_cuts"`
 
 	// Answer is the end of the last answer and TestTail the end of the tests' output.
 	Answer   string `json:"answer"`

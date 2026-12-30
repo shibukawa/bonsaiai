@@ -103,3 +103,34 @@ func callCut(raw string) bool {
 	}
 	return false
 }
+
+// afterAnnounce sends back an answer that says its next step and calls nothing.
+const afterAnnounce = "You said what you would do next but called no tool, so nothing was done. If the task is not done, make that call now. If it is done, answer with a short summary of what you did."
+
+// announceRe matches a sentence that says what the model does next: Let me read it, I'll add
+// the route, Open internal/api/items.go, We need to implement the filter.
+// Not "Then, I ran it", the end of a summary (Gemma 4 E4B), nor "Run go test to see it".
+var announceRe = regexp.MustCompile(`(?i)^(let'?s|let me|i'?ll|i will|i am going to|i'?m going to|i need to|we need to|we'?ll|we will|we must|now,? (i'?ll|i will|let'?s|let me|we'?ll)|open|read|create|write|implement|add|update|modify|edit)\b`)
+
+// sentenceEndRe matches the end of a sentence within a line.
+var sentenceEndRe = regexp.MustCompile(`[.!?]\s+`)
+
+// announces reports whether an answer ends with a sentence that says what comes next (and not
+// with a summary of what was done).
+func announces(answer string) bool {
+	t := strings.TrimSpace(answer)
+	if t == "" {
+		return false
+	}
+	// the last sentence, or the last line of a list
+	lines := strings.Split(t, "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	if ss := sentenceEndRe.Split(last, -1); len(ss) > 1 { // not the dot of items.go
+		last = strings.TrimSpace(ss[len(ss)-1])
+	}
+	last = strings.TrimLeft(last, "-*0123456789. ")
+	if l := strings.ToLower(last); strings.HasPrefix(l, "let me know") || strings.HasPrefix(l, "run the tests with") {
+		return false // the end of a summary
+	}
+	return announceRe.MatchString(last) || strings.HasSuffix(last, ":")
+}

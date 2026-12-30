@@ -101,10 +101,94 @@ func TestCutCall(t *testing.T) {
 	if last.Role != "user" || !strings.Contains(last.Text, "Write it in parts") {
 		t.Errorf("sent back: %+v", last)
 	}
+	// a call parsed from an answer cut at the limit, its arguments cut (gpt-oss-20b's), is not
+	// run with {} but sent back the same way
+	parsed := text.Answer{Raw: `<|channel|>commentary to=functions.write<|message|>{"path":"big.go","content":"package main\n`, Finish: "tool_calls",
+		Stats:     text.Stats{Generated: 2048},
+		ToolCalls: []text.ToolCall{{ID: "call_0", Name: "write", Arguments: `{"path":"big.go","content":"package main\n`}}}
+	m = &script{answers: []text.Answer{parsed, said("written in parts")}}
+	s, _ = New(m, Config{Dir: dir, MaxTokens: 2048})
+	if got, err := s.Run(context.Background(), "write the big file", Events{}); err != nil || got != "written in parts" {
+		t.Fatalf("parsed cut: Run = %q, %v", got, err)
+	}
+	if last := m.seen[1][len(m.seen[1])-1]; last.Role != "user" || !strings.Contains(last.Text, "Write it in parts") {
+		t.Errorf("parsed cut, sent back: %+v", last)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "big.go")); err == nil {
+		t.Error("the cut write ran")
+	}
 	// a cut answer with no call is still ErrCut
 	m = &script{answers: []text.Answer{{Text: "a long explanation", Raw: "a long explanation", Finish: "length"}}}
 	s, _ = New(m, Config{Dir: dir, MaxTokens: 2048})
 	if _, err := s.Run(context.Background(), "explain", Events{}); err != ErrCut {
 		t.Errorf("no call: %v", err)
+	}
+}
+
+func TestAnnounces(t *testing.T) {
+	for answer, want := range map[string]bool{
+		"We need to implement filtering by assignee and kind in the listItems handler.\n\nOpen internal/api/items.go.": true,
+		"Let me start writing the complete service.":                                 true,
+		"I'll add the route next.":                                                   true,
+		"Now I will create main.go:":                                                 true,
+		"I added the blocked field and its check. The tests pass.":                   false,
+		"Done: the ranks shift down correctly now.\n\nLet me know if you want more.": false,
+		"": false,
+	} {
+		if got := announces(answer); got != want {
+			t.Errorf("announces(%q) = %v, want %v", answer, got, want)
+		}
+	}
+}
+
+// An answer that says its next step and calls nothing is sent back once.
+func TestAnnounceSentBack(t *testing.T) {
+	dir := project(t)
+	m := &script{answers: []text.Answer{said("Open main.go."), said("Open main.go."), said("unreachable")}}
+	s, err := New(m, Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Run(context.Background(), "fix add", Events{})
+	if err != nil || got != "Open main.go." {
+		t.Fatalf("Run = %q, %v", got, err)
+	}
+	if len(m.seen) != 2 || !strings.Contains(m.seen[1][len(m.seen[1])-1].Text, "called no tool") {
+		t.Errorf("requests %d; last %+v", len(m.seen), m.seen[len(m.seen)-1][len(m.seen[len(m.seen)-1])-1])
+	}
+}
+
+// The cuts sent back are counted in a row: a file written between them starts the count again.
+func TestCutsInARow(t *testing.T) {
+	dir := project(t)
+	cut := text.Answer{Text: "Writing it.", Raw: "Writing it.<tool_call>\n<function=write>\n<parameter=path>\nbig.go\n", Finish: "length"}
+	part := func(name string) text.Answer {
+		return calls(call("write", map[string]any{"path": name, "content": "package main\n"}))
+	}
+	m := &script{answers: []text.Answer{cut, cut, part("a.go"), cut, cut, part("b.go"), cut, said("done")}}
+	s, err := New(m, Config{Dir: dir, MaxTokens: 2048})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Run(context.Background(), "write the big file", Events{}); err != nil || got != "done" {
+		t.Fatalf("Run = %q, %v", got, err)
+	}
+	// three in a row end the task
+	m = &script{answers: []text.Answer{cut, cut, cut}}
+	s, _ = New(m, Config{Dir: dir, MaxTokens: 2048})
+	if _, err := s.Run(context.Background(), "write the big file", Events{}); err != ErrCut {
+		t.Errorf("three in a row: %v", err)
+	}
+}
+
+// The end of a summary is no next step.
+func TestAnnouncesNotSummary(t *testing.T) {
+	for _, answer := range []string{
+		"I have created `hello.go`.\n\nThen, I ran it using `go run hello.go`, and it successfully printed \"hello\".",
+		"The fix is in place. Run `go test ./...` to see it pass.",
+	} {
+		if announces(answer) {
+			t.Errorf("announces(%q)", answer)
+		}
 	}
 }

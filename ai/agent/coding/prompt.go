@@ -43,6 +43,9 @@ func Prompt(cfg Config, tools []*Tool) string {
 	if files := listing(cfg.Dir); coding && files != "" {
 		sb.WriteString("\n\nFiles in the current directory: " + files)
 	}
+	if m := cfg.codeMap; coding && m != "" {
+		sb.WriteString("\n\nCode (each file with its declarations):\n" + m)
+	}
 	sb.WriteString("\n\nRules:\n- Work step by step: call a tool, look at its result, then decide the next step.\n")
 	if coding {
 		sb.WriteString("- Paths are relative to the current directory (main.go, src/app.go); do not use absolute paths.\n")

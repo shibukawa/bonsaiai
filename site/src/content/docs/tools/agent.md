@@ -34,6 +34,16 @@ bonsaiai-agent                                                  # take tasks in 
 - It keeps notes between conversations, per folder: say "remember that the tests run with make check" and it does (`/memory` shows them, `--no-notes` turns them off).
 - `--tools search` makes an assistant that looks facts up (Wikipedia, Brave or SearXNG) instead of recalling them.
 
+## Finding code in a large project
+
+The agent can look code up in a map it builds of the project: the definitions of Go, JavaScript, TypeScript and Python, who calls them, what they call and which tests reach them. How a model uses it is a setting of the model (`code_search` in models.yaml, or `--code-search`):
+
+- `explore`: a tool that shows a name's source, its callers and its tests in one call (gpt-oss-20b)
+- `hints`: no new tool; after `ls` and `grep` the agent adds what the map knows (a directory's declarations, where a name is defined)
+- `grep`: neither, the default
+
+On a benchmark of our own (a web service of about 7,000 lines in Go, JavaScript and Python, with bugs to fix and features to add), gpt-oss-20b with `explore` read 15–30 % fewer tokens of prompt and solved as many bugs. The smaller models already find the code with `grep`: for them the new tool did not help (Gemma 4 E4B did worse with it), the hints a little.
+
 ## In an editor (ACP)
 
 `bonsaiai-agent acp` is the same agent for editors that speak the Agent Client Protocol (Zed and others). In Zed's `settings.json`:
@@ -59,7 +69,8 @@ bonsaiai-agent opencode -- run "fix the bug in main.go"
 | `-C DIR` | The working directory |
 | `-y`, `--allow PATTERNS` | Run without asking; commands allowed without asking |
 | `--check COMMAND`, `--no-check` | The command that checks the work |
-| `--tools LIST` | `read,edit,write,bash` by default; `search`, `fetch`, `check` too |
+| `--tools LIST` | `read,edit,write,bash` by default; `search`, `fetch`, `check`, `explore` too |
+| `--code-search HOW` | `explore`, `hints` or `grep` (default: the model's own) |
 | `--steps N`, `-n N` | Most rounds of a task (30), tokens of an answer (2048) |
 | `--yes-download` | Download a model that is not here without asking |
 

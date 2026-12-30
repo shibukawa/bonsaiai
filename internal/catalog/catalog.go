@@ -96,6 +96,11 @@ type Agent struct {
 	ThinkBudget *int `yaml:"think_budget" json:"think_budget,omitempty"`
 	MaxTokens   *int `yaml:"max_tokens" json:"max_tokens,omitempty"`
 	Steps       *int `yaml:"steps" json:"steps,omitempty"`
+	// CodeSearch is how the model finds code (--code-search): explore (the tool explore and
+	// the code's map after ls and grep), hints (the map's hints alone, no new tool) or grep
+	// (neither: the default). A model that does not call explore, or one too slow to spend
+	// rounds on it, does better without it (agentbench's scrum track, 2026-12-29).
+	CodeSearch *string `yaml:"code_search" json:"code_search,omitempty"`
 }
 
 // Over is base with the fields s gives in place of its own: temperature, top k, top p and the

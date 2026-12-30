@@ -38,7 +38,10 @@ func (s *script) Reply(ctx context.Context, msgs []text.Message, o text.ChatOpti
 	if a.Raw == "" {
 		a.Raw = "generated"
 	}
-	a.Prompt, a.Stats.Generated = "prompt", 1
+	a.Prompt = "prompt"
+	if a.Stats.Generated == 0 {
+		a.Stats.Generated = 1
+	}
 	if a.Finish == "" {
 		a.Finish = "stop"
 	}
@@ -400,13 +403,13 @@ func TestBudget(t *testing.T) {
 	read := func(limit int) text.Answer {
 		return calls(call("read", map[string]any{"path": "f.txt", "limit": limit}))
 	}
-	// system (about 270 tokens) + 3 whole results (177) is over 390; folding 2 brings it under
-	m := &script{context: 490, answers: []text.Answer{read(100), read(101), read(102), said("ok")}}
+	// system (about 300 tokens) + 3 whole results (177) is over 420; folding 2 brings it under
+	m := &script{context: 520, answers: []text.Answer{read(100), read(101), read(102), said("ok")}}
 	s, err := New(m, Config{Dir: dir, Reserve: 100, Keep: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := s.Count(context.Background()); n > 290 {
+	if n, _ := s.Count(context.Background()); n > 320 {
 		t.Fatalf("the system prompt takes %d tokens", n)
 	}
 	if _, err := s.Run(context.Background(), "read it", Events{}); err != nil {
@@ -429,7 +432,7 @@ func TestBudget(t *testing.T) {
 	if !strings.HasPrefix(tools[2], long[:50]) {
 		t.Errorf("the latest result was folded: %q", tools[2])
 	}
-	if n, _ := s.Count(context.Background()); n > 390 {
+	if n, _ := s.Count(context.Background()); n > 420 {
 		t.Errorf("%d tokens after folding", n)
 	}
 
