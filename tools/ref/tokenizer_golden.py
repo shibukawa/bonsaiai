@@ -61,6 +61,12 @@ TEXTS = [
     "aaaa bbb ーーーーー !!!!!! 。。。。 \n\n\n\n\n end",
     "<|plamo:nosuch|> and <|plamo:has space|> and <|plamo:|>",
     "x<|plamo:tag|><|plamo:tag|>y",
+    # the Tekken and o200k patterns: contractions, case runs, numbers, slashes, ChatML turns
+    "I'M here, they'LL go; it's isn't we've you'd",
+    "CamelCaseWORDSHere and HTTPServer, iPhone, McDonald's",
+    "abc1234567 v2.0.1 3.14159 1,000,000",
+    "path/to/file // comment\n/usr/bin/env python3\n\n",
+    "<|im_start|>system\n<|im_end|>\n<|im_start|>user\n日本で一番高い山は？<|im_end|>\n<|im_start|>assistant\n<think></think>",
 ]
 
 

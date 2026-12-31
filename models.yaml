@@ -685,6 +685,32 @@ models:
     # and its export with the tier take 3.3 GB more, the MXFP4 experts from 48 GB 7.1 more
     bytes: {amd: 29.01e9, apple: 27.14e9}
     about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: on AMD's NPU its experts in 2 bits on 16 GB (48 of each layer's 256 in its memory, the others read from the disk when chosen), 3 bits on 24 GB and 4 bits from 48 GB, a context of 131072 (its sparse attention's indexer and attention on the CPU, the keys and values in 4 bits on 16 GB, 8 on 24); on a Mac with Core AI its experts on the CPU, in 2 bits on 16 GB and 3 bits on 24 and 32 GB (weighted by their inputs' importance, from the release) and in 4 bit MXFP4 from 48 GB, and its n-gram table in 4 bits mapped from the disk, a context of 131072 (its caches in 4 bits on 16 GB, 8 on 24); it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
+  Nemotron-Labs-Cascade-3-30B-A3B:
+    # NVIDIA's Nemotron-H mixture of experts (nemotron_h: 23 Mamba-2, 23 MoE and 6 attention blocks;
+    # 128 relu² experts of 2688 x 1856, 6 a token, and a shared one; 30B, 3B active;
+    # docs/design/llm-nemotron.md), post-trained for agentic coding. Snapdragon alone so far: ggml's
+    # graphs on the HTP (ggmldec.NemotronH) from bartowski's Q8_0 GGUF with the routed experts in
+    # Q4_0 (ggmldec.WriteNemotronHCascade3GGUF, 18.9 GB; the dense matrices in 4 bits too generate
+    # 32 tokens/s, not 25, but lose more: the quality first, 2026-12-31). Its first layers on the
+    # CPU (the HTP's session maps about 16 GiB). Not converted for the Mac (its experts are not
+    # gated: experts.Host takes gated ones), AMD nor QNN's packages.
+    # memory: measured on a Snapdragon X2 Plus 32 GB with a cache of 32768 and a prompt of 16384
+    # (2026-12-31): the process's working set 18.97 GB at most (its private bytes 4.78), the
+    # system's commit 19.3 GB above idle. 409-421 prompt tokens/s, 21.2 generated at 16384
+    # (25 at the start). bytes: the ggml-hexagon package (v1: model.gguf and tokenizer.tok,
+    # made with bonsaiai-dev models package 2027-01-01, in the NAS's sources)
+    machine: 32
+    memory: {qualcomm: 19.3}
+    family: nemotron-cascade3
+    tag: 30b-a3b
+    kind: chat
+    from: hf:nvidia/Nemotron-Labs-Cascade-3-30B-A3B@382ac0c782af4bf77e1648df08cbfd219b99dcf1
+    license: {id: openmdw-1.1, url: "https://openmdw.ai/license/1-1/", class: open}
+    features: [tools, thinking]
+    # the model card's (vLLM's defaults it gives): temperature 1.0, top_p 0.95, no top_k
+    sampling: {temperature: 1.0, top_k: 0, top_p: 0.95}
+    bytes: {qualcomm: 18.91e9}
+    about: "NVIDIA's Nemotron-Labs Cascade-3, a mixture of experts (30B, 3B active) of Mamba-2 and attention layers post-trained for agentic coding: on Snapdragon's NPU with ggml's graphs, its experts in 4 bits, its first layers on the CPU, a context of 32768; it reasons first (with tools, the thinking on calls them where without it it answered unasked)"
   FrogNano-4B:
     family: frognano
     tag: 4b

@@ -462,6 +462,9 @@ var ggmlFamilyWriters = map[string]ggmlWriter{
 	// Qwen4-35B-A3B: unsloth's GGUF (llama.cpp's converter takes no Qwen4), its experts in Q3_K,
 	// read by ranges; the release's compatible tokenizer beside it (its own is tiktoken's)
 	"qwen4": {write: ggmldec.WriteQwen4GGUF, fetch: []string{"tokenizer-compat/tokenizer.json"}},
+	// Nemotron-Labs-Cascade-3-30B-A3B: bartowski's Q8_0 GGUF, its experts in Q4_0, read by ranges;
+	// the release's tokenizer beside it
+	"nemotron-cascade3": {write: ggmldec.WriteNemotronHCascade3GGUF, fetch: []string{"tokenizer.json"}},
 	// Anima's DiT, from the model's checkpoint of the repository (Anima-Turbo's, Anima-Aesthetic's)
 	"anima-turbo": animaWriter,
 	"anima":       animaWriter,

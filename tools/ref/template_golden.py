@@ -78,6 +78,7 @@ CASES = [
         ],
     },
     {"name": "tools", "tools": [WEATHER, EDIT], "messages": [{"role": "user", "content": "Weather in Tokyo?"}]},
+    {"name": "system and tools", "no_think": True, "tools": [WEATHER], "messages": [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Weather?"}]},
     {
         "name": "call and responses",
         "tools": [WEATHER],

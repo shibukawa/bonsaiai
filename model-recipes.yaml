@@ -971,6 +971,14 @@ models:
       # below 32 GB the package above
       # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
       ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q3_k, context: 32768, memory: 32}
+  Nemotron-Labs-Cascade-3-30B-A3B:
+    qualcomm:
+      # on 32 GB, ggml's graphs BonsaiAI builds (docs/design/llm-nemotron.md, ggmldec.NemotronH):
+      # bartowski's Q8_0 GGUF read by ranges, its routed experts in Q4_0 by ggml's quantizer with
+      # bartowski's importance matrix (ggmldec.WriteNemotronHCascade3GGUF; quant names it, not
+      # llama-quantize's), the first layers on the CPU, a cache of 32768 positions (measured; 6
+      # attention layers, 6 KB a position). No QNN packages below 32 GB
+      ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q4_0, context: 32768, memory: 32}
   FrogNano-4B:
     apple:
       # the weights' formats and the tables' fitting: Qwen3.5-4B's (out of the catalog since

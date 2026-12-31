@@ -197,7 +197,7 @@ func parseGGUFHeader(body io.Reader, i int, url string) (*ggufHeader, error) {
 }
 
 // mixBlocks are the elements and bytes of a block of the types a mix reads.
-var mixBlocks = map[uint32][2]uint64{0: {1, 4}, 1: {1, 2}, 2: {32, 18}, 8: {32, 34}, 10: {256, 84}, 11: {256, 110},
+var mixBlocks = map[uint32][2]uint64{0: {1, 4}, 1: {1, 2}, 2: {32, 18}, 6: {32, 22}, 8: {32, 34}, 10: {256, 84}, 11: {256, 110},
 	12: {256, 144}, 13: {256, 176}, 14: {256, 210}, 20: {32, 18}, 23: {256, 136}, 30: {1, 2}, 39: {32, 17}}
 
 func mixSize(typ uint32, dims []uint64) (uint64, error) {

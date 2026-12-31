@@ -60,6 +60,7 @@ decisions. History stays in git.
 | [llm-engine.md](llm-engine.md) | KV cache and tiers, attention split (paged), sparse attention, prefill, last-row logits, prompt store, long context |
 | [llm-models.md](llm-models.md) | LFM3 family (VL, Audio, d1), Gemma 4, PLaMo 3 / Translate / Embedding, MiniLM / BERT, tokenizers, chat formats |
 | [llm-qwen.md](llm-qwen.md) | Qwen3, Qwen3.5 (Gated DeltaNet), Qwen2.5-Coder |
+| [llm-nemotron.md](llm-nemotron.md) | Nemotron-H mixture of experts (Mamba2, attention, experts): Nemotron-Labs-Cascade-3-30B-A3B, in development |
 | [llm-decoding.md](llm-decoding.md) | Speculative decoding (prompt lookup, MTP), think budget, loop detection |
 | [moe.md](moe.md) | Mixture of experts: Qwen3.6-35B-A3B (Mac and AMD), gpt-oss-20b |
 | [image-models.md](image-models.md) | Image generation across NPUs: catalog, samplers, CFG, editing, batch, aspect ratios, exports, which models stay |

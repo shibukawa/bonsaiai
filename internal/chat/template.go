@@ -222,6 +222,8 @@ func TemplateFor(arch string) (Template, error) {
 		return Plamo3, nil
 	case "gptoss":
 		return GptOss, nil
+	case "nemotronh":
+		return NemotronH, nil
 	}
 	return nil, fmt.Errorf("chat: no chat format for %s", arch)
 }
