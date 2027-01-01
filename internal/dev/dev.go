@@ -76,6 +76,7 @@ var Keys = map[string]string{
 	"store.kvq":           "4, 5 or 6: the prompt store keeps its rows in that many bits a value (not exact; 0, the default, as they are)",
 	"iron.drafts":         "0 runs IRON's chat models without drafts",
 	"flm.drafts":          "0 runs the models on FastFlowLM's Qwen3.5 overlays without drafts",
+	"flm.prompt":          "0 runs a Nemotron-H's prompts on FastFlowLM's Qwen4 decode overlay as decode steps (not in passes on its prefill overlay)",
 	"flm.drafter":         "DIR: the DFlash2 drafter (an export's draft/, or vllm/Qwen3.5-4B-DFlash2's release) for a model on FastFlowLM's Qwen3.5 overlays whose export has none; 0: none, even the export's",
 	"ggml":                "DIR: on a Snapdragon, a chat model from a folder of model.gguf and tokenizer.json on ggml's graphs BonsaiAI builds (ggml's Hexagon backend, BONSAIAI_GGML_LIB's libraries), in place of its QNN programs",
 	"ggml.context":        "N: the positions the cache of a model on ggml's graphs holds (32768)",

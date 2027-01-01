@@ -30,6 +30,13 @@ func Run(dir string, steps []recipe.Step, source ...string) error {
 			if len(source) == 0 || source[0] == "" {
 				return fmt.Errorf("finish: flm: no checkpoint the export was made from")
 			}
+			if s.FLM == "nemotronh" {
+				// from the GGUF and importance matrix flm.json names (read by ranges), not the release
+				if err := flmdec.WriteNHExport(dir, "", "", nil); err != nil {
+					return fmt.Errorf("finish: flm: %w", err)
+				}
+				continue
+			}
 			if s.FLM == "gemma4" {
 				if err := flmdec.WriteG4Export(dir, source[0]); err != nil {
 					return fmt.Errorf("finish: flm: %w", err)

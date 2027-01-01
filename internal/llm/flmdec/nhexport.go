@@ -58,8 +58,9 @@ func nhHostTensors(c *nemotronh.Config) []string {
 const nhEmbed = "token_embd.weight"
 
 // WriteNHExport writes into dir (which holds F35File of model nemotronh and the release's
-// config.json) the device images and the host's tensors from the GGUF at src, and marks
-// F35File's version; imatrix, where not "", is the importance matrix the experts are fitted by.
+// config.json) the device images and the host's tensors from the GGUF at src (a file or a URL;
+// "": F35File's gguf), and marks F35File's version; imatrix (""; F35File's), where there is one,
+// is the importance matrix the experts are fitted by.
 func WriteNHExport(dir, src, imatrix string, log func(string, ...any)) error {
 	e, ok, err := ReadNHExport(dir)
 	if err != nil {
@@ -67,6 +68,12 @@ func WriteNHExport(dir, src, imatrix string, log func(string, ...any)) error {
 	}
 	if !ok {
 		return fmt.Errorf("flmdec: %s holds no %s of a Nemotron-H", dir, F35File)
+	}
+	if src == "" {
+		src, imatrix = e.GGUF, e.Imatrix
+	}
+	if src == "" {
+		return fmt.Errorf("flmdec: %s's %s names no GGUF", dir, F35File)
 	}
 	c, err := readNHConfig(dir)
 	if err != nil {

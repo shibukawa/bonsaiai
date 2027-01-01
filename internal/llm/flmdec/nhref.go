@@ -1,13 +1,16 @@
 package flmdec
 
 import (
+	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/shibukawa/bonsaiai/internal/gguf"
+	"github.com/shibukawa/bonsaiai/internal/httprange"
 	"github.com/shibukawa/bonsaiai/internal/llm/nemotronh"
 )
 
@@ -22,7 +25,23 @@ type NHGGUF struct {
 // UseImportance reads an importance matrix (llama.cpp's imatrix GGUF: in_sum2 and counts of each
 // matrix) the experts' images are fitted by.
 func (g *NHGGUF) UseImportance(path string) error {
-	f, err := gguf.Open(path)
+	var f *gguf.File
+	var err error
+	if httprange.IsURL(path) {
+		// read whole (110 MB): a matrix's importance is a few KB, a range each would be thousands
+		var body io.ReadCloser
+		if body, err = httprange.Get(context.Background(), path, 0, -1); err != nil {
+			return err
+		}
+		b, err := io.ReadAll(body)
+		body.Close()
+		if err != nil {
+			return err
+		}
+		f, err = gguf.OpenAt(bytes.NewReader(b))
+	} else {
+		f, err = gguf.Open(path)
+	}
 	if err != nil {
 		return err
 	}
@@ -54,23 +73,22 @@ func (g *NHGGUF) Importance(name string, e int) []float32 {
 	return sum
 }
 
-// OpenNHGGUF opens and maps the file.
+// OpenNHGGUF opens and maps the file, or reads it by ranges from a URL (unmapped: Q8 copies).
 func OpenNHGGUF(path string) (*NHGGUF, error) {
+	if httprange.IsURL(path) {
+		f, err := gguf.OpenAt(&httprange.Reader{URL: path})
+		if err != nil {
+			return nil, fmt.Errorf("flmdec: %s: %w", path, err)
+		}
+		return &NHGGUF{F: f}, nil
+	}
 	f, err := gguf.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	fd, err := os.Open(path)
+	b, err := mapFile(path)
 	if err != nil {
-		return nil, err
-	}
-	defer fd.Close()
-	st, err := fd.Stat()
-	if err != nil {
-		return nil, err
-	}
-	b, err := syscall.Mmap(int(fd.Fd()), 0, int(st.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
-	if err != nil {
+		f.Close()
 		return nil, err
 	}
 	return &NHGGUF{F: f, map_: b}, nil
@@ -78,7 +96,9 @@ func OpenNHGGUF(path string) (*NHGGUF, error) {
 
 // Close unmaps and closes the file.
 func (g *NHGGUF) Close() error {
-	syscall.Munmap(g.map_)
+	if g.map_ != nil {
+		unmapFile(g.map_)
+	}
 	return g.F.Close()
 }
 
@@ -98,6 +118,9 @@ func (g *NHGGUF) Q8(name string) ([]byte, error) {
 	}
 	if t.Type != gguf.Q8_0 {
 		return nil, fmt.Errorf("flmdec: %s is %v, not Q8_0", name, t.Type)
+	}
+	if g.map_ == nil {
+		return g.F.Bytes(name)
 	}
 	off, _ := g.F.Offset(name)
 	return g.map_[off : off+int64(t.Len()/32*34)], nil

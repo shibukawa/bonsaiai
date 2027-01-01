@@ -187,6 +187,10 @@ type F35Export struct {
 	Version int    `json:"version"` // F35ExportVersion, once the images are written
 	// Drafter is the DFlash2 drafter in DraftDir (its release, OWNER/NAME@COMMIT; "" for none)
 	Drafter string `json:"drafter,omitempty"`
+	// GGUF and Imatrix are what an export of model nemotronh is written from (WriteNHExport): a
+	// GGUF of Q8_0 matrices and its importance matrix, files or URLs (read by ranges)
+	GGUF    string `json:"gguf,omitempty"`
+	Imatrix string `json:"imatrix,omitempty"`
 }
 
 // ReadF35Export reads dir's F35File; ok false where there is none.

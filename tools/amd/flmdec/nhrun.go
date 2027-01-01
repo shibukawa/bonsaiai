@@ -165,7 +165,7 @@ func nhForced(ctx context.Context, m *flmdec.NHModel, ids []int32, each func(p i
 		counted++
 		each(p, lg)
 		if p%16 == 15 {
-			log.Printf("%d tokens, %.1f ms a token", p+1, float64(time.Since(t0).Milliseconds())/float64(p+1))
+			log.Printf("%d tokens, %.1f ms a step", p+1, float64(time.Since(t0).Microseconds())/1000/float64(max(1, p+1-max(P, 0))))
 		}
 	}
 	return math.Exp(nll / float64(counted))
@@ -299,6 +299,13 @@ func nhGen(ctx context.Context, dev *bonsaiai.Device, ggPath, dir, q string, gen
 		}
 	}
 	d := time.Since(t)
+	if profOnNH := os.Getenv("FLMDEC_PROF") == "1"; profOnNH {
+		for k, v := range m.Prof.Parts {
+			if !strings.HasPrefix(k, "prompt") && !strings.HasPrefix(k, "npu prompt") {
+				fmt.Printf("  %-14s %.2f ms a token\n", k, float64(v.Microseconds())/1000/float64(len(out)+len(ids)))
+			}
+		}
+	}
 	fmt.Printf("%s\n%d tokens in %.2f s: %.2f tokens/s (NPU %.1f ms a token)\n", tok.Decode(out, true), len(out), d.Seconds(),
 		float64(len(out))/d.Seconds(), float64((m.Prof.NPU-npu0).Milliseconds())/float64(max(1, len(out))))
 }

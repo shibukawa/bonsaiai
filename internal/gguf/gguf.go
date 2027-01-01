@@ -6,6 +6,7 @@
 package gguf
 
 import (
+	"bufio"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -116,7 +117,7 @@ func (t Tensor) Len() int {
 
 // File is an open GGUF file.
 type File struct {
-	f        *os.File
+	f        readerAt
 	Version  uint32
 	KV       map[string]any // metadata; arrays of strings become []string, numeric arrays []float64
 	tensors  map[string]Tensor
@@ -222,16 +223,31 @@ func Open(path string) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &File{f: f, KV: map[string]any{}, tensors: map[string]Tensor{}}
-	if err := g.readHeader(); err != nil {
+	g, err := OpenAt(f)
+	if err != nil {
 		f.Close()
 		return nil, fmt.Errorf("gguf: %s: %w", path, err)
 	}
 	return g, nil
 }
 
+type readerAt interface {
+	io.ReaderAt
+}
+
+// OpenAt reads the header of a GGUF file read by r (a file, a file over HTTP by ranges); Close
+// closes r where it is an io.Closer.
+func OpenAt(r io.ReaderAt) (*File, error) {
+	g := &File{f: r, KV: map[string]any{}, tensors: map[string]Tensor{}}
+	if err := g.readHeader(); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
 func (g *File) readHeader() error {
-	br := &reader{r: &countingReader{r: g.f}}
+	// in pieces of 4 MiB: a reader by ranges asked once a piece
+	br := &reader{r: &countingReader{r: bufio.NewReaderSize(io.NewSectionReader(g.f, 0, 1<<62), 4<<20)}}
 	magic := make([]byte, 4)
 	if _, err := io.ReadFull(br.r, magic); err != nil {
 		return err
@@ -298,7 +314,12 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 // Close closes the file.
-func (g *File) Close() error { return g.f.Close() }
+func (g *File) Close() error {
+	if c, ok := g.f.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
+}
 
 // Names lists the tensors in sorted order.
 func (g *File) Names() []string { return append([]string(nil), g.names...) }

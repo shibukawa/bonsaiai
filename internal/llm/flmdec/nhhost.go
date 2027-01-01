@@ -143,32 +143,77 @@ func (a *nhAttn) step(qkv []float32, pos int) []float32 {
 	a.k = append(a.k[:pos*kvw], qkv[H*hd:H*hd+kvw]...)
 	a.v = append(a.v[:pos*kvw], qkv[H*hd+kvw:H*hd+2*kvw]...)
 	a.n = pos + 1
-	o := make([]float32, H*hd)
+	return a.attend(q, a.n)
+}
+
+// attend is a row's attention (q: heads x dim) over the first n positions: the keys split among
+// workers, each its part's softmax (its own maximum and sum) and weighted values, merged.
+func (a *nhAttn) attend(q []float32, n int) []float32 {
+	c := a.c
+	H, G, hd := c.NumHeads, c.NumKVHeads, c.HeadDim
+	kvw, per := G*hd, H/G
 	scale := float32(1 / math.Sqrt(float64(hd)))
-	T := a.n
-	parallelN(H, 8, func(h int) {
-		g := h / (H / G)
-		qh := q[h*hd : (h+1)*hd]
-		s := make([]float32, T)
+	W := min(20, (n+127)/128)
+	chunk := (n + W - 1) / W
+	type part struct {
+		mx, sum []float32
+		o       []float32
+	}
+	parts := make([]part, W)
+	parallelN(W, W, func(w int) {
+		j0, j1 := w*chunk, min(n, (w+1)*chunk)
+		p := part{mx: make([]float32, H), sum: make([]float32, H), o: make([]float32, H*hd)}
+		if j0 >= j1 {
+			for h := range p.mx {
+				p.mx[h] = float32(math.Inf(-1))
+			}
+			parts[w] = p
+			return
+		}
+		s := make([]float32, j1-j0)
+		for h := 0; h < H; h++ {
+			g := h / per
+			qh := q[h*hd : (h+1)*hd]
+			mx := float32(math.Inf(-1))
+			for j := j0; j < j1; j++ {
+				v := Dot(qh, a.k[j*kvw+g*hd:j*kvw+(g+1)*hd]) * scale
+				s[j-j0] = v
+				mx = max(mx, v)
+			}
+			for j := range s {
+				s[j] -= mx
+			}
+			f32.Exp(s, s)
+			var sum float32
+			oh := p.o[h*hd : (h+1)*hd]
+			for j := j0; j < j1; j++ {
+				sum += s[j-j0]
+				f32.Axpy(oh, s[j-j0], a.v[j*kvw+g*hd:j*kvw+(g+1)*hd])
+			}
+			p.mx[h], p.sum[h] = mx, sum
+		}
+		parts[w] = p
+	})
+	o := make([]float32, H*hd)
+	for h := 0; h < H; h++ {
 		mx := float32(math.Inf(-1))
-		for t := 0; t < T; t++ {
-			s[t] = Dot(qh, a.k[t*kvw+g*hd:t*kvw+(g+1)*hd]) * scale
-			mx = max(mx, s[t])
+		for _, p := range parts {
+			mx = max(mx, p.mx[h])
 		}
 		var sum float32
-		for t := range s {
-			s[t] = float32(math.Exp(float64(s[t] - mx)))
-			sum += s[t]
-		}
 		oh := o[h*hd : (h+1)*hd]
-		for t := 0; t < T; t++ {
-			w := s[t] / sum
-			vt := a.v[t*kvw+g*hd : t*kvw+(g+1)*hd]
-			for d := range oh {
-				oh[d] += w * vt[d]
+		for _, p := range parts {
+			if p.sum[h] == 0 {
+				continue
 			}
+			f := float32(math.Exp(float64(p.mx[h] - mx)))
+			sum += f * p.sum[h]
+			f32.Axpy(oh, f, p.o[h*hd:(h+1)*hd])
 		}
-	})
+		for d := range oh {
+			oh[d] /= sum
+		}
+	}
 	return o
 }
 

@@ -979,6 +979,23 @@ models:
       # llama-quantize's), the first layers on the CPU, a cache of 32768 positions (measured; 6
       # attention layers, 6 KB a position). No QNN packages below 32 GB
       ggml: {version: 1, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q4_0, context: 32768, memory: 32}
+    amd:
+      # 1: the first (2027-01-01)
+      version: 1
+      # Not IRON: AMD FastFlowLM's Qwen4 decode and prefill overlays as they are (internal/llm/flmdec's
+      # NH; docs/design/llm-nemotron.md, "AMD"). flm_nemotronh_prepare.py copies the release's config
+      # and tokenizer and writes flm.json (the GGUF and importance matrix below); the finish step flm
+      # nemotronh writes the device images from bartowski's Q8_0 GGUF read by ranges (the release's
+      # weights are not downloaded): the dense matrices in the overlay's Q8 units (requantized with
+      # bf16 scales), the routed experts in its Q4_K units fitted by bartowski's importance matrix,
+      # the head in Q8; the host's tensors. Ryzen AI 9 365 (2027-01-01): 14.9-15.1 tokens/s, a prompt
+      # of 1024 tokens in 2.3 s; KL against the Q8_0 GGUF 0.051 (English) / 0.033 (Japanese) over 128
+      # tokens, 0.044 / 0.033 of it the Q4_K experts
+      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}, {flm: nemotronh}]
+      script: flm_nemotronh_prepare.py
+      args: [nemotronh, "{in}", "{out}", --gguf, "https://huggingface.co/bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF/resolve/c7f1d2f6a84bee199e8f31f2d7ae92b308beb1f5/Nemotron-Labs-Cascade-3-30B-A3B-Q8_0.gguf",
+        --imatrix, "https://huggingface.co/bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF/resolve/c7f1d2f6a84bee199e8f31f2d7ae92b308beb1f5/Nemotron-Labs-Cascade-3-30B-A3B-imatrix.gguf",
+        --rows, "1024", --context, "32768"]
   FrogNano-4B:
     apple:
       # the weights' formats and the tables' fitting: Qwen3.5-4B's (out of the catalog since
