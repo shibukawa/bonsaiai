@@ -24,6 +24,8 @@ type regProcs struct {
 	allocFrom    func(Context, BufferType) Buffer
 	buftName     func(BufferType) string
 	quantChunk   func(Type, *float32, unsafe.Pointer, int64, int64, int64, *float32) uintptr
+	hostBuft     func(Device) BufferType
+	backendDev   func(Backend) Device
 	extraBufts   map[Device]func(Device) *uintptr
 	setNThreads  map[uintptr]func(Backend, int32)
 	procsByRegMu sync.Mutex
@@ -47,6 +49,8 @@ func (l *Lib) bindRegProcs() error {
 			{&procs.allocFrom, "ggml_backend_alloc_ctx_tensors_from_buft"},
 			{&procs.buftName, "ggml_backend_buft_name"},
 			{&procs.quantChunk, "ggml_quantize_chunk"},
+			{&procs.hostBuft, "ggml_backend_dev_host_buffer_type"},
+			{&procs.backendDev, "ggml_backend_get_device"},
 		} {
 			if err := base.Bind(b.fptr, b.name); err != nil {
 				procs.err = fmt.Errorf("ggml: %w", err)
@@ -90,6 +94,24 @@ func (l *Lib) ExtraBufferTypes(d Device) ([]BufferType, error) {
 		out = append(out, BufferType(b))
 	}
 	return out, nil
+}
+
+// HostBufferType is the device's buffer type in the host's memory that the device reads and
+// writes too (0 when it has none): ggml-hexagon's HTP0-HOST, which the CPU's backend reads as its
+// own memory.
+func (l *Lib) HostBufferType(d Device) (BufferType, error) {
+	if err := l.bindRegProcs(); err != nil {
+		return 0, err
+	}
+	return procs.hostBuft(d), nil
+}
+
+// BackendDevice is the device of backend b.
+func (l *Lib) BackendDevice(b Backend) (Device, error) {
+	if err := l.bindRegProcs(); err != nil {
+		return 0, err
+	}
+	return procs.backendDev(b), nil
 }
 
 // BufferTypeName is a buffer type's name (CPU_REPACK).

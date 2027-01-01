@@ -172,8 +172,8 @@ func (m *NemotronH) CheckRow(i int) []float32 {
 	return m.check.logits[i*v : (i+1)*v]
 }
 
-// Commit keeps the check's first n tokens: all, as they are; fewer, the states put back and the
-// kept rows' convolutions and scans run again.
+// Commit keeps the check's first n tokens: all, as they are; fewer, the kept rows' convolutions
+// and scans run again from the states before the check (replay).
 func (m *NemotronH) Commit(n int) error {
 	c := m.check
 	m.check = nhChecked{}
@@ -183,10 +183,6 @@ func (m *NemotronH) Commit(n int) error {
 	if n == len(c.toks) {
 		return nil
 	}
-	for _, il := range sortedKeys(m.conv) {
-		m.l.Copy(m.bconv[il], m.conv[il])
-		m.l.Copy(m.bssm[il], m.ssm[il])
-	}
 	if err := m.replay(n); err != nil {
 		return err
 	}
@@ -194,8 +190,9 @@ func (m *NemotronH) Commit(n int) error {
 	return nil
 }
 
-// replay runs, from the states put back, each Mamba-2 layer's convolution and scan over the
-// check's first n rows (nhPend): their windows and states after the kept rows.
+// replay runs, from the states before the check (bconv, bssm), each Mamba-2 layer's convolution
+// and scan over the check's first n rows (nhPend): their windows and states after the kept rows,
+// written to the layer's (no copy back).
 func (m *NemotronH) replay(n int) error {
 	if m.rlast == nil || m.rlast.key.n != n {
 		if m.rlast != nil {
@@ -207,7 +204,7 @@ func (m *NemotronH) replay(n int) error {
 			return err
 		}
 		g := c.Graph(32*len(m.pend) + 16)
-		b := &nhBuilder{m: m, c: c, g: g, n: n}
+		b := &nhBuilder{m: m, c: c, g: g, n: n, replay: true}
 		ch, nh, k := int64(m.Cfg.ConvChannels()), int64(m.Cfg.SSMHeads), int64(n)
 		for _, il := range sortedKeys(m.conv) {
 			p := m.pend[il]

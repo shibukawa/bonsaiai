@@ -68,7 +68,8 @@ func nemotronHPrompt(msg string) string {
 
 // TestWriteNemotronHGGUF writes NEMOTRONH_WRITE (the HTP's GGUF) from NEMOTRONH_Q8 (bartowski's
 // Q8_0 GGUF) and NEMOTRONH_IMATRIX, the experts in NEMOTRONH_WRITE_EXPERTS (q4_0, iq4_nl; Q4_0 by default) and the layers' other
-// matrices NEMOTRONH_WRITE_DENSE (a regular expression) matches in NEMOTRONH_WRITE_DENSE_TYPE.
+// matrices NEMOTRONH_WRITE_DENSE (a regular expression) matches in NEMOTRONH_WRITE_DENSE_TYPE, the
+// output layer in NEMOTRONH_WRITE_OUTPUT (Q8_0 as it is by default).
 func TestWriteNemotronHGGUF(t *testing.T) {
 	out, src := os.Getenv("NEMOTRONH_WRITE"), os.Getenv("NEMOTRONH_Q8")
 	if out == "" || src == "" || os.Getenv(ggml.EnvDir) == "" {
@@ -80,6 +81,9 @@ func TestWriteNemotronHGGUF(t *testing.T) {
 	}
 	types := map[string]ggml.Type{"": ggml.Q4_0, "q4_0": ggml.Q4_0, "iq4_nl": ggml.IQ4_NL, "q5_0": ggml.Q5_0}
 	q := NemotronHQuant{Experts: types[os.Getenv("NEMOTRONH_WRITE_EXPERTS")], DenseType: types[os.Getenv("NEMOTRONH_WRITE_DENSE_TYPE")]}
+	if o := os.Getenv("NEMOTRONH_WRITE_OUTPUT"); o != "" {
+		q.Output = types[o]
+	}
 	if d := os.Getenv("NEMOTRONH_WRITE_DENSE"); d != "" {
 		q.Dense = regexp.MustCompile(d)
 	}
@@ -179,7 +183,7 @@ func TestNemotronHQuality(t *testing.T) {
 
 func TestNemotronHSpeed(t *testing.T) {
 	m, _ := nemotronH(t, "", envInt("NEMOTRONH_CTX", 8192))
-	speed(t, m, envInt("NEMOTRONH_PROMPT", 2048), 128, 2)
+	speed(t, m, envInt("NEMOTRONH_PROMPT", 2048), envInt("NEMOTRONH_GEN", 128), 2)
 }
 
 // TestNemotronHCheckCost times, after a prompt of 512 random tokens, a decode step, a check of
@@ -225,6 +229,31 @@ func TestNemotronHCheckCost(t *testing.T) {
 		}
 		return nm.Commit(1)
 	})
+	// a check keeping 1 in its parts, as it runs (each part after the others)
+	var parts [3]time.Duration
+	for range n {
+		t0 := time.Now()
+		for _, il := range sortedKeys(nm.conv) {
+			nm.l.Copy(nm.conv[il], nm.bconv[il])
+			nm.l.Copy(nm.ssm[il], nm.bssm[il])
+		}
+		t1 := time.Now()
+		pos := nm.pos
+		if _, err := nm.Forward(in, true); err != nil {
+			t.Fatal(err)
+		}
+		t2 := time.Now()
+		if err := nm.replay(1); err != nil {
+			t.Fatal(err)
+		}
+		nm.pos = pos + 1
+		t3 := time.Now()
+		for i, d := range []time.Duration{t1.Sub(t0), t2.Sub(t1), t3.Sub(t2)} {
+			parts[i] += d
+		}
+	}
+	t.Logf("a check keeping 1 in its parts: the copy %.1f ms, the call %.1f, the replay %.1f (from the copy)",
+		ms(parts[0]/n), ms(parts[1]/n), ms(parts[2]/n))
 	fwd := timeIt(fmt.Sprintf("a call of %d rows, every row's logits (no copies)", rows), func() error { _, err := nm.Forward(in, true); return err })
 	cp := timeIt("the states copied aside", func() error {
 		for _, il := range sortedKeys(nm.conv) {
@@ -234,7 +263,7 @@ func TestNemotronHCheckCost(t *testing.T) {
 		return nil
 	})
 	rp := timeIt("the replay of 1 row", func() error { return nm.replay(1) })
-	t.Logf("a check keeping all: the call %.1f + the copy %.1f ms; keeping 1: + the copy back %.1f + the replay %.1f", ms(fwd), ms(cp), ms(cp), ms(rp))
+	t.Logf("a check keeping all: the call %.1f + the copy %.1f ms; keeping 1: + the replay %.1f", ms(fwd), ms(cp), ms(rp))
 	t.Logf("in steps: keeping all %.2f, keeping 1 %.2f (the replay %.1f ms)", float64(all)/float64(step), float64(one)/float64(step),
 		float64((one-all).Microseconds())/1000)
 	// as the chat runs them: a step, then a check, in turn (each a graph of its own shape)

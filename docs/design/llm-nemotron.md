@@ -16,7 +16,7 @@ How the host runs experts is in [moe.md](moe.md).
 |---|---|
 | `internal/llm/nemotronh` (arch `nemotron_h_moe`, on the whitelist) | config, the Core AI programs cut at the E blocks, the KV cache, the convolutions' windows and the scan's state held by the host |
 | Checked | CPU interpreter (milcpu) against the float64 reference: logits 2.1e-7 relative, steps of 3, of 4 with padded steps in the middle and of 1 token 2.2e-7 (Windows x64) |
-| Snapdragon (ggml) | `ggmldec.OpenNemotronH` and `WriteNemotronHGGUF`: runs on HTP0 (layers 9-51) and the CPU (0-8), measured (see "Snapdragon"); the chat engine runs it (`internal/chat`'s ggml models, its chat format `NemotronH`) |
+| Snapdragon (ggml) | `ggmldec.OpenNemotronH` and `WriteNemotronHGGUF`: runs on HTP0 (layers 7-51) and the CPU (0-6), measured (see "Snapdragon"); the chat engine runs it (`internal/chat`'s ggml models, its chat format `NemotronH`) |
 | Catalog | models.yaml's `Nemotron-Labs-Cascade-3-30B-A3B` (machines of 32 GB, Snapdragon only), the recipe's `qualcomm.ggml` (experts Q4_0: quality first; a cache of 32768); its `ggml-hexagon` package v1 (model.gguf and tokenizer.tok, 18.91 GB) written by `bonsaiai-dev models package` (`WriteNemotronHCascade3GGUF`) and in the sources, `bonsaiai-chat` answering from it through bonsaiaid; not yet on the hub (models.yaml's `hub` pin) |
 | AMD (FastFlowLM's overlays) | `flmdec.NHModel`: the decode on Qwen4's decode overlay, the prompts on its prefill overlay, both as they are (see "AMD"); the chat engine runs its export (`internal/chat`'s `loadFLMNH`); the recipe's `amd` (`flm_nemotronh_prepare.py`, finish `flm: nemotronh`), version 1: made by `bonsaiai-dev models package` (36 min, the GGUF read from the hub), in the NAS's sources and pinned (models.yaml's `exports`), run from the NAS alone (the NAS-only check, 2027-01-01); on the hub (`bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B` at eb861854, models.yaml's `hub`; its files' SHA-256 checked against the entry) |
 | Not yet | the host's experts (not gated, relu²: `experts` takes gated ones only), the derived checkpoint, the Neural Engine |
@@ -85,9 +85,9 @@ plan is a check of a few blocks a layer at a time (`tools/ref/stream_weights.py`
 
 ## Snapdragon (ggml: `internal/llm/ggmldec/nemotronh.go`)
 
-The model on ggml's graphs as Qwen4's (llama.cpp's `nemotron_h_moe` graph, GenieX b13041's ggml):
+The model on ggml's graphs as Qwen4's (llama.cpp's `nemotron_h_moe` graph; GenieX v0.14.0's ggml, the package made with b13041's tools):
 the token table read by the host from the mapped file, the layers placed from the last within
-`NemotronHTPBytes` (15000 MiB) on the HTP session, the first ones on the CPU (its matrices in
+`NemotronHTPBytes` (16000 MiB) on the HTP session, the first ones on the CPU (its matrices in
 `CPU_REPACK`), the scan's state (2 MiB a Mamba layer) and the convolution's window f32, the KV cache
 f16.
 
@@ -140,8 +140,12 @@ f16.
 - **Checks of drafts** (`nemotronhstate.go`, the prompt's drafts: chat's `LookupDraft` and its
   policy): the next token and 3 drafts in one call (CheckRowsN), the windows and scan states
   copied aside first, each Mamba-2 layer's convolution input and dt of the check's rows kept; a
-  check that keeps fewer rows puts the states back and runs those layers' convolutions and scans
-  again for the kept rows alone (replay), as Qwen4's Gated DeltaNet. `TestNemotronHTiny` checks
+  check that keeps fewer rows runs those layers' convolutions and scans again for the kept rows
+  alone from the states before it (replay: the graph reads the copies, no copy back), as Qwen4's
+  Gated DeltaNet. On HTP0 the Mamba-2 layers' states, their copies and rows are in its host buffer
+  type (HTP0-HOST, which the CPU reads too) and the replay runs on the CPU alone: the HTP's session
+  keeps the lowering of its last graph only (`cached_uid`), and a replay there made the next
+  check's call lower its graph again. `TestNemotronHTiny` checks
   them (rows of 4 keeping 1 to 4, the CPU and HTP0) and fails with the replay, the states' copy
   back or the rows' offset broken; `TestNemotronHCheckReplay` on the release: on the CPU device
   the checks' rows are the steps' logits exactly, on HTP0 0.026 of the logits' range apart on
@@ -151,7 +155,7 @@ f16.
   | Rows a check | Keeping all | Keeping 1 (with the replay) |
   |---|---|---|
   | 2 | 1.55 steps | 2.03 |
-  | 4 (the default) | 2.26 | 2.62 |
+  | 4 (the default) | 2.26 | 2.62 (2.41-2.54 with the replay on the CPU from the copies) |
   | 8 | 5.05 | 5.60 |
 
   Eight rows cost twice four (each row's experts its own). In the chat (`TestNemotronHGGMLDrafts`,
@@ -172,11 +176,11 @@ Measured (Snapdragon X2 Plus, 31.6 GB, 2026-12-30):
 | Answers (greedy) | "The capital of Japan is Tokyo."; 富士山 (3,776 m); a Go function reversing a string by runes |
 | HTP0 against the CPU device (same GGUF, 160 tokens; HTP0 layers 14-51) | a token a step: mean KL 0.039, top-1 148/160; whole: 0.047, 145/160 |
 | Ours (CPU, steps) against llama.cpp (CPU, master, same GGUF) | top-1 153/160, KL over llama.cpp's top 20 0.032 (median 0.0017: a few positions, one 1.87) |
-| Against Q8_0 (llama.cpp, CPU; the default placement) | ours on HTP0, a token a step 149/160, top-20 KL 0.070; whole 145/160, 0.102; llama.cpp's own Q4_0-experts GGUF (CPU) 147/160, 0.073 |
+| Against Q8_0 (llama.cpp, CPU; GenieX v0.13.0, layers 9-51 on HTP0) | ours on HTP0, a token a step 149/160, top-20 KL 0.070; whole 145/160, 0.102; llama.cpp's own Q4_0-experts GGUF (CPU) 147/160, 0.073 |
 | Load | 66 s (HTP0's repacking) |
 
-Speed, a cache of 8192, a prompt of 2048 random tokens, 128 generated (ggml's 4 CPU threads; the
-first column of the default with the threads below):
+Speed on GenieX v0.13.0 (2026-12-30), a cache of 8192, a prompt of 2048 random tokens, 128 generated
+(ggml's 4 CPU threads; the first column of the default then with the threads below):
 
 | Placement | Prompt | Generated | System power while generating |
 |---|---|---|---|
@@ -185,6 +189,19 @@ first column of the default with the threads below):
 | the default, 6 threads for the prompt | 504 | 25.1-25.6 | 26.5 W |
 | CPU 0-6, HTP0 7-51 (16000 MiB) | 471 | 22.9 | 25.1 W |
 | CPU alone | 119 | 25.6 | 36.9 W |
+
+On GenieX v0.14.0 (2027-01-02; 256 generated, the prompt on every core, two runs of two each):
+
+| Placement | Prompt | Generated |
+|---|---|---|
+| CPU 0-17, HTP0 18-51 (12000 MiB) | 337-356 | 29.3-29.6 |
+| CPU 0-13, HTP0 14-51 (13500 MiB) | 384-417 | 29.7-30.1 |
+| CPU 0-8, HTP0 9-51 (15000 MiB) | 468-507 | 29.7-31.2 |
+| CPU 0-6, HTP0 7-51 (16000 MiB, the default) | 513-569 | 29.6-31.5 |
+
+16500 MiB and more do not map on the session (error 0x200). 3 step threads are as fast as 4. With
+the recipe's cache of 32768 and a prompt of 16384, 16000 MiB reads it at 445-466 tokens/s and then
+generates 26.0-26.3 (15000: 428-439 and 26.2).
 
 What was tried for speed (2026-12-31):
 
@@ -200,12 +217,45 @@ What was tried for speed (2026-12-31):
   2.8 GB (the Q8_0 dense matrices 1.8 GB of it), 25 tokens/s about 70 GB/s.
 - **A check against a step in turn** (as the chat runs them, two graphs of two shapes): 1.07-1.09
   of the two apart, a call's graph built in 1.2 ms and allocated in 0.6; the states' copy aside
-  1.8 ms and the replay's graph 2.8 ms alone. Not worth a cache of two graphs.
+  1.8 ms and the replay's graph 2.8 ms alone. A step's graph is kept while its shape is (the cache
+  padded to 256 positions); a check's has a scheduler and a slot of its own since (2027-01-01), no
+  graph built in turn, the ratio the same (1.05-1.10): the HTP's lowering is what a switch costs. On
+  GenieX v0.14.0 a check of 4 keeping 1 took 82.7-89.4 ms with that slot and 84.0-88.5 without, so it
+  was taken out again.
+- **A check keeping fewer rows** (2027-01-01): 19-23 ms over one keeping all, of it the copy back
+  and the replay 6 ms; the rest the next call's lowering again on the HTP (above) and the CPU's read
+  after the copy back. The replay from the copies: 8-16 ms over; with the states in HTP0-HOST and
+  the replay on the CPU: 4-10 ms over, a check keeping 1 of 4 106-108 ms to 94-96. The steps the
+  same (25.1 / 25.2 / 25.4 tokens/s, HEAD and the two, 512 tokens three times each). Chat's drafts
+  (`TestNemotronHGGMLDrafts`) do not tell them apart: the policy picks by measured times, so which
+  rows a check reads, and so the HTP's rounding and the text, change from run to run. On GenieX
+  v0.14.0 (2027-01-02, twice each): a check of 4 keeping 1 90.9-95.8 ms before, 87.0-90.2 with them
+  (keeping all 78-93), the replay 2.2-3.7 ms, the steps the same (31.6-32.4 ms, 30.8 tokens/s); the
+  replay's logits against a step's 0.021 of the range on average, no top-1 changed.
+- **The output layer in 5 or 4 bits** (Q8_0's 374 MB read on the CPU a token; `NemotronHQuant.Output`;
+  the importance matrix has none for it), six runs of 512 tokens each: Q5_0 25.2 tokens/s (the
+  default 25.1), KL 0.071 (0.070), top-1 148/160; IQ4_NL 25.6, KL 0.074, 143/160. Not adopted:
+  2% for quality.
+- **A drafter**: the model has no multi-token prediction layers (Nemotron 3's Super and Ultra have
+  them, Nano not), and no EAGLE head was found. The family's smallest, Nemotron 3 Nano 4B, is dense:
+  2.3-4 GB a token against this model's 2.8, so no draft pays.
+- **ggml's newer builds** (the same GGUF and code, HTP0, 512 tokens, twice each):
+
+  | ggml | Prompt | Generated | A step | A check of 4 keeping 1 | Top-1 / KL a token a step |
+  |---|---|---|---|---|---|
+  | GenieX v0.13.0 (b13041, pinned) | 497-501 | 25.0-25.5 | 38.8-39.0 ms | 90.6-92.6 ms | 149 / 0.070 |
+  | GenieX v0.14.0 (llama.cpp 223a76a, a signed HTP catalog) | 503 | 30.1-30.9 | 33.4 ms | 83.8 ms | 149 / 0.078 |
+  | llama.cpp master of 2026-12-24 (test-signed) | 501-502 | 30.3-31.1 | 32.1-33.0 ms | 83.2-90.0 ms | |
+  | the same with the MUL_MAT_ID prefetch fix (#36275) | 508-511 | 31.1-31.9 | 31.7-32.0 ms | 87.1-89.0 ms | |
+
+  Most of it is in v0.14.0 (the HTP's changes after b13041: HVX in FA and MM #34650, the fusions),
+  pinned for every ggml model since (tools/ggml/bundle). With it and 16000 MiB, a token a step
+  against the CPU device: KL 0.064, top-1 147/160 (whole: 0.073, 150/160).
 
 The HTP makes the prompt 3.5 times faster and a token's energy a quarter lower; a generated token is
 as fast on the CPU (3B active parameters a token).
 
-A cache of 32768 (the recipe's), a prompt of 16384 random tokens: the prompt 409-421 tokens/s, 21.2
+On GenieX v0.13.0 (15000 MiB), a cache of 32768 (the recipe's), a prompt of 16384 random tokens: the prompt 409-421 tokens/s, 21.2
 generated tokens/s at that depth; the process's peak working set 18.97 GB (4.78 GB private: the rest
 the mapped GGUF), the system's commit 40.18 GB against 20.92 idle, so 19.3 GB (models.yaml's memory).
 The 6 attention layers' cache is 6 KB a position (0.2 GB at 32768); the release's 1048576 positions
@@ -233,8 +283,8 @@ matrices in 4 bits halve their part; against Q8_0 (as above, HTP0, a token a ste
 | Q4_0 | all Q5_0 | 18.3 GB | 0.155 (143) | |
 
 `ssm_out` is the one that cannot take 4 bits; IQ4_NL's grid does better than Q4_0 on the dense
-matrices, not on the experts (and its writing takes 300 s for 70). Speed (as above, the default
-budget):
+matrices, not on the experts (and its writing takes 300 s for 70). Speed (as above, GenieX v0.13.0, the
+budget of 15000 MiB):
 
 | GGUF | Placement | Prompt | Generated | A generated token's energy |
 |---|---|---|---|---|

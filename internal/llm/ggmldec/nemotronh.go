@@ -112,7 +112,10 @@ func readNemotronHConfig(f *gguf.File) (NemotronHConfig, error) {
 // the CPU. With the Q4_0 experts (18.5 GB), a cache of 8192 and a prompt of 2048 (Snapdragon X2
 // Plus, 2026-12-30): 13500 MiB put layers 0-13 on the CPU, 326 prompt tokens/s and 26.8 generated;
 // 15000 layers 0-8, 419 and 25.3; 16000 layers 0-6, 471 and 22.9; the CPU alone 119 and 25.6.
-var NemotronHTPBytes int64 = 15000 << 20
+// On GenieX v0.14.0 (2027-01-02): 12000 MiB 337-356 and 29.4-29.6, 13500 393-417 and 30.0-30.1,
+// 15000 469-507 and 29.7-31.2, 16000 513-569 and 29.6-31.5 (a cache of 32768 and a prompt of
+// 16384: 445-466 and 26.0-26.3 against 15000's 428-439 and 26.2); 16500 and more do not map.
+var NemotronHTPBytes int64 = 16000 << 20
 
 // NemotronHCPUThreads are the CPU backend's threads for a step or a check of drafts (0: ggml's
 // default, 4), NemotronHPromptThreads for the prompt's calls of more rows (0: every core). The CPU
@@ -174,9 +177,19 @@ type NemotronH struct {
 	pend        map[int]*nhPend
 	check       nhChecked
 
+	// the Mamba-2 layers' states, backups, saved rows and ids, and the replay's small weights (rw,
+	// by name), on a device past the CPU in its host buffer type (HTP0-HOST, which the CPU reads
+	// too: hostStates), so that the replay runs on the CPU alone and the HTP's session keeps the
+	// check's graph lowered (it keeps the last graph's only)
+	rw         map[string]ggml.Tensor
+	hctx       []*ggml.Ctx
+	hbuf       []ggml.Buffer
+	hostStates bool
+
 	// the CPU backend's threads for steps and checks, for the prompt's calls, and now
 	stepThreads, promptThreads, threads int
 
+	// the graphs of the model's calls and of the replay
 	sched  *ggml.Scheduler
 	last   *nhGraph
 	rsched *ggml.Scheduler
@@ -250,7 +263,11 @@ func OpenNemotronH(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Nemotro
 		m.Close()
 		return nil, err
 	}
-	if m.rsched, err = l.NewScheduler(append(bes, cb), 1024); err != nil {
+	rbes := append(bes, cb)
+	if m.hostStates {
+		rbes = []ggml.Backend{cb}
+	}
+	if m.rsched, err = l.NewScheduler(rbes, 1024); err != nil {
 		m.Close()
 		return nil, err
 	}
@@ -419,6 +436,11 @@ func (m *NemotronH) loadWeights() error {
 	return nil
 }
 
+// NemotronHHostStates puts the Mamba-2 layers' states on a device past the CPU in its host buffer
+// type, and runs the replay on the CPU alone (see NemotronH.rw): a check of 4 keeping 1 costs 4-10
+// ms more than one keeping all, not 8-16 (HTP0, docs/design/llm-nemotron.md); the steps the same.
+var NemotronHHostStates = true
+
 func (m *NemotronH) makeState() error {
 	cfg := &m.Cfg
 	for _, dv := range m.devs {
@@ -433,11 +455,51 @@ func (m *NemotronH) makeState() error {
 		dv.states++
 		return dv.sctx
 	}
+	// the Mamba-2 layers' tensors: in the device's host buffer type past the CPU
+	host := map[int]*ggml.Ctx{}
+	hostType := map[int]ggml.BufferType{}
+	m.hostStates = NemotronHHostStates
+	for d, dv := range m.devs {
+		if dv.cpu || !NemotronHHostStates {
+			continue
+		}
+		dev, err := m.l.BackendDevice(dv.be)
+		if err != nil {
+			return err
+		}
+		bt, err := m.l.HostBufferType(dev)
+		if err != nil {
+			return err
+		}
+		if bt == 0 {
+			m.hostStates = false
+			continue
+		}
+		c, err := m.l.NewCtx(12*cfg.Layers+4, 1)
+		if err != nil {
+			return err
+		}
+		m.hctx = append(m.hctx, c)
+		host[d], hostType[d] = c, bt
+	}
+	m.rw = map[string]ggml.Tensor{}
+	mamba := func(il int) *ggml.Ctx {
+		c, ok := host[m.on[il]]
+		if !ok {
+			return at(il)
+		}
+		for _, name := range []string{"ssm_conv1d.weight", "ssm_conv1d.bias", "ssm_a"} {
+			key := fmt.Sprintf("blk.%d.%s", il, name)
+			w := m.w[key]
+			m.rw[key] = c.New4D(w.Type, w.Ne[0], w.Ne[1], w.Ne[2], w.Ne[3])
+		}
+		return c
+	}
 	ids := map[int]ggml.Tensor{} // by device
 	for il, k := range cfg.Kinds {
 		switch k {
 		case nhMamba:
-			c := at(il)
+			c := mamba(il)
 			m.conv[il] = c.New1D(ggml.F32, int64((cfg.ConvK-1)*cfg.ConvChannels()))
 			m.ssm[il] = c.New1D(ggml.F32, int64(cfg.State*cfg.HeadDimSSM()*cfg.SSMHeads))
 			m.bconv[il] = c.New1D(ggml.F32, m.conv[il].Ne[0])
@@ -463,6 +525,17 @@ func (m *NemotronH) makeState() error {
 			return fmt.Errorf("ggmldec: %s's states: %w", dv.name, err)
 		}
 		m.l.ClearBuffer(dv.sbuf, 0)
+	}
+	for d, c := range host {
+		b, err := c.AllocIn(hostType[d])
+		if err != nil {
+			return fmt.Errorf("ggmldec: %s's states in its host buffer: %w", m.devs[d].name, err)
+		}
+		m.hbuf = append(m.hbuf, b)
+		m.l.ClearBuffer(b, 0)
+	}
+	for key, t := range m.rw {
+		m.l.Copy(m.w[key], t)
 	}
 	for _, t := range ids {
 		ggml.Set(m.l, t, []int32{0})
@@ -502,6 +575,12 @@ func (m *NemotronH) Close() {
 	}
 	if m.rsched != nil {
 		m.rsched.Free()
+	}
+	for _, b := range m.hbuf {
+		m.l.FreeBuffer(b)
+	}
+	for _, c := range m.hctx {
+		c.Free()
 	}
 	for _, dv := range m.devs {
 		for _, b := range []ggml.Buffer{dv.sbuf, dv.wbuf, dv.rbuf} {
@@ -662,8 +741,8 @@ type nhBuilder struct {
 	g     ggml.Graph
 	n, kv int
 	start int
-	// saveRows: a check's graph, the Mamba-2 layers' rows kept (nhPend)
-	saveRows bool
+	// saveRows: a check's graph, the Mamba-2 layers' rows kept (nhPend); replay: the replay's (small)
+	saveRows, replay bool
 
 	inEmb, inMask, inIdx ggml.Tensor
 }
@@ -674,6 +753,16 @@ func (b *nhBuilder) wt(il int, name string) ggml.Tensor {
 		panic(fmt.Sprintf("ggmldec: no weight blk.%d.%s", il, name))
 	}
 	return t
+}
+
+// small is a Mamba-2 layer's weight the replay reads: its copy in the host's memory there (rw).
+func (b *nhBuilder) small(il int, name string) ggml.Tensor {
+	if b.replay {
+		if t, ok := b.m.rw[fmt.Sprintf("blk.%d.%s", il, name)]; ok {
+			return t
+		}
+	}
+	return b.wt(il, name)
 }
 
 func (b *nhBuilder) top(name string) ggml.Tensor {
@@ -776,20 +865,26 @@ func (b *nhBuilder) convScan(il int, xbc, dt ggml.Tensor, n int64) (xs, y ggml.T
 	c, cfg, l := b.c, &b.m.Cfg, b.m.l
 	inner, ch, ck := int64(cfg.Inner), int64(cfg.ConvChannels()), int64(cfg.ConvK)
 	nh, hd, ng, ds := int64(cfg.SSMHeads), int64(cfg.HeadDimSSM()), int64(cfg.Groups), int64(cfg.State)
-	states := c.Reshape3D(b.m.conv[il], ck-1, ch, 1)
+	// the window and the scan's state read from the layer's (the replay: from those before the
+	// check, bconv and bssm) and written to the layer's
+	from, sfrom := b.m.conv[il], b.m.ssm[il]
+	if b.replay {
+		from, sfrom = b.m.bconv[il], b.m.bssm[il]
+	}
+	states := c.Reshape3D(from, ck-1, ch, 1)
 	convIn := c.Concat(states, c.Transpose(xbc), 0) // [ck-1+n, ch, 1]
 	tail := c.View3D(convIn, ck-1, ch, 1, convIn.Nb[1], convIn.Nb[2], uintptr(n)*convIn.Nb[0])
-	b.side(c.Cpy(tail, states))
-	conv := c.SSMConv(convIn, b.wt(il, "ssm_conv1d.weight")) // [ch, n, 1]
-	conv = c.SiLU(c.Add(conv, b.wt(il, "ssm_conv1d.bias")))
+	b.side(c.Cpy(tail, c.Reshape3D(b.m.conv[il], ck-1, ch, 1)))
+	conv := c.SSMConv(convIn, b.small(il, "ssm_conv1d.weight")) // [ch, n, 1]
+	conv = c.SiLU(c.Add(conv, b.small(il, "ssm_conv1d.bias")))
 
 	rs := func(k int64) uintptr { return l.RowSize(conv.Type, k) }
 	xs = c.View4D(conv, hd, nh, n, 1, rs(hd), rs(ch), rs(ch)*uintptr(n), 0)
 	B := c.View4D(conv, ds, ng, n, 1, rs(ds), rs(ch), rs(ch)*uintptr(n), rs(inner))
 	C := c.View4D(conv, ds, ng, n, 1, rs(ds), rs(ch), rs(ch)*uintptr(n), rs(inner+ng*ds))
 
-	s := c.Reshape4D(b.m.ssm[il], ds, hd, nh, 1)
-	res := c.SSMScan(s, xs, c.Reshape3D(dt, nh, n, 1), b.wt(il, "ssm_a"), B, C, b.m.ids[il])
+	s := c.Reshape4D(sfrom, ds, hd, nh, 1)
+	res := c.SSMScan(s, xs, c.Reshape3D(dt, nh, n, 1), b.small(il, "ssm_a"), B, C, b.m.ids[il])
 	f := l.RowSize(res.Type, 1)
 	// y made contiguous: ggml-hexagon's lowering to f16 (GGML_HEXAGON_OPLOWER) read the view of
 	// the scan's result wrong (NaN on HTP0, TestNemotronHTiny; right with the lowering off)
