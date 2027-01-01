@@ -145,6 +145,20 @@ func OpenPLaMo3(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*PLaMo3, er
 // with the SwiGLU on the CPU); unscaled, stepping 60 tokens matches the CPU device (KL 0.015).
 const plamoFFNScale = 1
 
+// plamoAttnScale is inScale for attn_output's inputs in a call of n rows: inScale for up to
+// hmxMinRows (ggml-hexagon's HVX products, every decode step: the reason for inScale), 8 for more
+// (its HMX ones, prompts and checks of drafts). PLaMo 3 Translate 0.8B's attention outputs reach
+// about a thousand on a translation's prompt, and multiplied by 64 they overflowed fp16 in the HMX
+// products (every logit NaN at the prompt's end, "the model's state was lost"; right with 32).
+// 8 leaves the HMX products' logits as 64 did where it did not overflow (0.8B and 2B, 320 rows of
+// text: mean KL against the CPU device 0.0213 and 0.0157 with either; 1 gives 0.0234 and 0.0177).
+func plamoAttnScale(n int) float32 {
+	if n <= hmxMinRows {
+		return inScale
+	}
+	return 8
+}
+
 // build is the trunk (llama.cpp's llama_model_plamo3::graph): the logits of the last row
 // (every row with all).
 func (m *PLaMo3) build(b *dBuilder, all bool) ggml.Tensor {
@@ -162,7 +176,7 @@ func (m *PLaMo3) build(b *dBuilder, all bool) ggml.Tensor {
 			cur = b.lastRows(cur, keep)
 			res = b.lastRows(res, keep)
 		}
-		cur = c.Add(b.post(cur, b.opt(il, "post_attention_norm")), res)
+		cur = c.Add(b.postK(cur, b.opt(il, "post_attention_norm"), plamoAttnScale(b.n)), res)
 		h := b.norm(cur, b.wt(il, "ffn_norm.weight"))
 		h = c.MulMat(b.wt(il, "ffn_down.weight"), c.SwiGLUHalves(c.MulMat(b.wt(il, "ffn_up.weight"), h)))
 		x = c.Add(b.postK(h, b.opt(il, "post_ffw_norm"), plamoFFNScale), cur)
@@ -172,7 +186,8 @@ func (m *PLaMo3) build(b *dBuilder, all bool) ggml.Tensor {
 }
 
 // attention is a layer's attention: the fused qkv, q and k normed by head and rotated, the
-// output projected from inputs multiplied by inScale (the sandwich norm after it takes it back).
+// output projected from inputs multiplied by plamoAttnScale (the sandwich norm after it takes it
+// back).
 func (m *PLaMo3) attention(b *dBuilder, il int, x ggml.Tensor) ggml.Tensor {
 	c, cfg, n := b.c, &m.Cfg, int64(b.n)
 	hd, nh, nkv := int64(cfg.HeadDim), int64(cfg.Heads), int64(cfg.KVHeads[il])
@@ -190,5 +205,5 @@ func (m *PLaMo3) attention(b *dBuilder, il int, x ggml.Tensor) ggml.Tensor {
 	q = c.RopeExt(q, b.inPos, nil, r)
 	k = c.RopeExt(k, b.inPos, nil, r)
 	o := b.attend(il, q, k, v, hd, nkv)
-	return c.MulMat(b.wt(il, "attn_output.weight"), c.Scale(c.Reshape2D(o, hd*nh, n), inScale))
+	return c.MulMat(b.wt(il, "attn_output.weight"), c.Scale(c.Reshape2D(o, hd*nh, n), plamoAttnScale(b.n)))
 }
