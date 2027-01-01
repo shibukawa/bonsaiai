@@ -712,6 +712,9 @@ models:
     tag: 30b-a3b
     kind: chat
     from: hf:nvidia/Nemotron-Labs-Cascade-3-30B-A3B@382ac0c782af4bf77e1648df08cbfd219b99dcf1
+    hub:
+      bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B:
+        amd-xdna2: eb861854a7f1606d45271dd4bd0acb74d35aca2e
     exports:
       amd-xdna2:
         Nemotron-Labs-Cascade-3-30B-A3B.amd-npu2: v1 sha256:27307b2b9b9f15198edd9fb73a963ed1aa13695a8f976e0303870eab09fc6aa7
