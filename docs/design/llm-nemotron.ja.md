@@ -17,7 +17,7 @@ Qwen4 のオーバーレイでの AMD の NPU の経路 (`internal/llm/flmdec` �
 | 確かめたこと | CPU インタプリタ (milcpu) で float64 の参照と: ロジットの相対誤差 2.1e-7。3 トークンずつ、途中に詰め物のある 4 トークンずつ、1 トークンずつで 2.2e-7 (Windows x64) |
 | Snapdragon (ggml) | `ggmldec.OpenNemotronH` と `WriteNemotronHGGUF`: HTP0 (層 9-51) と CPU (層 0-8) で動く。測った値は「Snapdragon」。チャットのエンジンで動く (`internal/chat` の ggml のモデル、チャットの書式 `NemotronH`) |
 | カタログ | models.yaml の `Nemotron-Labs-Cascade-3-30B-A3B` (32 GB の機械、Snapdragon だけ)、レシピの `qualcomm.ggml` (専門家 Q4_0: 品質優先、キャッシュ 32768)。`ggml-hexagon` のパッケージ v1 (model.gguf と tokenizer.tok、18.91 GB) は `bonsaiai-dev models package` が書き (`WriteNemotronHCascade3GGUF`)、ソースに置いた。bonsaiaid 経由の `bonsaiai-chat` がそこから答える。ハブにはまだない (models.yaml の `hub` の固定) |
-| AMD (FastFlowLM のオーバーレイ) | `flmdec.NHModel`: デコードは Qwen4 のデコードのオーバーレイ、プロンプトはそのプリフィルのオーバーレイで、どちらもそのまま使う (「AMD」)。チャットのエンジンがそのエクスポートを動かす (`internal/chat` の `loadFLMNH`)。レシピの `amd` (`flm_nemotronh_prepare.py`、finish の `flm: nemotronh`) は版 1。パイプラインではまだ作っておらず、ソースにもない |
+| AMD (FastFlowLM のオーバーレイ) | `flmdec.NHModel`: デコードは Qwen4 のデコードのオーバーレイ、プロンプトはそのプリフィルのオーバーレイで、どちらもそのまま使う (「AMD」)。チャットのエンジンがそのエクスポートを動かす (`internal/chat` の `loadFLMNH`)。レシピの `amd` (`flm_nemotronh_prepare.py`、finish の `flm: nemotronh`) は版 1。`bonsaiai-dev models package` で作り (36 分。GGUF はハブから読む)、NAS のソースに置いて固定した (models.yaml の `exports`)。NAS だけから動くことを確かめた (NAS だけの確認、2027-01-01)。ハブにはまだない |
 | まだのもの | ホストの専門家 (ゲートなし、relu²。`experts` はゲート付きだけ)、派生チェックポイント、Neural Engine |
 | トークナイザー | `internal/tokenizer` の `tekken` の型 (Mistral のパターン): リリースの `tokenizer.json` で、正解 45 件とランダムな文字列 3045 件が HF tokenizers と一致 |
 | 走らせていないもの | リリースでの `bonsaiai-dev check` (PyTorch の参照がない。「参照」を参照) |
@@ -297,8 +297,8 @@ AMD FastFlowLM に Nemotron-H はない。`flmdec` がすでに Qwen4 で動か�
 - ホストの専門家: ゲートなしの並び (up だけ) と relu² を `experts.Host`、`internal/lowbit`、IRON の MoE のカーネルに。
   `HostRouted`、`HostDerived` (専門家を層ごとに MXFP4 と q2k/q3k に)。
 - Neural Engine: 走査の状態とその積の fp16、`relu2Div`、塊の長さ。
-- AMD: パイプラインでエクスポートを作り、ソース (NAS、ハブ) に置いて固定する。下書き (オーバーレイは 1 タスク
-  1 行なので、検査は 1 行ごとに 1 ステップかかる)。
+- AMD: ハブへのエクスポートの公開 (models.yaml の `hub` の固定)。下書き (オーバーレイは 1 タスク 1 行なので、検査は
+  1 行ごとに 1 ステップかかる)。
 - Snapdragon: ハブへのパッケージの公開 (models.yaml でのその固定)、MXFP4 の専門家、HTP のデコードの品質 (CPU の
   Q8_0 に対して 1 トークンずつの KL 0.070。CPU では起きない top-1 の入れ替わり)。
 

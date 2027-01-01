@@ -18,7 +18,7 @@ How the host runs experts is in [moe.md](moe.md).
 | Checked | CPU interpreter (milcpu) against the float64 reference: logits 2.1e-7 relative, steps of 3, of 4 with padded steps in the middle and of 1 token 2.2e-7 (Windows x64) |
 | Snapdragon (ggml) | `ggmldec.OpenNemotronH` and `WriteNemotronHGGUF`: runs on HTP0 (layers 9-51) and the CPU (0-8), measured (see "Snapdragon"); the chat engine runs it (`internal/chat`'s ggml models, its chat format `NemotronH`) |
 | Catalog | models.yaml's `Nemotron-Labs-Cascade-3-30B-A3B` (machines of 32 GB, Snapdragon only), the recipe's `qualcomm.ggml` (experts Q4_0: quality first; a cache of 32768); its `ggml-hexagon` package v1 (model.gguf and tokenizer.tok, 18.91 GB) written by `bonsaiai-dev models package` (`WriteNemotronHCascade3GGUF`) and in the sources, `bonsaiai-chat` answering from it through bonsaiaid; not yet on the hub (models.yaml's `hub` pin) |
-| AMD (FastFlowLM's overlays) | `flmdec.NHModel`: the decode on Qwen4's decode overlay, the prompts on its prefill overlay, both as they are (see "AMD"); the chat engine runs its export (`internal/chat`'s `loadFLMNH`); the recipe's `amd` (`flm_nemotronh_prepare.py`, finish `flm: nemotronh`), version 1, not yet made by the pipeline nor in the sources |
+| AMD (FastFlowLM's overlays) | `flmdec.NHModel`: the decode on Qwen4's decode overlay, the prompts on its prefill overlay, both as they are (see "AMD"); the chat engine runs its export (`internal/chat`'s `loadFLMNH`); the recipe's `amd` (`flm_nemotronh_prepare.py`, finish `flm: nemotronh`), version 1: made by `bonsaiai-dev models package` (36 min, the GGUF read from the hub), in the NAS's sources and pinned (models.yaml's `exports`), run from the NAS alone (the NAS-only check, 2027-01-01); not yet on the hub |
 | Not yet | the host's experts (not gated, relu²: `experts` takes gated ones only), the derived checkpoint, the Neural Engine |
 | Tokenizer | `internal/tokenizer`'s `tekken` style (Mistral's pattern): the release's `tokenizer.json`, 45 golden cases and 3045 random strings as HF tokenizers |
 | Not run | `bonsaiai-dev check` with the release (no PyTorch reference: see "Reference") |
@@ -324,8 +324,8 @@ products write bf16 (too coarse for the scores), and a head's 128 values fill a 
 - The host's experts: an ungated layout (up only) and relu² in `experts.Host`, `internal/lowbit` and
   IRON's MoE kernels; `HostRouted`, `HostDerived` (the experts to MXFP4 and q2k/q3k a layer at a time).
 - The Neural Engine: the scan's state and its products in fp16, `relu2Div`, the chunk length.
-- AMD: the export made by the pipeline and in the sources (NAS, the hub) and pinned; drafts (the overlay takes one
-  row a task: a check costs a step a row).
+- AMD: the export on the hub (models.yaml's `hub` pin); drafts (the overlay takes one row a task: a check costs a
+  step a row).
 - Snapdragon: the package on the hub (its pin in models.yaml); MXFP4 experts; the quality of the
   HTP's decode (a token a step KL 0.070 against the CPU's Q8_0, top-1 flips the CPU does not make).
 
