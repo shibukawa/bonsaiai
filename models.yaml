@@ -712,6 +712,9 @@ models:
     tag: 30b-a3b
     kind: chat
     from: hf:nvidia/Nemotron-Labs-Cascade-3-30B-A3B@382ac0c782af4bf77e1648df08cbfd219b99dcf1
+    exports:
+      amd-xdna2:
+        Nemotron-Labs-Cascade-3-30B-A3B.amd-npu2: v1 sha256:27307b2b9b9f15198edd9fb73a963ed1aa13695a8f976e0303870eab09fc6aa7
     license: {id: openmdw-1.1, url: "https://openmdw.ai/license/1-1/", class: open}
     features: [tools, thinking]
     # the model card's (vLLM's defaults it gives): temperature 1.0, top_p 0.95, no top_k
