@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -30,7 +31,8 @@ type NHModel struct {
 	Context int
 	pos     int
 	x, xn   []float32
-	pp      *nhPrompt // the prompt's passes (UsePrompt)
+	pps     []*nhPrompt // the prompt's passes' runners (UsePrompt)
+	profMu  sync.Mutex
 }
 
 type nhLayer struct {
@@ -238,8 +240,8 @@ func (m *NHModel) Close() error {
 	if m.lm != nil {
 		m.lm.Close()
 	}
-	if m.pp != nil {
-		m.pp.pre.Close()
+	for _, p := range m.pps {
+		p.pre.Close()
 	}
 	return nil
 }
@@ -273,6 +275,8 @@ func (m *NHModel) part(name string, t time.Time) time.Time {
 		return t
 	}
 	now := time.Now()
+	m.profMu.Lock()
+	defer m.profMu.Unlock()
 	if m.Prof.Parts == nil {
 		m.Prof.Parts = map[string]time.Duration{}
 	}

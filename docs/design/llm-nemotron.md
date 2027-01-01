@@ -272,7 +272,10 @@ AMD FastFlowLM has no Nemotron-H. The model runs on FastFlowLM's Qwen4-35B-A3B o
   streamed one column block more (`DQWeights.ExtraCB`: the units after the group, x zero there; the buffers keep
   4 units of slack), the shared expert's 6 channels named (`DQWeights.Ch`). A mixture is two runs (the shared
   expert's up with the experts' up, relu² on the host, then the downs). The host's Mamba-2 runs the rows a (head, 8
-  state rows) at a time, the attention as blocked sgemm products per kv head.
+  state rows) at a time, the attention as blocked sgemm products per kv head (128 query rows a block, the softmax
+  unnormed on the vector unit, its sum dividing the output). Two passes run at once (`NHPromptPasses`, each its own
+  runner and buffers, 0.66 GB): a pass takes a layer's Mamba-2 or attention state once the pass before has left it,
+  so one pass's host work fills the other's NPU waits; the logits are bit for bit a pass at a time's.
 - **Export** (`WriteNHExport`, the finish step `flm: nemotronh`): the device images (`nh-layerNN.bin`,
   `nh-upNN.bin`, `nh-dnNN.bin`, `nh-lm.bin`), `host.safetensors` (the norms, Mamba-2's small tensors, the routers
   in float32, the token table's Q8_0 rows), the release's config and tokenizer: 21.05 GB. Written from bartowski's
@@ -289,15 +292,19 @@ Measured (Ryzen AI 9 365, 59 GB, 2027-01-01):
 | The Q4_K experts alone (`NHRefQ`: the export's experts in exact float32) | KL 0.044 / 0.033: the overlay's bf16 arithmetic adds little |
 | Each product against the host on the same units (`FLMDEC_CHECK=1`, random weights) | dense and shared below 1e-3; the experts' up 0.6 %, down 1.3-1.9 % (the kernel's bf16 partial sums; relu²'s inputs are all positive) |
 | Decode | 14.9-15.1 tokens/s (66 ms a step, 55.7 on the NPU); about 79 ms after 8192 positions, 94 after 16384 |
-| Prompt | 1024 tokens 2.3 s (448 tokens/s), 100 in 0.8, 8192 in 24.0, 16384 in 61.9; through the chat engine 284 in 1.6 s (19.8 as decode steps) |
-| Memory | the resident peak 22.0 GB (a cache of 32768, a prompt of 16384), of it 20.9 GB the pinned buffers |
+| Prompt | 1024 tokens 2.3 s (448 tokens/s), 100 in 0.8, 2048 in 3.3, 4096 in 6.9, 8192 in 16.3, 16384 in 40.5 (one pass at a time: 4096 10.1, 8192 22.7, 16384 61.9); through the chat engine 284 in 1.6 s (19.8 as decode steps). After 2048 tokens the passes' logits against decode steps': KL 0.0115, the same top token |
+| Memory | the resident peak 23.1 GB (a cache of 32768, a prompt of 16384), of it 21.6 GB the pinned buffers |
 
 A decode step by part (`FLMDEC_PROF=1`, ms): the mixtures 29.4, `ssm_in` 14.4, the head 7.0, `ssm_out` 6.2, attention's
 products 3.4, Mamba-2 on the host 3.0, the router 1.0. The NPU reads about 2.87 GB a token (`ssm_in` 0.71, the
 mixtures 1.36, the head 0.39) at 46-56 GB/s: bound by memory; fewer bytes (a 4-bit `ssm_in`) would be the next step,
 which cost quality on the HTP. What was tried: the host's silu in float64 (0.39 ms a Mamba layer) to the vector
 sigmoid (0.12); the prompt's convolution a channel at a time (strided) to a row at a time, its attention a key at a
-time to sgemm, the scan by heads (64 over 20 cores) to (head, 8 rows): 1024 tokens 2.9 to 2.3 s.
+time to sgemm, the scan by heads (64 over 20 cores) to (head, 8 rows): 1024 tokens 2.9 to 2.3 s. Long prompts: the
+softmax's scalar passes on the vector unit (8192 tokens: the attention 8.3 to 7.2 s); then two passes at once (4096
+10.1 to 7.1 s, 16384 61.9 to 41.4); three gained 0.2 s at 4096 for 0.66 GB more. At 16384 the host's attention is 37 s
+of the 40.5: about 13 TFLOP at 455 GFLOPS, near what the CPU's sgemm sustains. Not on the NPU: the prefill overlay's
+products write bf16 (too coarse for the scores), and a head's 128 values fill a quarter of its 512-value tiles.
 
 ## Tests (`internal/llm/nemotronh`)
 
@@ -317,8 +324,8 @@ time to sgemm, the scan by heads (64 over 20 cores) to (head, 8 rows): 1024 toke
 - The host's experts: an ungated layout (up only) and relu² in `experts.Host`, `internal/lowbit` and
   IRON's MoE kernels; `HostRouted`, `HostDerived` (the experts to MXFP4 and q2k/q3k a layer at a time).
 - The Neural Engine: the scan's state and its products in fp16, `relu2Div`, the chunk length.
-- AMD: the export made by the pipeline and in the sources (NAS, the hub) and pinned; the prompt's attention at long
-  contexts (the host's, 16384 tokens in 62 s); drafts (the overlay takes one row a task: a check costs a step a row).
+- AMD: the export made by the pipeline and in the sources (NAS, the hub) and pinned; drafts (the overlay takes one
+  row a task: a check costs a step a row).
 - Snapdragon: the package on the hub (its pin in models.yaml); MXFP4 experts; the quality of the
   HTP's decode (a token a step KL 0.070 against the CPU's Q8_0, top-1 flips the CPU does not make).
 

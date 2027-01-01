@@ -89,6 +89,9 @@ func nhLoad(ctx context.Context, dev *bonsaiai.Device, g *flmdec.NHGGUF, m *flmd
 		log.Fatal(err)
 	}
 	log.Printf("loaded in %.1f s", time.Since(t).Seconds())
+	if v, err := strconv.Atoi(os.Getenv("NH_PASSES")); err == nil {
+		flmdec.NHPromptPasses = v
+	}
 	if os.Getenv("NH_NOPREFILL") == "" {
 		pp, err := kr.Load(ctx, bonsaiai.ProgramSource{Xclbin: overlay.Qwen4Prefill})
 		if err != nil {
@@ -144,6 +147,11 @@ func nhForced(ctx context.Context, m *flmdec.NHModel, ids []int32, each func(p i
 				pprof.StartCPUProfile(fh)
 			}
 			lg, err = m.Prompt(ctx, ids[:P])
+			if f := os.Getenv("NH_DUMP"); f != "" && err == nil {
+				fh, _ := os.Create(f)
+				binary.Write(fh, binary.LittleEndian, lg)
+				fh.Close()
+			}
 			if os.Getenv("NH_PPROF") != "" {
 				pprof.StopCPUProfile()
 			}

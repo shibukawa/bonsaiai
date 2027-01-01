@@ -989,7 +989,7 @@ models:
       # weights are not downloaded): the dense matrices in the overlay's Q8 units (requantized with
       # bf16 scales), the routed experts in its Q4_K units fitted by bartowski's importance matrix,
       # the head in Q8; the host's tensors. Ryzen AI 9 365 (2027-01-01): 14.9-15.1 tokens/s, a prompt
-      # of 1024 tokens in 2.3 s; KL against the Q8_0 GGUF 0.051 (English) / 0.033 (Japanese) over 128
+      # of 1024 tokens in 2.3 s (two passes at once: 4096 in 6.9); KL against the Q8_0 GGUF 0.051 (English) / 0.033 (Japanese) over 128
       # tokens, 0.044 / 0.033 of it the Q4_K experts
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}, {flm: nemotronh}]
       script: flm_nemotronh_prepare.py
