@@ -5,8 +5,9 @@
 NVIDIA の Nemotron-H の専門家の混合のモデル (`nemotron_h`、NemotronHForCausalLM):
 Nemotron-Labs-Cascade-3-30B-A3B (Nemotron 3 Nano 30B-A3B から事後学習したもの)。開発中で、Qwen4-35B-A3B と
 同じ順に進める ([llm-qwen.ja.md](llm-qwen.ja.md)): Core AI のプログラム (CPU で float64 の参照と照合) と、
-ggml のグラフでの Snapdragon の経路 (`internal/llm/ggmldec`、Snapdragon X2 Plus で動かして測った) はできた。
-ホストの専門家、派生チェックポイント、AMD はまだ。ホストが専門家を回す仕組みは [moe.ja.md](moe.ja.md)。
+ggml のグラフでの Snapdragon の経路 (`internal/llm/ggmldec`、Snapdragon X2 Plus で動かして測った)、FastFlowLM の
+Qwen4 のオーバーレイでの AMD の NPU の経路 (`internal/llm/flmdec` の NH、Ryzen AI 9 365 で動かして測った) はできた。
+ホストの専門家と派生チェックポイントはまだ。ホストが専門家を回す仕組みは [moe.ja.md](moe.ja.md)。
 
 ## 状態
 
@@ -16,7 +17,8 @@ ggml のグラフでの Snapdragon の経路 (`internal/llm/ggmldec`、Snapdrago
 | 確かめたこと | CPU インタプリタ (milcpu) で float64 の参照と: ロジットの相対誤差 2.1e-7。3 トークンずつ、途中に詰め物のある 4 トークンずつ、1 トークンずつで 2.2e-7 (Windows x64) |
 | Snapdragon (ggml) | `ggmldec.OpenNemotronH` と `WriteNemotronHGGUF`: HTP0 (層 9-51) と CPU (層 0-8) で動く。測った値は「Snapdragon」。チャットのエンジンで動く (`internal/chat` の ggml のモデル、チャットの書式 `NemotronH`) |
 | カタログ | models.yaml の `Nemotron-Labs-Cascade-3-30B-A3B` (32 GB の機械、Snapdragon だけ)、レシピの `qualcomm.ggml` (専門家 Q4_0: 品質優先、キャッシュ 32768)。`ggml-hexagon` のパッケージ v1 (model.gguf と tokenizer.tok、18.91 GB) は `bonsaiai-dev models package` が書き (`WriteNemotronHCascade3GGUF`)、ソースに置いた。bonsaiaid 経由の `bonsaiai-chat` がそこから答える。ハブにはまだない (models.yaml の `hub` の固定) |
-| まだのもの | ホストの専門家 (ゲートなし、relu²。`experts` はゲート付きだけ)、派生チェックポイント、Neural Engine、AMD |
+| AMD (FastFlowLM のオーバーレイ) | `flmdec.NHModel`: デコードは Qwen4 のデコードのオーバーレイ、プロンプトはそのプリフィルのオーバーレイで、どちらもそのまま使う (「AMD」)。チャットのエンジンがそのエクスポートを動かす (`internal/chat` の `loadFLMNH`)。レシピの `amd` (`flm_nemotronh_prepare.py`、finish の `flm: nemotronh`) は版 1。パイプラインではまだ作っておらず、ソースにもない |
+| まだのもの | ホストの専門家 (ゲートなし、relu²。`experts` はゲート付きだけ)、派生チェックポイント、Neural Engine |
 | トークナイザー | `internal/tokenizer` の `tekken` の型 (Mistral のパターン): リリースの `tokenizer.json` で、正解 45 件とランダムな文字列 3045 件が HF tokenizers と一致 |
 | 走らせていないもの | リリースでの `bonsaiai-dev check` (PyTorch の参照がない。「参照」を参照) |
 
@@ -223,6 +225,53 @@ HTP0 でのデコードの 1 トークン (`GGML_HEXAGON_PROFILE`、専門家だ
 の積はプロンプトでは Q4_0 より遅い。既定は専門家だけのままにした。Q5_0 (1 重みあたり 5.5 ビット。HTP は 32 の
 ブロックで取る) はこれらの行列で IQ4_NL より良くならず (0.109 に対して 0.129)、遅い。`ssm_out` も含めると 0.155。
 
+## AMD (FastFlowLM のオーバーレイ: `internal/llm/flmdec/nh*.go`)
+
+AMD FastFlowLM に Nemotron-H はない。`flmdec` がすでに Qwen4 で動かしている FastFlowLM の Qwen4-35B-A3B の
+オーバーレイ ([amd-flm.ja.md](amd-flm.ja.md)) を、そのまま使って動かす。独自のカーネルはなく、作り直しもしない。
+
+- **デコード** (`decode.xclbin` の常駐の実行。ホストが BD のエントリのフェーズを置き、ハブがそれを積む)。密な行列は
+  Q8 のラウンド (16 チャネルの `OP_GEMV_Q8`。GGUF の Q8_0 を bf16 のスケールで量子化し直す): `ssm_in`、`ssm_out`、
+  注意の q | k | v と o、ヘッド。入力の特徴数は 256 の倍数に詰める (隠れ 2688 を 2816、専門家の 1856 を 2048、共有の
+  専門家の 3712 を 3840)。詰めた分の重みと入力は 0。混合は 2 つのフェーズ: ルーティングする専門家の up
+  (`OP_GEMV_Q4K`。選んだ 6 つの専門家の 32 行の単位の組を 10 チャネルに分け、1 チャネルの範囲は専門家 2 つまで:
+  ヘッダ 1 つと重みの BD 2 つ) と、その横で共有の専門家の up (残り 6 チャネルで Q8、`flmdec.Sub`)。ホストで relu² の
+  あと、それらの down (ルーティングのチャネルは 2 タスク。入力は専門家ごとのもの)。ホストはルーティング (シグモイドの
+  スコア、スコアとバイアスの和で上位 6、正規化して 2.5 倍)、Mamba-2 (畳み込み、float32 の走査は AVX2 の行、ゲート付き
+  のグループの正規化)、注意 (float32 のキーと値、キーを 20 の作業者に分ける)、正規化をする。Qwen4 のエンジンの
+  デバイス上のルーティングは使わない: その `OP_DOT` は行が 2304 まで、ハブは softmax の上位 8。
+- **プロンプト** (`prefill.xclbin`): 1 パス (最大 1024 行) の行に対して積をまとめて行い、デコードの重みの単位を
+  その場で読む。並びはそのために選んだ: 密なラウンドは 1 グループ 4 単位 (64 行。プリフィルの配列の列のグループ)、
+  専門家の up と down は 32 行の単位の組。512 の倍数を超える入力の特徴は、列のブロックを 1 つ余分に流す
+  (`DQWeights.ExtraCB`: グループの後の単位。そこでの x は 0。バッファには 4 単位の余白を持たせる)。共有の専門家の
+  6 チャネルは明示する (`DQWeights.Ch`)。混合は 2 回の実行 (共有の専門家の up と専門家の up、ホストで relu²、次に
+  それぞれの down)。ホストの Mamba-2 は行を (ヘッド、状態の 8 行) ずつ回し、注意は kv ヘッドごとのブロックの sgemm。
+- **エクスポート** (`WriteNHExport`、finish の `flm: nemotronh`): デバイスのイメージ (`nh-layerNN.bin`、
+  `nh-upNN.bin`、`nh-dnNN.bin`、`nh-lm.bin`)、`host.safetensors` (正規化、Mamba-2 の小さなテンソル、float32 の
+  ルーター、トークン表の Q8_0 の行)、リリースの config とトークナイザー: 21.05 GB。bartowski の Q8_0 の GGUF を
+  ハブから範囲ごとに読んで書く (`gguf.OpenAt`、`internal/httprange`。ディスクから読むのと同じバイト)。ルーティング
+  する専門家はその重要度行列で Q4_K に合わせる (`QuantizeQ4KUnitImp`、llama.cpp の重み: 重要度 × √(σ² + w²))。
+  ディスクからなら 226 秒。このレシピではパイプラインはリリースの重みをダウンロードしない。
+
+測った値 (Ryzen AI 9 365、59 GB、2027-01-01):
+
+| 項目 | 結果 |
+|---|---|
+| 答え (貪欲) | "The capital of Japan is Tokyo."、富士山を 3 文で、rune 単位で文字列を反転する Go の関数。チャットのエンジン (`TestNemotronHFLMChat`) で `get_weather` の呼び出しとその応答からの答え。保った状態から 284 トークンを読み直す |
+| ホストでの GGUF の Q8_0 に対して (`NHRef`、同じホストのコード。英語 / 日本語の文章 128 トークン) | KL 0.051 / 0.033、top-1 はどちらも 116/128。パープレキシティ 11.6 / 12.9 (参照は 11.0 / 12.5) |
+| Q4_K の専門家だけ (`NHRefQ`: エクスポートの専門家を正確な float32 で) | KL 0.044 / 0.033: オーバーレイの bf16 の演算が足す分は小さい |
+| 同じ単位でのホストとの積ごとの比較 (`FLMDEC_CHECK=1`、ランダムな重み) | 密と共有は 1e-3 未満。専門家の up は 0.6 %、down は 1.3-1.9 % (カーネルの bf16 の部分和。relu² の入力はすべて正) |
+| デコード | 14.9-15.1 トークン/秒 (1 ステップ 66 ms、うち NPU 55.7)。8192 位置の後で約 79 ms、16384 の後で 94 |
+| プロンプト | 1024 トークン 2.3 秒 (448 トークン/秒)、100 で 0.8、8192 で 24.0、16384 で 61.9。チャットのエンジンで 284 トークン 1.6 秒 (デコードのステップでは 19.8) |
+| メモリ | 常駐の最大 22.0 GB (キャッシュ 32768、プロンプト 16384)。そのうち固定したバッファが 20.9 GB |
+
+デコードの 1 ステップの内訳 (`FLMDEC_PROF=1`、ms): 混合 29.4、`ssm_in` 14.4、ヘッド 7.0、`ssm_out` 6.2、注意の積
+3.4、ホストの Mamba-2 3.0、ルーター 1.0。NPU は 1 トークンに約 2.87 GB (`ssm_in` 0.71、混合 1.36、ヘッド 0.39) を
+46-56 GB/s で読む: メモリで決まる。次はバイトを減らすこと (4 ビットの `ssm_in`) だが、HTP では品質を落とした。
+試したこと: ホストの silu を float64 からベクトルのシグモイドに (Mamba の層 1 つで 0.39 ms から 0.12)。プロンプトの
+畳み込みをチャネルごと (飛び飛び) から行ごとに、注意をキー 1 つずつから sgemm に、走査をヘッドごと (64 を 20 コアで)
+から (ヘッド、8 行) ごとに: 1024 トークンで 2.9 秒から 2.3 秒。
+
 ## テスト (`internal/llm/nemotronh`)
 
 - `TestAgainstFP64`、`TestPartsOneByOne`: 小さなモデル (`MEM*EM-E`: 4 のヘッド 8 個とグループ 2 つの Mamba2、注意 4 対 2、
@@ -240,7 +289,8 @@ HTP0 でのデコードの 1 トークン (`GGML_HEXAGON_PROFILE`、専門家だ
 - ホストの専門家: ゲートなしの並び (up だけ) と relu² を `experts.Host`、`internal/lowbit`、IRON の MoE のカーネルに。
   `HostRouted`、`HostDerived` (専門家を層ごとに MXFP4 と q2k/q3k に)。
 - Neural Engine: 走査の状態とその積の fp16、`relu2Div`、塊の長さ。
-- AMD (IRON): Gated DeltaNet のものから Mamba2 の演算子を。
+- AMD: パイプラインでエクスポートを作り、ソース (NAS、ハブ) に置いて固定する。長い文脈でのプロンプトの注意
+  (ホスト側。16384 トークンで 62 秒)。下書き (オーバーレイは 1 タスク 1 行なので、検査は 1 行ごとに 1 ステップかかる)。
 - Snapdragon: ハブへのパッケージの公開 (models.yaml でのその固定)、MXFP4 の専門家、HTP のデコードの品質 (CPU の
   Q8_0 に対して 1 トークンずつの KL 0.070。CPU では起きない top-1 の入れ替わり)。
 

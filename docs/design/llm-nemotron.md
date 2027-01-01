@@ -6,7 +6,8 @@ NVIDIA's Nemotron-H mixture of experts models (`nemotron_h`, NemotronHForCausalL
 Nemotron-Labs-Cascade-3-30B-A3B (post-trained from Nemotron 3 Nano 30B-A3B). In development, on the
 way Qwen4-35B-A3B took ([llm-qwen.md](llm-qwen.md)): the Core AI programs, checked on the CPU
 against a float64 reference, and the Snapdragon path on ggml's graphs (`internal/llm/ggmldec`), run
-and measured on a Snapdragon X2 Plus; the host's experts, the derived checkpoint and AMD are not done.
+and measured on a Snapdragon X2 Plus, and AMD's NPU on FastFlowLM's Qwen4 overlays (`internal/llm/flmdec`'s NH), run
+and measured on a Ryzen AI 9 365; the host's experts and the derived checkpoint are not done.
 How the host runs experts is in [moe.md](moe.md).
 
 ## State
@@ -17,7 +18,8 @@ How the host runs experts is in [moe.md](moe.md).
 | Checked | CPU interpreter (milcpu) against the float64 reference: logits 2.1e-7 relative, steps of 3, of 4 with padded steps in the middle and of 1 token 2.2e-7 (Windows x64) |
 | Snapdragon (ggml) | `ggmldec.OpenNemotronH` and `WriteNemotronHGGUF`: runs on HTP0 (layers 9-51) and the CPU (0-8), measured (see "Snapdragon"); the chat engine runs it (`internal/chat`'s ggml models, its chat format `NemotronH`) |
 | Catalog | models.yaml's `Nemotron-Labs-Cascade-3-30B-A3B` (machines of 32 GB, Snapdragon only), the recipe's `qualcomm.ggml` (experts Q4_0: quality first; a cache of 32768); its `ggml-hexagon` package v1 (model.gguf and tokenizer.tok, 18.91 GB) written by `bonsaiai-dev models package` (`WriteNemotronHCascade3GGUF`) and in the sources, `bonsaiai-chat` answering from it through bonsaiaid; not yet on the hub (models.yaml's `hub` pin) |
-| Not yet | the host's experts (not gated, relu²: `experts` takes gated ones only), the derived checkpoint, the Neural Engine, AMD |
+| AMD (FastFlowLM's overlays) | `flmdec.NHModel`: the decode on Qwen4's decode overlay, the prompts on its prefill overlay, both as they are (see "AMD"); the chat engine runs its export (`internal/chat`'s `loadFLMNH`); the recipe's `amd` (`flm_nemotronh_prepare.py`, finish `flm: nemotronh`), version 1, not yet made by the pipeline nor in the sources |
+| Not yet | the host's experts (not gated, relu²: `experts` takes gated ones only), the derived checkpoint, the Neural Engine |
 | Tokenizer | `internal/tokenizer`'s `tekken` style (Mistral's pattern): the release's `tokenizer.json`, 45 golden cases and 3045 random strings as HF tokenizers |
 | Not run | `bonsaiai-dev check` with the release (no PyTorch reference: see "Reference") |
 
@@ -248,6 +250,55 @@ placement, so the HTP's IQ4_NL products are slower than its Q4_0 ones in the pro
 the experts alone. Q5_0 (5.5 bits a weight, which the HTP takes in blocks of 32) is no better than
 IQ4_NL on those matrices (0.129 against 0.109) and slower; with `ssm_out` too, 0.155.
 
+## AMD (FastFlowLM's overlays: `internal/llm/flmdec/nh*.go`)
+
+AMD FastFlowLM has no Nemotron-H. The model runs on FastFlowLM's Qwen4-35B-A3B overlays as they are, the ones
+`flmdec` already drives for Qwen4 ([amd-flm.md](amd-flm.md)): no kernel of its own, no rebuild.
+
+- **Decode** (`decode.xclbin`, its resident run: the host posts phases of BD entries the hub pushes). The dense
+  matrices are Q8 rounds (`OP_GEMV_Q8` on the 16 channels, requantized from the GGUF's Q8_0 with bf16 scales):
+  `ssm_in`, `ssm_out`, attention's q | k | v and o, the head. The in-features are padded to whole blocks of 256 (the
+  hidden 2688 to 2816, an expert's 1856 to 2048, the shared expert's 3712 to 3840), the padding's weights and inputs
+  zero. A mixture is two phases: the routed experts' up projections (`OP_GEMV_Q4K`, the 6 chosen experts' pairs of
+  32-row units spread over 10 channels, a channel's range at most two experts: a header and two weight BDs) beside
+  the shared expert's up (Q8 on the other 6 channels, `flmdec.Sub`); then, relu² on the host, their down
+  projections (two tasks a routed channel, each expert's input its own). The host routes (sigmoid scores, the top 6
+  by the scores plus the bias, normed times 2.5), runs Mamba-2 (the convolution, the scan in float32 with an AVX2
+  row, the gated group norm), the attention (float32 keys and values, the keys split over 20 workers) and the norms.
+  Not the Qwen4 engine's on-device routing: its `OP_DOT` takes rows of at most 2304 and its hub softmax top 8.
+- **Prompts** (`prefill.xclbin`): every product over a pass's rows (up to 1024) at once, reading the decode's
+  weight units in place. The layout is chosen for it: the dense rounds at 4 units a group (64 rows, the prefill
+  array column's group), the experts' up and down as pairs of 32-row units. In-features past a multiple of 512 are
+  streamed one column block more (`DQWeights.ExtraCB`: the units after the group, x zero there; the buffers keep
+  4 units of slack), the shared expert's 6 channels named (`DQWeights.Ch`). A mixture is two runs (the shared
+  expert's up with the experts' up, relu² on the host, then the downs). The host's Mamba-2 runs the rows a (head, 8
+  state rows) at a time, the attention as blocked sgemm products per kv head.
+- **Export** (`WriteNHExport`, the finish step `flm: nemotronh`): the device images (`nh-layerNN.bin`,
+  `nh-upNN.bin`, `nh-dnNN.bin`, `nh-lm.bin`), `host.safetensors` (the norms, Mamba-2's small tensors, the routers
+  in float32, the token table's Q8_0 rows), the release's config and tokenizer: 21.05 GB. Written from bartowski's
+  Q8_0 GGUF, read by ranges from the hub (`gguf.OpenAt`, `internal/httprange`; the same bytes as from the disk), the
+  routed experts fitted in Q4_K by its importance matrix (`QuantizeQ4KUnitImp`, llama.cpp's weights: importance
+  times √(σ² + w²)); 226 s from the disk. The pipeline does not download the release's weights for it.
+
+Measured (Ryzen AI 9 365, 59 GB, 2027-01-01):
+
+| What | Result |
+|---|---|
+| Answers (greedy) | "The capital of Japan is Tokyo."; 富士山 in three sentences; a Go function reversing a string by runes; through the chat engine (`TestNemotronHFLMChat`) a `get_weather` call and the answer from its response, 284 tokens read again from the kept state |
+| Against the GGUF's Q8_0 on the host (`NHRef`, the same host code; 128 tokens of English / Japanese prose) | KL 0.051 / 0.033, top-1 116/128 each; perplexity 11.6 / 12.9 against 11.0 / 12.5 |
+| The Q4_K experts alone (`NHRefQ`: the export's experts in exact float32) | KL 0.044 / 0.033: the overlay's bf16 arithmetic adds little |
+| Each product against the host on the same units (`FLMDEC_CHECK=1`, random weights) | dense and shared below 1e-3; the experts' up 0.6 %, down 1.3-1.9 % (the kernel's bf16 partial sums; relu²'s inputs are all positive) |
+| Decode | 14.9-15.1 tokens/s (66 ms a step, 55.7 on the NPU); about 79 ms after 8192 positions, 94 after 16384 |
+| Prompt | 1024 tokens 2.3 s (448 tokens/s), 100 in 0.8, 8192 in 24.0, 16384 in 61.9; through the chat engine 284 in 1.6 s (19.8 as decode steps) |
+| Memory | the resident peak 22.0 GB (a cache of 32768, a prompt of 16384), of it 20.9 GB the pinned buffers |
+
+A decode step by part (`FLMDEC_PROF=1`, ms): the mixtures 29.4, `ssm_in` 14.4, the head 7.0, `ssm_out` 6.2, attention's
+products 3.4, Mamba-2 on the host 3.0, the router 1.0. The NPU reads about 2.87 GB a token (`ssm_in` 0.71, the
+mixtures 1.36, the head 0.39) at 46-56 GB/s: bound by memory; fewer bytes (a 4-bit `ssm_in`) would be the next step,
+which cost quality on the HTP. What was tried: the host's silu in float64 (0.39 ms a Mamba layer) to the vector
+sigmoid (0.12); the prompt's convolution a channel at a time (strided) to a row at a time, its attention a key at a
+time to sgemm, the scan by heads (64 over 20 cores) to (head, 8 rows): 1024 tokens 2.9 to 2.3 s.
+
 ## Tests (`internal/llm/nemotronh`)
 
 - `TestAgainstFP64`, `TestPartsOneByOne`: a small model (`MEM*EM-E`: 8 Mamba2 heads of 4 over 2
@@ -266,7 +317,8 @@ IQ4_NL on those matrices (0.129 against 0.109) and slower; with `ssm_out` too, 0
 - The host's experts: an ungated layout (up only) and relu² in `experts.Host`, `internal/lowbit` and
   IRON's MoE kernels; `HostRouted`, `HostDerived` (the experts to MXFP4 and q2k/q3k a layer at a time).
 - The Neural Engine: the scan's state and its products in fp16, `relu2Div`, the chunk length.
-- AMD (IRON): a Mamba2 operator from the Gated DeltaNet's.
+- AMD: the export made by the pipeline and in the sources (NAS, the hub) and pinned; the prompt's attention at long
+  contexts (the host's, 16384 tokens in 62 s); drafts (the overlay takes one row a task: a check costs a step a row).
 - Snapdragon: the package on the hub (its pin in models.yaml); MXFP4 experts; the quality of the
   HTP's decode (a token a step KL 0.070 against the CPU's Q8_0, top-1 flips the CPU does not make).
 
