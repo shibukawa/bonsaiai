@@ -213,21 +213,6 @@ func OpenNH(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir s
 // VocabSize is the head's rows.
 func (m *NHModel) VocabSize() int { return m.L.C.VocabSize }
 
-// PromptRows is a prompt call's tokens at most.
-func (m *NHModel) PromptRows() int { return 256 }
-
-// Prompt runs tokens at the next positions: the last one's logits.
-func (m *NHModel) Prompt(ctx context.Context, tokens []int32) ([]float32, error) {
-	var lg []float32
-	var err error
-	for _, t := range tokens {
-		if lg, err = m.Step(ctx, t); err != nil {
-			return nil, err
-		}
-	}
-	return lg, nil
-}
-
 // RowBytes is a position's keys and values (every attention layer's, bf16).
 func (m *NHModel) RowBytes() int {
 	c := m.L.C

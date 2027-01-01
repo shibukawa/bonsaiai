@@ -2,7 +2,6 @@ package flmdec
 
 import (
 	"math"
-	"sort"
 	"sync"
 
 	"github.com/shibukawa/bonsaiai/internal/f32"
@@ -177,6 +176,7 @@ func (a *nhAttn) step(qkv []float32, pos int) []float32 {
 // their scores normed to sum 1 times the scale.
 type nhRouter struct {
 	W, bias []float32 // [experts][D], [experts]
+	Wt      []float32 // W transposed ([D][experts]: a prompt's rows' product)
 	k       int
 	scale   float32
 }
@@ -184,16 +184,36 @@ type nhRouter struct {
 func (r *nhRouter) route(xn []float32) (ids []int, w []float32) {
 	E := len(r.bias)
 	D := len(r.W) / E
-	s := make([]float32, E)
+	lg := make([]float32, E)
 	for e := 0; e < E; e++ {
-		s[e] = sigmoid(Dot(r.W[e*D:(e+1)*D], xn[:D]))
+		lg[e] = Dot(r.W[e*D:(e+1)*D], xn[:D])
 	}
-	order := make([]int, E)
-	for e := range order {
-		order[e] = e
+	return r.pick(lg)
+}
+
+// pick is the router's choice from the logits.
+func (r *nhRouter) pick(lg []float32) (ids []int, w []float32) {
+	E := len(r.bias)
+	s := make([]float32, E)
+	for e := range s {
+		s[e] = sigmoid(lg[e])
 	}
-	sort.SliceStable(order, func(a, b int) bool { return s[order[a]]+r.bias[order[a]] > s[order[b]]+r.bias[order[b]] })
-	ids = order[:r.k]
+	// the top k by score plus bias, ties to the lower index (a stable sort's order)
+	ids = make([]int, r.k)
+	var used [4]uint64
+	for j := range ids {
+		best := -1
+		var bv float32
+		for e := 0; e < E; e++ {
+			if used[e>>6]>>(e&63)&1 == 0 {
+				if v := s[e] + r.bias[e]; best < 0 || v > bv {
+					best, bv = e, v
+				}
+			}
+		}
+		ids[j] = best
+		used[best>>6] |= 1 << (best & 63)
+	}
 	w = make([]float32, r.k)
 	var sum float32
 	for j, e := range ids {
@@ -207,11 +227,9 @@ func (r *nhRouter) route(xn []float32) (ids []int, w []float32) {
 }
 
 func relu2(dst, x []float32) {
+	dst = dst[:len(x)]
 	for j, v := range x {
-		if v > 0 {
-			dst[j] = v * v
-		} else {
-			dst[j] = 0
-		}
+		v = max(v, 0)
+		dst[j] = v * v
 	}
 }

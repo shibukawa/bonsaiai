@@ -30,6 +30,7 @@ type NHModel struct {
 	Context int
 	pos     int
 	x, xn   []float32
+	pp      *nhPrompt // the prompt's passes (UsePrompt)
 }
 
 type nhLayer struct {
@@ -236,6 +237,9 @@ func (m *NHModel) Close() error {
 	}
 	if m.lm != nil {
 		m.lm.Close()
+	}
+	if m.pp != nil {
+		m.pp.pre.Close()
 	}
 	return nil
 }

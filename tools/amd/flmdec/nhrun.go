@@ -15,7 +15,9 @@ import (
 	"log"
 	"math"
 	"os"
+	"runtime/pprof"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,6 +89,19 @@ func nhLoad(ctx context.Context, dev *bonsaiai.Device, g *flmdec.NHGGUF, m *flmd
 		log.Fatal(err)
 	}
 	log.Printf("loaded in %.1f s", time.Since(t).Seconds())
+	if os.Getenv("NH_NOPREFILL") == "" {
+		pp, err := kr.Load(ctx, bonsaiai.ProgramSource{Xclbin: overlay.Qwen4Prefill})
+		if err != nil {
+			log.Fatal(err)
+		}
+		pk, err := pp.Kernel(pp.Kernels()[0])
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := m.UsePrompt(dev, pk, 0); err != nil {
+			log.Fatal(err)
+		}
+	}
 }
 
 func logSoftmax(lg []float32) []float64 {
@@ -109,19 +124,51 @@ func logSoftmax(lg []float32) []float64 {
 // nhForced steps through ids: each position's logits to each (and their NLL of the next token).
 func nhForced(ctx context.Context, m *flmdec.NHModel, ids []int32, each func(p int, lg []float32)) float64 {
 	var nll float64
+	counted := 0
 	t0 := time.Now()
+	P := 0
+	if v, err := strconv.Atoi(os.Getenv("NH_PROMPT")); err == nil && v > 1 && m.Ref == nil {
+		P = min(v, len(ids)-1)
+	}
 	for p := 0; p < len(ids)-1; p++ {
-		lg, err := m.Step(ctx, ids[p])
+		var lg []float32
+		var err error
+		if P > 0 && p < P-1 {
+			each(p, nil)
+			continue
+		}
+		if P > 0 && p == P-1 {
+			tp := time.Now()
+			if f := os.Getenv("NH_PPROF"); f != "" {
+				fh, _ := os.Create(f)
+				pprof.StartCPUProfile(fh)
+			}
+			lg, err = m.Prompt(ctx, ids[:P])
+			if os.Getenv("NH_PPROF") != "" {
+				pprof.StopCPUProfile()
+			}
+			d := time.Since(tp)
+			log.Printf("prompt of %d tokens in %.3f s (%.0f tokens/s)", P, d.Seconds(), float64(P)/d.Seconds())
+			for k, v := range m.Prof.Parts {
+				if strings.HasPrefix(k, "prompt") || strings.HasPrefix(k, "npu prompt") {
+					log.Printf("  %-28s %.3f s", k, v.Seconds())
+				}
+			}
+			t0 = time.Now()
+		} else {
+			lg, err = m.Step(ctx, ids[p])
+		}
 		if err != nil {
 			log.Fatalf("step %d: %v", p, err)
 		}
 		nll -= logSoftmax(lg)[ids[p+1]]
+		counted++
 		each(p, lg)
 		if p%16 == 15 {
 			log.Printf("%d tokens, %.1f ms a token", p+1, float64(time.Since(t0).Milliseconds())/float64(p+1))
 		}
 	}
-	return math.Exp(nll / float64(len(ids)-1))
+	return math.Exp(nll / float64(counted))
 }
 
 func nhRefRun(ggPath, dir, text string, n int, out string) {
@@ -177,6 +224,9 @@ func nhRun(ctx context.Context, dev *bonsaiai.Device, ggPath, dir, text string, 
 		}
 		if err := binary.Read(refF, binary.LittleEndian, rl); err != nil {
 			log.Fatal(err)
+		}
+		if lg == nil {
+			return
 		}
 		a, b := logSoftmax(rl), logSoftmax(lg)
 		var kl float64

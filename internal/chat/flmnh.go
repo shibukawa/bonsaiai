@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/bonsaiai"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"github.com/shibukawa/bonsaiai/internal/llm/flmdec/overlay"
@@ -55,6 +56,20 @@ func loadFLMNH(ctx context.Context, c Config, ex flmdec.F35Export) (*Engine, err
 	m, err := flmdec.OpenNH(ctx, dev, k, c.IRON, nil)
 	if err != nil {
 		return fail(err)
+	}
+	// prompts in passes on the prefill overlay (BONSAIAI_DEV=flm.prompt=0: as decode steps)
+	if !devenv.IsOff("flm.prompt") {
+		pp, err := kr.Load(ctx, bonsaiai.ProgramSource{Xclbin: overlay.Qwen4Prefill})
+		if err == nil {
+			var pk *bonsaiai.Kernel
+			if pk, err = pp.Kernel(pp.Kernels()[0]); err == nil {
+				err = m.UsePrompt(dev, pk, 0)
+			}
+		}
+		if err != nil {
+			m.Close()
+			return fail(err)
+		}
 	}
 	e := &Engine{Stops: map[int32]bool{}, emb: map[int32][]float32{}, nextID: -1, log: c.Log, dev: dev,
 		idle: c.Idle, devName: llm.DeviceName(dev), flm: &flmModel{m: m}}
