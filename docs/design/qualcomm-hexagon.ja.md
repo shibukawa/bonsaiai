@@ -44,7 +44,7 @@ BonsaiAI のエンジン (Go)
 - ホスト DLL (windows/arm64) を CI でビルドし、GenieX のリリースの llama.cpp の SHA に固定する。
 - **ネイティブのファイルの同梱 (2026-12-13 に決定):** リリースのバイナリはイメージの後ろに zip を付ける (PE の overlay か ELF の末尾で、メモリにはマップされない)。中身はホストの DLL、DSP のファイル 6 つ (無変更)、bao の翻訳の代わりに QnnHtp.dll も入れるかもしれない。GitHub Actions が Authenticode 署名の前に付ける。署名がその後ろに付くので、読む側は PE の証明書テーブルから zip の終わりを知る。初めて使うときに SHA-256 ごとに `%LOCALAPPDATA%\bonsaiai\native\<sha256>\` へ取り出し (一時ファイルから rename)、DLL は purego で読み、そのフォルダーを `ADSP_LIBRARY_PATH` にする。
 - **出荷 (2026-12-16):** リリースのワークフローは、windows/arm64 のアーカイブの bonsaiaid.exe (モデルを動かすバイナリ) だけに zip を付ける (8 MB。`go run ./tools/ggml/bundle -append`)。
-  - 中身は GenieX v0.13.0 のビルド済みのホスト DLL で、CI ではビルドしない: ggml-base、ggml、それに ggml.dll がリンクする ggml-cpu、ggml-hexagon、ggml-opencl。DSP 側 (`libggml-htp-v73`〜`v85.so` と署名済みの `libggml-htp.cat`。無変更) と、GenieX (BSD-3-Clause) と llama.cpp (MIT) のライセンスも入れる。ライセンスは `internal/ggml` にも置き、アーカイブの `licenses/` に入る。
+  - 中身は GenieX v0.14.0 のビルド済みのホスト DLL で、CI ではビルドしない: ggml-base、ggml、それに ggml.dll がリンクする ggml-cpu、ggml-hexagon、ggml-opencl。DSP 側 (`libggml-htp-v73`〜`v85.so` と署名済みの `libggml-htp.cat`。無変更) と、GenieX (BSD-3-Clause) と llama.cpp (MIT) のライセンスも入れる。ライセンスは `internal/ggml` にも置き、アーカイブの `licenses/` に入る。
   - SDK の zip はツールの中で SHA-256 に固定する。
   - zip はコメントで見分ける。オフセットはファイルの中の位置なので、`archive/zip` がバイナリのまま読める。
   - `ggml.Load("")` は `BONSAIAI_GGML_LIB` を使い、なければ自分の実行ファイルの後ろの zip、それもなければ隣の bonsaiaid の後ろの zip を使う。取り出し先はキャッシュのルート (`BONSAIAI_CACHE` がなければ `%LOCALAPPDATA%onsaiai`) の `native/<key>` で、key は各エントリーの名前、サイズ、CRC-32 の SHA-256。一時フォルダーに取り出してから rename し、2 つめのプロセスはそのフォルダーを使い回す。
@@ -734,3 +734,28 @@ GenieX の署名つきバンドル (b13041) と `GGML_HEXAGON_PROFILE` で測っ
   | FrogNano-4B | 34.8 | 425.5 / 46.9 / 36.4 / 35.1 | 411.1 / 38.6 / 33.8 / 31.0 | 400.4 / 32.8 / 29.7 / 27.5 |
 
   GenieX のバンドルに修正が入ったら、それを固定し、2 行がほぼ 1 ステップになっていることを確かめ (`TestLFM3RowCost`)、タグ付きのファイルをタグなしで残して対のファイルと `tools/ggml/hexpatch` を消す (`grep -rn llamacpp35500`)。
+
+### GenieX v0.14.0 = llama.cpp 223a76a1f (2027-01-02、Snapdragon X2 Plus、v81)
+
+実行時のライブラリ (`tools/ggml/bundle`) を v0.13.0 から v0.14.0 に上げた。パッケージを作る道具 (`internal/llamacpp`、レシピの `qualcomm.ggml`) は b13041 のままなので、`GGMLFingerprint` もパッケージも変わらない。
+
+- **バインディング:** 56354d9 から 223a76a のヘッダーの差は足されたものだけ (`ggml_gallocr_new_child`、`ggml_backend_sched_new_child` とその `can_reuse`、`PTQ1_0` 型、`set_compute_type`)。`struct ggml_tensor` の先頭と、`internal/ggml` が結ぶ関数のシグネチャは同じ。バンドルのファイルも同じで (`libggml-htp.inf` が増えたが要らない)、Microsoft の署名のまま、libomp を読み込む DLL もない。
+- **確認:** `go test ./internal/ggml ./internal/llm/ggmldec` が通る (HTP0 の小さなテストも)。カタログの ggml のパッケージすべてに、v0.13.0 と v0.14.0 でデーモン越しに同じ要求を送った: 通るものと落ちるものは同じ。チャットの答えは同等で、翻訳は同一。書き起こしは同一。d1 の yes の確率 0.9775 / 0.9772 (2B)、0.9011 / 0.9003 (Omni)。深度は PSNR 48〜57 dB、SAM のマスクは 40〜46 dB。FLUX.2 は 25.2 dB、Ming は 28.8 dB (見た目は同じ絵)。MOSS の波形の相関は 0.9934。TTS の音声は 52 / 60 フレームと長さが違うが、Whisper の書き起こしはどちらも同じ。走らせていないもの: Anima (NSFW のポリシー) と FLUX.3 klein (ライセンスに未同意)。PLaMo 3 Translate 0.8B はどちらの版でも状態が壊れる (位置 25 でロジットが数でなくなる): 前からの不具合で、この変更のものではない。
+- **デコード** (tok/s、要求 1 つずつ、チャットと同じく下書きあり):
+
+  | モデル | v0.13.0 | v0.14.0 |
+  |---|---|---|
+  | LFM3-1.7B | 57.3 | 69.3 |
+  | LFM3-VL-2B | 60.7 | 77.8 |
+  | LFM3-Audio-2B | 71.8 | 84.1 |
+  | LFM3-Omni-2B | 55.4 | 66.0 |
+  | FrogNano-4B | 34.7 | 41.0 |
+  | Gemma 4 E2B | 33.0 | 41.6 |
+  | Gemma 4 E4B | 28.6 | 37.8 |
+  | PLaMo 3 Translate 2B | 35.3 | 42.4 |
+  | PLaMo 3 Translate 8B | 12.4 | 16.1 |
+  | gpt-oss-20b | 27.3 | 31.6 |
+  | Qwen4-35B-A3B | 16.8 | 18.0 |
+
+  ほかはほぼ同じ: Whisper は実時間の 10.9 → 11.4 倍、Cohere Transcribe は 13.1 → 14.1 倍と 25.2 → 29.2 倍、MOSS は 1 ステップ 1.7 → 1.6 秒、FLUX.2 は 1 ステップ 3.3 → 3.6 秒。
+- **少ない行の呼び出し** (`TestLFM3RowCost` など。1 行は ms、2 行と 4 行はその倍数): LFM3 16.1 / 1.33 / 1.72 → 13.0 / 1.37 / 1.95、Gemma 4 E4B 31.6 / 1.44 / 1.94 → 26.0 / 1.47 / 2.31、Qwen4 55 / 1.42 / 1.89 → 48 / 1.63 / 2.07。1 ステップは速くなったが、2〜4 行の呼び出しにかかる時間は前とほぼ同じなので、v0.14.0 には #35500 の修正は入っていない: `llamacpp35500` タグと下書きの既定値はそのまま。

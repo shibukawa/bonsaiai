@@ -44,7 +44,7 @@ model: GGUF, one package for all NPU generations (BonsaiAI's own conversions, on
 - Build the host DLLs (windows/arm64) in CI, pinned to the GenieX release's llama.cpp SHA.
 - **Shipping the native files (decided 2026-12-13):** release binaries carry a zip appended after the image (the PE overlay or the ELF tail, never mapped into memory). It holds the host DLLs, the 6 DSP files unchanged, and possibly QnnHtp.dll in place of the bao translation. GitHub Actions appends it before Authenticode signing; the reader finds the zip's end from the PE certificate table, since the signature comes after it. At first use the files are extracted by SHA-256 to `%LOCALAPPDATA%\bonsaiai\native\<sha256>\` (temporary file, then rename), the DLLs are loaded with purego, and the folder becomes `ADSP_LIBRARY_PATH`.
 - **Shipped (2026-12-16):** the release workflow appends the zip to bonsaiaid.exe of the windows/arm64 archive only, the binary that runs the models (8 MB: `go run ./tools/ggml/bundle -append`).
-  - It holds GenieX v0.13.0's prebuilt host DLLs, not ones CI builds: ggml-base, ggml, and the ggml-cpu, ggml-hexagon and ggml-opencl that ggml.dll links. It also holds the DSP side (`libggml-htp-v73`…`v85.so` and the signed `libggml-htp.cat`, unchanged), and GenieX's (BSD-3-Clause) and llama.cpp's (MIT) licenses, which are also in `internal/ggml` for the archive's `licenses/`.
+  - It holds GenieX v0.14.0's prebuilt host DLLs, not ones CI builds: ggml-base, ggml, and the ggml-cpu, ggml-hexagon and ggml-opencl that ggml.dll links. It also holds the DSP side (`libggml-htp-v73`…`v85.so` and the signed `libggml-htp.cat`, unchanged), and GenieX's (BSD-3-Clause) and llama.cpp's (MIT) licenses, which are also in `internal/ggml` for the archive's `licenses/`.
   - The SDK zip is pinned by SHA-256 in the tool.
   - The zip's comment marks it. Its offsets are the file's, so `archive/zip` reads it from the binary as it is.
   - `ggml.Load("")` takes `BONSAIAI_GGML_LIB`, else the zip after its own executable, else after the bonsaiaid beside it. The folder is `native/<key>` under the cache root (`%LOCALAPPDATA%onsaiai` unless `BONSAIAI_CACHE`), the key being SHA-256 over the entries' names, sizes and CRC-32s. Files are extracted into a temporary folder that is then renamed, and a second process reuses the folder.
@@ -549,3 +549,28 @@ Measured with GenieX's signed bundle (b13041) and `GGML_HEXAGON_PROFILE` (`inter
   | FrogNano-4B | 34.8 | 425.5 / 46.9 / 36.4 / 35.1 | 411.1 / 38.6 / 33.8 / 31.0 | 400.4 / 32.8 / 29.7 / 27.5 |
 
   When a GenieX bundle has the fix: pin it, check that 2 rows cost about a step (`TestLFM3RowCost`), keep the tagged files without the tag and delete their pairs and `tools/ggml/hexpatch` (`grep -rn llamacpp35500`).
+
+### GenieX v0.14.0 = llama.cpp 223a76a1f (2027-01-02, Snapdragon X2 Plus, v81)
+
+The runtime libraries (`tools/ggml/bundle`) moved from v0.13.0 to v0.14.0. The package tools (`internal/llamacpp`, the recipes' `qualcomm.ggml`) stay at b13041, so `GGMLFingerprint` and the packages did not change.
+
+- **Bindings:** the headers from 56354d9 to 223a76a only add things (`ggml_gallocr_new_child`, `ggml_backend_sched_new_child` and their `can_reuse`, the `PTQ1_0` type, `set_compute_type`). `struct ggml_tensor`'s start and the signatures `internal/ggml` binds are the same. The bundle still has the same files (plus `libggml-htp.inf`, not needed), still signed by Microsoft, and no DLL imports libomp.
+- **Checks:** `go test ./internal/ggml ./internal/llm/ggmldec` passes (the tiny tests on HTP0 too). Every ggml package of the catalog ran the same requests on v0.13.0 and v0.14.0 through a daemon: the same passes and failures. Chat answers are equivalent and translations identical; transcriptions identical; d1's probability of yes 0.9775 / 0.9772 (2B), 0.9011 / 0.9003 (Omni); depth 48–57 dB PSNR, SAM masks 40–46 dB; FLUX.2 25.2 dB and Ming 28.8 dB (the same picture to the eye); MOSS's waveform correlates 0.9934; the TTS audio is 52 / 60 frames long, and Whisper transcribes both the same. Not run: Anima (the NSFW policy) and FLUX.3 klein (its license not accepted). PLaMo 3 Translate 0.8B loses its state (logits not numbers at position 25) on both versions: an older bug, not this change's.
+- **Decode** (tok/s, one request each, with drafts as the chat uses them):
+
+  | Model | v0.13.0 | v0.14.0 |
+  |---|---|---|
+  | LFM3-1.7B | 57.3 | 69.3 |
+  | LFM3-VL-2B | 60.7 | 77.8 |
+  | LFM3-Audio-2B | 71.8 | 84.1 |
+  | LFM3-Omni-2B | 55.4 | 66.0 |
+  | FrogNano-4B | 34.7 | 41.0 |
+  | Gemma 4 E2B | 33.0 | 41.6 |
+  | Gemma 4 E4B | 28.6 | 37.8 |
+  | PLaMo 3 Translate 2B | 35.3 | 42.4 |
+  | PLaMo 3 Translate 8B | 12.4 | 16.1 |
+  | gpt-oss-20b | 27.3 | 31.6 |
+  | Qwen4-35B-A3B | 16.8 | 18.0 |
+
+  The others are about the same: Whisper 10.9 → 11.4× real time, Cohere Transcribe 13.1 → 14.1× and 25.2 → 29.2×, MOSS 1.7 → 1.6 s a step, FLUX.2 3.3 → 3.6 s a step.
+- **Calls of a few rows** (`TestLFM3RowCost` and the like; 1 row in ms, then 2 and 4 rows as multiples of it): LFM3 16.1 / 1.33 / 1.72 → 13.0 / 1.37 / 1.95, Gemma 4 E4B 31.6 / 1.44 / 1.94 → 26.0 / 1.47 / 2.31, Qwen4 55 / 1.42 / 1.89 → 48 / 1.63 / 2.07. A step got faster and calls of 2 to 4 rows cost about the same time as before, so v0.14.0 does not have #35500's fix: the `llamacpp35500` tag and the drafts' defaults stay.

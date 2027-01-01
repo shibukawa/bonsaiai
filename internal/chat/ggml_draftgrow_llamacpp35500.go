@@ -11,8 +11,10 @@ package chat
 // so on GenieX v0.13.0's bundle (llama.cpp 56354d9) a check of 2 / 3 / 4 rows costs 1.31 / 1.54 /
 // 1.69 steps on LFM3 (v81), and the checks start at 8 rows (ggml_draftgrow.go). #35500 (lyy26299,
 // 2026-12-22) reports it with the fix of keeping n_prefetch tiles in flight; we added our v81
-// numbers there and left the PR to its author (no duplicate PRs). With the same fix
-// (tools/ggml/hexpatch, a test-signed library) 2 / 3 / 4 rows cost 1.03 / 1.12 / 1.21 steps, and
+// numbers there and left the PR to its author (no duplicate PRs). GenieX v0.14.0 (llama.cpp
+// 223a76a1f) still lacks it: its step is faster, but 2 / 4 rows cost 1.37 / 1.95 of it on LFM3.
+// With the same fix (tools/ggml/hexpatch, a test-signed library) 2 / 3 / 4 rows cost
+// 1.03 / 1.12 / 1.21 steps, and
 // replays of 400 tokens priced at its rows' costs (tokens/s, checks to 32 rows after one that kept
 // all its drafts):
 //
