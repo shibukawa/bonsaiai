@@ -10,12 +10,26 @@ import (
 // in-features of a row on 16 levels, w = q (S sc) + M mn, with S and M (bf16, M <= 0) a row's and
 // sc, mn (u8) a group's. A group's levels span [min(lo, 0), hi]: the offset M mn is never above 0
 // (Q4_K's minimum). The codes are rounded against the scale and offset the kernel will use.
-func QuantizeQ4KUnit(dst []byte, w []float32, stride int) {
+func QuantizeQ4KUnit(dst []byte, w []float32, stride int) { QuantizeQ4KUnitImp(dst, w, stride, nil) }
+
+// QuantizeQ4KUnitImp is QuantizeQ4KUnit with each in-feature's importance imp (256 values: an
+// importance matrix's mean square input there; nil: none): a group's fit weighs a weight's error by
+// imp sqrt(sigma² + w²) (llama.cpp's quantize_row_q4_K with quant weights; sigma² twice the row's
+// mean square).
+func QuantizeQ4KUnitImp(dst []byte, w []float32, stride int, imp []float32) {
 	clear(dst[:Unit])
+	var wt [32]float32
 	for row := 0; row < 32; row++ {
 		H, r, par := row/16, (row%16)/2, row%2
 		hp := 2*H + par
 		src := w[row*stride : row*stride+256]
+		var sigma2 float32
+		if imp != nil {
+			for _, v := range src {
+				sigma2 += v * v
+			}
+			sigma2 = 2 * sigma2 / 256
+		}
 		var step, off [8]float32
 		var maxStep, maxOff float32
 		for g := 0; g < 8; g++ {
@@ -25,7 +39,14 @@ func QuantizeQ4KUnit(dst []byte, w []float32, stride int) {
 				hi = max(hi, v)
 			}
 			hi = max(hi, lo)
-			step[g], off[g] = fitGroup(src[32*g:32*g+32], lo, hi)
+			var wg []float32
+			if imp != nil {
+				for k, v := range src[32*g : 32*g+32] {
+					wt[k] = imp[32*g+k] * float32(math.Sqrt(float64(sigma2+v*v)))
+				}
+				wg = wt[:]
+			}
+			step[g], off[g] = fitGroupW(src[32*g:32*g+32], wg, lo, hi)
 			maxStep, maxOff = max(maxStep, step[g]), max(maxOff, off[g])
 		}
 		S := roundBF16(maxStep / 255)
@@ -67,7 +88,10 @@ func roundBF16(f float32) float32 { return math.Float32frombits(uint32(bf16(f)) 
 // fitGroup is a group's step and offset (w = q step - off, q on 0..15, off >= 0): of a few
 // candidates around the min-max fit (the step shrunk, the offset moved by part of a step), the one
 // of the least squared error.
-func fitGroup(v []float32, lo, hi float32) (step, off float32) {
+func fitGroup(v []float32, lo, hi float32) (step, off float32) { return fitGroupW(v, nil, lo, hi) }
+
+// fitGroupW is fitGroup with each weight's error weighed by wt (nil: alike).
+func fitGroupW(v, wt []float32, lo, hi float32) (step, off float32) {
 	step, off = (hi-lo)/15, -lo
 	if step == 0 {
 		return
@@ -79,10 +103,14 @@ func fitGroup(v []float32, lo, hi float32) (step, off float32) {
 			s := step * f
 			o := max(0, off-sh*s)
 			var e float32
-			for _, x := range v {
+			for k, x := range v {
 				q := max(0, min(15, float32(math.Round(float64((x+o)/s)))))
 				d := q*s - o - x
-				e += d * d
+				if wt != nil {
+					e += wt[k] * d * d
+				} else {
+					e += d * d
+				}
 			}
 			if e < best {
 				best, bs, bo = e, s, o

@@ -101,9 +101,18 @@ func instrBuffer(dev *bonsaiai.Device, s *npuseq.Seq) (*bonsaiai.Buffer, int, er
 // NewEngine makes the io buffer and the capture's and the resident run's sequences; idle is the
 // hub's empty polls before it ends the run itself (the engine's 60000).
 func NewEngine(dev *bonsaiai.Device, k *bonsaiai.Kernel, idle uint32) (*Engine, error) {
+	return NewEngineIO(dev, k, idle, IoSize)
+}
+
+// NewEngineIO is NewEngine with an io buffer of size bytes (at least IoSize): a model's own
+// headers and y past Qwen4's (NH's).
+func NewEngineIO(dev *bonsaiai.Device, k *bonsaiai.Kernel, idle uint32, size int) (*Engine, error) {
 	e := &Engine{dev: dev, k: k}
 	var err error
-	if e.IO, err = dev.AllocBuffer(IoSize); err != nil {
+	if size < IoSize {
+		return nil, fmt.Errorf("flmdec: an io buffer of %d bytes (%d at least)", size, IoSize)
+	}
+	if e.IO, err = dev.AllocBuffer(size); err != nil {
 		return nil, err
 	}
 	if e.dummy, err = dev.AllocBuffer(4096); err != nil {
@@ -116,7 +125,7 @@ func NewEngine(dev *bonsaiai.Device, k *bonsaiai.Kernel, idle uint32) (*Engine, 
 	t := b[IoTHDR:]
 	binary.LittleEndian.PutUint32(t[0:], opTopK)
 	binary.LittleEndian.PutUint32(t[4:], 16)
-	if err := e.IO.SyncToDevice(0, IoSize); err != nil {
+	if err := e.IO.SyncToDevice(0, size); err != nil {
 		return nil, err
 	}
 	// the capture: column 0's BDs 12-15 on run arguments 0-3, their address words in the top-k's y

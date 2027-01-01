@@ -62,6 +62,12 @@ type DQWeights struct {
 	U, S, NC, NB, G uint32
 	WCh             int
 	Reps            uint32 // 2: K 256, each split's stream twice (x zero past column 256)
+	// Ch is a Q8 round's channels (0: 16, 16/S a split; Sub's few, one split)
+	Ch uint32
+	// ExtraCB column blocks more are streamed past a group's own (the units after them, whatever
+	// they hold: x is zero there), for in-features padded to a multiple of 512 (Nemotron-H's 2816,
+	// 3840); the buffer must hold them past its last group
+	ExtraCB uint32
 }
 
 func (w *DQWeights) groups(glu bool) uint32 {
@@ -148,10 +154,13 @@ func (w *DQWeights) wGroup(q uint32, glu bool) ([]wDMA, error) {
 			return []wDMA{d}, nil
 		}
 		d.off = w.Base + int(q*w.GUnits)*Unit
-		d.size[3] = w.GUnits * Unit
+		d.size[3] = (w.GUnits + 2*w.ExtraCB) * Unit
 		return []wDMA{d}, nil
 	}
 	cps, perCh := 16/w.S, w.G*w.NB
+	if w.Ch > 0 {
+		cps = w.Ch
+	}
 	var u [4]uint32
 	for k := uint32(0); k < 4; k++ {
 		switch {
@@ -197,7 +206,9 @@ func (w *DQWeights) wGroup(q uint32, glu bool) ([]wDMA, error) {
 	}
 	d := lin
 	if L == 4 && w.NB == 4 {
-		d.size[3] = w.NC * 4 * Unit // the column blocks follow each other
+		d.size[3] = (w.NC + w.ExtraCB) * 4 * Unit // the column blocks follow each other
+	} else if w.ExtraCB > 0 {
+		return nil, fmt.Errorf("flmdec: padded in-features of a round of nb %d", w.NB)
 	} else {
 		d.size = [4]uint32{w.NC, uint32(4 / L), uint32(2 * L), Unit / 2}
 		d.stride = [4]uint32{w.NB * Unit, uint32(delta), Unit / 2, 1}

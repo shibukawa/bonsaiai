@@ -203,10 +203,10 @@ func ReadF35Export(dir string) (e F35Export, ok bool, err error) {
 	}
 	switch e.Model {
 	case "qwen35":
-	case "gemma4": // G4's (ReadG4Export)
+	case "gemma4", "nemotronh": // G4's (ReadG4Export), NH's (ReadNHExport)
 		return e, false, nil
 	default:
-		return e, false, fmt.Errorf("flmdec: %s of model %q (qwen35, gemma4)", F35File, e.Model)
+		return e, false, fmt.Errorf("flmdec: %s of model %q (qwen35, gemma4, nemotronh)", F35File, e.Model)
 	}
 	return e, true, nil
 }

@@ -1,0 +1,217 @@
+package flmdec
+
+import (
+	"math"
+	"sort"
+	"sync"
+
+	"github.com/shibukawa/bonsaiai/internal/f32"
+	"github.com/shibukawa/bonsaiai/internal/llm/nemotronh"
+)
+
+// nhMamba is a Mamba-2 mixer's host part and its state: the causal depthwise convolution over xBC
+// (its window of the last ConvK-1 rows), silu; the scan of each head (head h reads B and C of group
+// h / (heads / groups)); D x added; y silu(z), RMS-normed in groups (norm_before_gate false).
+type nhMamba struct {
+	c           *nemotronh.Config
+	conv, convB []float32 // [ConvDim][ConvK], [ConvDim]
+	A, D, dtB   []float32 // a head's: A = -exp(A_log) (llama.cpp's ssm_a), D, dt's bias
+	norm        []float32 // [Inner]
+	win         []float32 // [ConvK-1][ConvDim], the oldest first
+	S           []float32 // [heads][head dim][states]
+	xc, y, g    []float32
+	eps         float32
+}
+
+func newNHMamba(c *nemotronh.Config, w NHWeights, i int) (*nhMamba, error) {
+	m := &nhMamba{c: c, eps: float32(c.NormEps)}
+	for _, t := range []struct {
+		dst  *[]float32
+		name string
+	}{{&m.conv, "ssm_conv1d.weight"}, {&m.convB, "ssm_conv1d.bias"}, {&m.A, "ssm_a"}, {&m.D, "ssm_d"}, {&m.dtB, "ssm_dt.bias"}, {&m.norm, "ssm_norm.weight"}} {
+		v, err := w.F32(nhName(i, t.name))
+		if err != nil {
+			return nil, err
+		}
+		*t.dst = v
+	}
+	m.win = make([]float32, (c.ConvKernel-1)*c.ConvDim())
+	m.S = make([]float32, c.MambaHeads*c.MambaHeadDim*c.StateSize)
+	m.xc, m.y = make([]float32, c.ConvDim()), make([]float32, c.Inner())
+	return m, nil
+}
+
+func (m *nhMamba) reset() {
+	clear(m.win)
+	clear(m.S)
+}
+
+func softplus(x float32) float32 {
+	if x > 20 {
+		return x
+	}
+	return float32(math.Log1p(math.Exp(float64(x))))
+}
+
+// step runs one token: in is in_proj's row (z, xBC, dt); the normed, gated y (Inner) for out_proj.
+func (m *nhMamba) step(in []float32) []float32 {
+	c := m.c
+	inner, cd, K := c.Inner(), c.ConvDim(), c.ConvKernel
+	z, xbc, dt := in[:inner], in[inner:inner+cd], in[inner+cd:inner+cd+c.MambaHeads]
+	for ch := 0; ch < cd; ch++ {
+		w := m.conv[ch*K : ch*K+K]
+		v := m.convB[ch] + w[K-1]*xbc[ch]
+		for k := 0; k < K-1; k++ {
+			v += w[k] * m.win[k*cd+ch]
+		}
+		m.xc[ch] = v
+	}
+	f32.SiLU(m.xc, m.xc)
+	copy(m.win, m.win[cd:])
+	copy(m.win[(K-2)*cd:], xbc)
+	H, P, N := c.MambaHeads, c.MambaHeadDim, c.StateSize
+	per := H / c.Groups
+	x := m.xc[:inner]
+	B, C := m.xc[inner:inner+c.Groups*N], m.xc[inner+c.Groups*N:]
+	parallelN(H, 8, func(h int) {
+		g := h / per
+		d := softplus(dt[h] + m.dtB[h])
+		dA := float32(math.Exp(float64(d * m.A[h])))
+		Bg, Cg := B[g*N:(g+1)*N], C[g*N:(g+1)*N]
+		for p := 0; p < P; p++ {
+			xv := x[h*P+p]
+			S := m.S[(h*P+p)*N : (h*P+p+1)*N]
+			m.y[h*P+p] = scanRow(S, Bg, Cg, dA, d*xv) + m.D[h]*xv
+		}
+	})
+	if len(m.g) != inner {
+		m.g = make([]float32, inner)
+	}
+	f32.SiLU(m.g, z)
+	for j := range m.y {
+		m.y[j] *= m.g[j]
+	}
+	gs := inner / c.Groups
+	for g := 0; g < c.Groups; g++ {
+		nhRMSNorm(m.y[g*gs:(g+1)*gs], m.y[g*gs:(g+1)*gs], m.norm[g*gs:(g+1)*gs], m.eps)
+	}
+	return m.y
+}
+
+// nhRMSNorm writes x / rms(x) w into dst.
+func nhRMSNorm(dst, x, w []float32, eps float32) {
+	var ss float64
+	for _, v := range x {
+		ss += float64(v) * float64(v)
+	}
+	r := float32(1 / math.Sqrt(ss/float64(len(x))+float64(eps)))
+	for j, v := range x {
+		dst[j] = v * r * w[j]
+	}
+}
+
+// parallelN runs f(i) for i in [0, n) on up to w goroutines.
+func parallelN(n, w int, f func(i int)) {
+	w = min(w, n)
+	var wg sync.WaitGroup
+	for k := 0; k < w; k++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := k; i < n; i += w {
+				f(i)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// nhAttn is an attention layer's cache (float32 rows a position: the kv heads' keys, values).
+type nhAttn struct {
+	c    *nemotronh.Config
+	k, v []float32
+	n    int
+}
+
+func (a *nhAttn) reset() { a.n = 0; a.k = a.k[:0]; a.v = a.v[:0] }
+
+// step appends the position's key and value (qkv's row: q, k, v) and attends: o (heads x dim).
+func (a *nhAttn) step(qkv []float32, pos int) []float32 {
+	c := a.c
+	H, G, hd := c.NumHeads, c.NumKVHeads, c.HeadDim
+	kvw := G * hd
+	q := qkv[:H*hd]
+	a.k = append(a.k[:pos*kvw], qkv[H*hd:H*hd+kvw]...)
+	a.v = append(a.v[:pos*kvw], qkv[H*hd+kvw:H*hd+2*kvw]...)
+	a.n = pos + 1
+	o := make([]float32, H*hd)
+	scale := float32(1 / math.Sqrt(float64(hd)))
+	T := a.n
+	parallelN(H, 8, func(h int) {
+		g := h / (H / G)
+		qh := q[h*hd : (h+1)*hd]
+		s := make([]float32, T)
+		mx := float32(math.Inf(-1))
+		for t := 0; t < T; t++ {
+			s[t] = Dot(qh, a.k[t*kvw+g*hd:t*kvw+(g+1)*hd]) * scale
+			mx = max(mx, s[t])
+		}
+		var sum float32
+		for t := range s {
+			s[t] = float32(math.Exp(float64(s[t] - mx)))
+			sum += s[t]
+		}
+		oh := o[h*hd : (h+1)*hd]
+		for t := 0; t < T; t++ {
+			w := s[t] / sum
+			vt := a.v[t*kvw+g*hd : t*kvw+(g+1)*hd]
+			for d := range oh {
+				oh[d] += w * vt[d]
+			}
+		}
+	})
+	return o
+}
+
+// nhRouter is a mixture's router: the experts by the sigmoid of their logits plus the bias, top k,
+// their scores normed to sum 1 times the scale.
+type nhRouter struct {
+	W, bias []float32 // [experts][D], [experts]
+	k       int
+	scale   float32
+}
+
+func (r *nhRouter) route(xn []float32) (ids []int, w []float32) {
+	E := len(r.bias)
+	D := len(r.W) / E
+	s := make([]float32, E)
+	for e := 0; e < E; e++ {
+		s[e] = sigmoid(Dot(r.W[e*D:(e+1)*D], xn[:D]))
+	}
+	order := make([]int, E)
+	for e := range order {
+		order[e] = e
+	}
+	sort.SliceStable(order, func(a, b int) bool { return s[order[a]]+r.bias[order[a]] > s[order[b]]+r.bias[order[b]] })
+	ids = order[:r.k]
+	w = make([]float32, r.k)
+	var sum float32
+	for j, e := range ids {
+		w[j] = s[e]
+		sum += s[e]
+	}
+	for j := range w {
+		w[j] *= r.scale / sum
+	}
+	return ids, w
+}
+
+func relu2(dst, x []float32) {
+	for j, v := range x {
+		if v > 0 {
+			dst[j] = v * v
+		} else {
+			dst[j] = 0
+		}
+	}
+}
