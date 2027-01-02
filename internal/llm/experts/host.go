@@ -1042,6 +1042,35 @@ func (h *Host) readChosen(layer int, byExpert [][]int) {
 	}
 }
 
+// Resident reports whether expert e of layer is in memory: wired, read or found within
+// residentFor, or every page of its ranges asked of the system. Where it cannot be asked, it is
+// taken to be (nothing is swapped for it).
+func (h *Host) Resident(layer, e int) bool {
+	hl := h.layers[layer]
+	if hl == nil {
+		return false
+	}
+	if h.place != nil && h.place.on[layer*h.shape.Experts+e].Load() {
+		return true
+	}
+	if hl.fresh(e, time.Now().UnixNano()) {
+		return true
+	}
+	for _, a := range hl.arrays(h.shape) {
+		if a.n == 0 {
+			continue
+		}
+		in, ok := mem.Probe(a.b[e*a.n:(e+1)*a.n], 2)
+		if !ok {
+			return true
+		}
+		if !in {
+			return false
+		}
+	}
+	return true
+}
+
 // Has reports whether the host holds layer's experts.
 func (h *Host) Has(layer int) bool { return h.layers[layer] != nil }
 
