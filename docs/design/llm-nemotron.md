@@ -292,7 +292,7 @@ Measured (Ryzen AI 9 365, 59 GB, 2027-01-01):
 | The Q4_K experts alone (`NHRefQ`: the export's experts in exact float32) | KL 0.044 / 0.033: the overlay's bf16 arithmetic adds little |
 | Each product against the host on the same units (`FLMDEC_CHECK=1`, random weights) | dense and shared below 1e-3; the experts' up 0.6 %, down 1.3-1.9 % (the kernel's bf16 partial sums; relu²'s inputs are all positive) |
 | Decode | 14.9-15.1 tokens/s (66 ms a step, 55.7 on the NPU); about 79 ms after 8192 positions, 94 after 16384 |
-| Prompt | 1024 tokens 2.3 s (448 tokens/s), 100 in 0.8, 2048 in 3.3, 4096 in 6.9, 8192 in 16.3, 16384 in 40.5 (one pass at a time: 4096 10.1, 8192 22.7, 16384 61.9); through the chat engine 284 in 1.6 s (19.8 as decode steps). After 2048 tokens the passes' logits against decode steps': KL 0.0115, the same top token |
+| Prompt | 1024 tokens 2.3 s (448 tokens/s), 100 in 0.8, 2048 in 3.2, 4096 in 6.6, 8192 in 14.2, 16384 in 34.1 (the attention in fp32: 4096 6.9, 8192 16.3, 16384 40.5; one pass at a time: 4096 10.1, 8192 22.7, 16384 61.9); through the chat engine 284 in 1.6 s (19.8 as decode steps). After 2048 tokens the passes' logits against decode steps': KL 0.0115, the same top token |
 | Memory | the resident peak 23.1 GB (a cache of 32768, a prompt of 16384), of it 21.6 GB the pinned buffers |
 
 A decode step by part (`FLMDEC_PROF=1`, ms): the mixtures 29.4, `ssm_in` 14.4, the head 7.0, `ssm_out` 6.2, attention's
@@ -303,7 +303,10 @@ sigmoid (0.12); the prompt's convolution a channel at a time (strided) to a row 
 time to sgemm, the scan by heads (64 over 20 cores) to (head, 8 rows): 1024 tokens 2.9 to 2.3 s. Long prompts: the
 softmax's scalar passes on the vector unit (8192 tokens: the attention 8.3 to 7.2 s); then two passes at once (4096
 10.1 to 7.1 s, 16384 61.9 to 41.4); three gained 0.2 s at 4096 for 0.66 GB more. At 16384 the host's attention is 37 s
-of the 40.5: about 13 TFLOP at 455 GFLOPS, near what the CPU's sgemm sustains. Not on the NPU: the prefill overlay's
+of the 40.5: about 13 TFLOP at 455 GFLOPS, near what the CPU's fp32 sgemm sustains. So the attention's two products are
+bf16 (`MulBF16`: an 8 x 32 kernel of AVX512-BF16's VDPBF16PS, 1.3-2.2 times the sgemm's; the keys and values packed
+once a pass): 16384 tokens 34.1 s, 8192 14.2, 4096 6.6; after 2048 tokens KL against decode steps 0.0058 (fp32's
+0.0115). Not on the NPU: the prefill overlay's
 products write bf16 (too coarse for the scores), and a head's 128 values fill a quarter of its 512-value tiles.
 
 ## Tests (`internal/llm/nemotronh`)

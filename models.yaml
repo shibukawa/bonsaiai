@@ -702,8 +702,8 @@ models:
     # (25 at the start). bytes: the ggml-hexagon package (v1: model.gguf and tokenizer.tok,
     # made with bonsaiai-dev models package 2027-01-01, in the NAS's sources)
     # AMD (Ryzen AI 9 365, 59 GB, 2027-01-01): 14.9-15.1 tokens/s (about 12 after 8192 positions,
-    # 10.6 after 16384), a prompt of 1024 tokens in 2.3 s (2048 in 3.3, 4096 in 6.9, 8192 in 16.3,
-    # 16384 in 40.5: the host's attention); memory: the process's resident peak with a cache of
+    # 10.6 after 16384), a prompt of 1024 tokens in 2.3 s (2048 in 3.2, 4096 in 6.6, 8192 in 14.2,
+    # 16384 in 34.1: the host's attention, in bf16); memory: the process's resident peak with a cache of
     # 32768 and a prompt of 16384, 23.1 GB, of which the NPU's pinned buffers 21.6 GB (two prompt
     # passes' buffers among them). bytes: the export's files (21.05 GB)
     machine: 32
