@@ -16,7 +16,7 @@ Qwen4 のオーバーレイでの AMD の NPU の経路 (`internal/llm/flmdec` �
 | `internal/llm/nemotronh` (arch `nemotron_h_moe`、ホワイトリストに登録) | config、E のブロックで切った Core AI のプログラム、ホストが持つ KV キャッシュ・畳み込みの窓・走査の状態 |
 | 確かめたこと | CPU インタプリタ (milcpu) で float64 の参照と: ロジットの相対誤差 2.1e-7。3 トークンずつ、途中に詰め物のある 4 トークンずつ、1 トークンずつで 2.2e-7 (Windows x64) |
 | Snapdragon (ggml) | `ggmldec.OpenNemotronH` と `WriteNemotronHGGUF`: HTP0 (層 7-51) と CPU (層 0-6) で動く。測った値は「Snapdragon」。チャットのエンジンで動く (`internal/chat` の ggml のモデル、チャットの書式 `NemotronH`) |
-| カタログ | models.yaml の `Nemotron-Labs-Cascade-3-30B-A3B` (32 GB の機械、Snapdragon だけ)、レシピの `qualcomm.ggml` (専門家 Q4_0: 品質優先、キャッシュ 32768)。`ggml-hexagon` のパッケージ v1 (model.gguf と tokenizer.tok、18.91 GB) は `bonsaiai-dev models package` が書き (`WriteNemotronHCascade3GGUF`)、ソースに置いた。bonsaiaid 経由の `bonsaiai-chat` がそこから答える。ハブにはまだない (models.yaml の `hub` の固定) |
+| カタログ | models.yaml の `Nemotron-Labs-Cascade-3-30B-A3B` (32 GB の機械、Snapdragon だけ)、レシピの `qualcomm.ggml` (専門家 Q4_0: 品質優先、キャッシュ 32768)。`ggml-hexagon` のパッケージ v1 (model.gguf と tokenizer.tok、18.91 GB) は `bonsaiai-dev models package` が書き (`WriteNemotronHCascade3GGUF`)、ソースに置いた。bonsaiaid 経由の `bonsaiai-chat` がそこから答える。ハブにも置いた (`bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B` の c07cf388、models.yaml の `hub`) |
 | AMD (FastFlowLM のオーバーレイ) | `flmdec.NHModel`: デコードは Qwen4 のデコードのオーバーレイ、プロンプトはそのプリフィルのオーバーレイで、どちらもそのまま使う (「AMD」)。チャットのエンジンがそのエクスポートを動かす (`internal/chat` の `loadFLMNH`)。レシピの `amd` (`flm_nemotronh_prepare.py`、finish の `flm: nemotronh`) は版 1。`bonsaiai-dev models package` で作り (36 分。GGUF はハブから読む)、NAS のソースに置いて固定した (models.yaml の `exports`)。NAS だけから動くことを確かめた (NAS だけの確認、2027-01-01)。ハブにも置いた (`bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B` の eb861854、models.yaml の `hub`。ファイルの SHA-256 をエントリと照合済み) |
 | まだのもの | ホストの専門家 (ゲートなし、relu²。`experts` はゲート付きだけ)、派生チェックポイント、Neural Engine |
 | トークナイザー | `internal/tokenizer` の `tekken` の型 (Mistral のパターン): リリースの `tokenizer.json` で、正解 45 件とランダムな文字列 3045 件が HF tokenizers と一致 |
@@ -361,7 +361,7 @@ sgemm の 1.3〜2.2 倍。キーと値はパスごとに 1 回詰める): 16384 
   `HostRouted`、`HostDerived` (専門家を層ごとに MXFP4 と q2k/q3k に)。
 - Neural Engine: 走査の状態とその積の fp16、`relu2Div`、塊の長さ。
 - AMD: 専門家の読み込みを行の間で共有する検査 (専門家 1 つで複数行を計算するカーネル)。
-- Snapdragon: ハブへのパッケージの公開 (models.yaml でのその固定)、HTP のデコードの品質 (CPU の
+- Snapdragon: HTP のデコードの品質 (CPU の
   Q8_0 に対して 1 トークンずつの KL 0.070。CPU では起きない top-1 の入れ替わり)。
 
 ## 採らなかったもの
