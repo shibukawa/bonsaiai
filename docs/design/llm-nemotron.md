@@ -201,7 +201,8 @@ On GenieX v0.14.0 (2027-01-02; 256 generated, the prompt on every core, two runs
 
 16500 MiB and more do not map on the session (error 0x200). 3 step threads are as fast as 4. With
 the recipe's cache of 32768 and a prompt of 16384, 16000 MiB reads it at 445-466 tokens/s and then
-generates 26.0-26.3 (15000: 428-439 and 26.2).
+generates 26.0-26.3 (15000: 428-439 and 26.2); the process's peak working set 20.41 GB (4.35 GB
+private), the system's commit 20.6 GB above idle (models.yaml's memory).
 
 What was tried for speed (2026-12-31):
 
@@ -263,7 +264,7 @@ as fast on the CPU (3B active parameters a token).
 
 On GenieX v0.13.0 (15000 MiB), a cache of 32768 (the recipe's), a prompt of 16384 random tokens: the prompt 409-421 tokens/s, 21.2
 generated tokens/s at that depth; the process's peak working set 18.97 GB (4.78 GB private: the rest
-the mapped GGUF), the system's commit 40.18 GB against 20.92 idle, so 19.3 GB (models.yaml's memory).
+the mapped GGUF), the system's commit 40.18 GB against 20.92 idle, so 19.3 GB (models.yaml's memory until v0.14.0 and 16000 MiB, above).
 The 6 attention layers' cache is 6 KB a position (0.2 GB at 32768); the release's 1048576 positions
 are not tried.
 
