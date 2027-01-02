@@ -189,3 +189,8 @@ counted from node's "# pass N" and unittest's "Ran N tests" less its failures an
   file 75 % and 100 % of the time): explore cost Gemma 4 E4B the rounds it had (6/24 against
   8/12); the hints helped FrogNano-4B a little. The models' code_search follows this.
 - No model solved more than one of the feature problems.
+- gpt-oss-20b's misses with explore were edits, not the search: an old that occurs in several
+  functions (explore shows one), an old with a line's "} " left out sent 8 times, a call whose
+  arguments could not be read taken for the answer. With edit's line (which occurrence), the
+  file's lines most like an old not found, and such calls sent back, its bugfixes with explore
+  were 35 of 36 over the three languages (two repetitions; 40 of 48 before), with grep 34 of 36.

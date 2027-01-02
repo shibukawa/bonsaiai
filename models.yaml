@@ -780,10 +780,11 @@ models:
     # cut in the middle of a file's write (2026-12-19): 4096
     agent:
       max_tokens: 4096
-      # agentbench's scrum track (AMD, 2026-12-29): it finds the file with grep (its first edit in
-      # the right file every time) and calls explore 0.5 times a run; with explore or the hints its
-      # bugfixes 10/18 against grep's 8/12, the prompts' tokens 205K (183K)
-      code_search: grep
+      # agentbench's scrum track (AMD, 2026-12-29/30): it finds the file with grep (its first edit
+      # in the right file every time) and calls explore 0.5 times a run; with the hints after ls
+      # and grep its bugfixes were as many as grep's or more in Go (5/6, 4/6), Python (5/6, 3/6)
+      # and JavaScript (5/6, 5/6), with 3-15 % fewer tokens of prompt
+      code_search: hints
       rules:
         - "To fix an error, edit only the lines it names; use write only for a new file."
         - "Do not make files to try things out (debug programs, files in /tmp) and do not cd."

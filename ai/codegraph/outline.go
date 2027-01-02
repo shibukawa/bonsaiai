@@ -182,3 +182,27 @@ func (g *Graph) HasCode(dir string) bool {
 	_, ok := g.dirOf(dir)
 	return ok
 }
+
+// Enclosing is the innermost declaration of a file (relative, with slashes) that holds the line,
+// a method rather than its class (nil for none). The file is read again first when it changed.
+func (g *Graph) Enclosing(rel string, line int) *Symbol {
+	g.Refresh()
+	return g.enclosing(rel, line)
+}
+
+func (g *Graph) enclosing(rel string, line int) *Symbol {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	f := g.files[rel]
+	if f == nil {
+		return nil
+	}
+	var best *Symbol
+	for i := range f.syms {
+		s := &f.syms[i]
+		if s.Line <= line && line <= s.End && (best == nil || s.End-s.Line < best.End-best.Line) {
+			best = s
+		}
+	}
+	return best
+}

@@ -173,11 +173,12 @@ func (s *Session) tool(name string) *Tool {
 			Name:   "edit",
 			Rule:   "Use edit to change an existing file: old is copied exactly from the file and occurs once.",
 			Writes: true,
-			Decl: decl(`{"name": "edit", "description": "Replace one passage of a file. old must match the file exactly and occur once.",
+			Decl: decl(`{"name": "edit", "description": "Replace one passage of a file. old must match the file exactly and occur once (or give line to say which).",
  "parameters": {"type": "object", "properties": {
   "path": {"type": "string", "description": "Path of the file, relative to the working directory"},
   "old": {"type": "string", "description": "Text to replace, copied exactly from the file"},
-  "new": {"type": "string", "description": "Text that replaces it"}},
+  "new": {"type": "string", "description": "Text that replaces it"},
+  "line": {"type": "integer", "description": "When old occurs more than once: the line where the one to change begins"}},
   "required": ["path", "old", "new"]}}`),
 			Describe: func(args map[string]any) string { return str(args, "path") },
 			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.edit(ctx, args) },
@@ -246,9 +247,10 @@ func (s *Session) tool(name string) *Tool {
 		return &Tool{
 			Name: "explore",
 			Rule: "To find code, call explore with its name (a function, a type, Type.Method) or a few words before you grep or read files: one call shows its source, what uses it, what it uses and its tests.",
-			Decl: decl(`{"name": "explore", "description": "Find code by name: the source of a function, method or type with its file and lines, what uses it, what it uses and the tests that reach it. A name is Name, Type.Method, pkg.Name or a file's path; give several separated by spaces. Other words list the names whose names or comments have them.",
+			Decl: decl(`{"name": "explore", "description": "Find code by name: the source of a function, method or type with its file and lines, what uses it, what it uses and the tests that reach it. A name is Name, Type.Method, pkg.Name, a file's or a directory's path; give several separated by spaces. Words, a route or a message find the names and the lines of the code that have them.",
  "parameters": {"type": "object", "properties": {
-  "query": {"type": "string", "description": "Names of the code, or words"}},
+  "query": {"type": "string", "description": "Names of the code, or words"},
+  "path": {"type": "string", "description": "A directory or a file to look in (optional)"}},
   "required": ["query"]}}`),
 			Describe: func(args map[string]any) string { return str(args, "query") },
 			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.explore(args) },
@@ -503,13 +505,18 @@ func (s *Session) edit(ctx context.Context, args map[string]any) Outcome {
 			old, new, n = o, strings.Trim(new, "\r\n"), 1
 		}
 	}
+	i := strings.Index(text, old)
 	switch {
 	case n == 0:
-		return failed(fmt.Sprintf("old was not found in %s. Read the file and copy the text exactly, with its indentation.", path))
+		return failed(fmt.Sprintf("old was not found in %s.", path) + closestLines(text, old))
 	case n > 1:
-		return failed(fmt.Sprintf("old occurs %d times in %s. Include more of the lines around it so that it occurs once.", n, path))
+		// line says which: the occurrence that begins there (or nearest it, 3 lines at most)
+		at := occurrenceAt(text, old, intArg(args, "line", 0))
+		if at < 0 {
+			return failed(s.occursMessage(abs, path, text, old, n))
+		}
+		i = at
 	}
-	i := strings.Index(text, old)
 	line := 1 + strings.Count(text[:i], "\n")
 	after := text[:i] + new + text[i+len(old):]
 	if msg := shortcut(path, text, after); msg != "" {
