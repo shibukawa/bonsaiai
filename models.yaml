@@ -731,10 +731,16 @@ models:
     hub:
       bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B:
         amd-xdna2: eb861854a7f1606d45271dd4bd0acb74d35aca2e
+        apple: d6de0a10a721882b823948bb6e69e0ff14941f03
         ggml-hexagon: c07cf388e4e52d32ed50accc53d32d2bb9de4933
     exports:
       amd-xdna2:
         Nemotron-Labs-Cascade-3-30B-A3B.amd-npu2: v1 sha256:27307b2b9b9f15198edd9fb73a963ed1aa13695a8f976e0303870eab09fc6aa7
+      coreai:
+        chat/M1: nemotron_h-lut8-p8192-c131072-q1-q32-last.coreai/v1 sha256:b9f8a9bbbdde3537f8039c12eb4290f3c6acd22e7736f93ae80dc9ea6e3987cf
+        chat/M1/24g: nemotron_h-lut8-p8192-c131072-q1-q32-last.coreai/v1 sha256:b9f8a9bbbdde3537f8039c12eb4290f3c6acd22e7736f93ae80dc9ea6e3987cf
+        chat/M2: nemotron_h-lut8-p8192-c131072-q1-q32-last.coreai/v1 sha256:b9f8a9bbbdde3537f8039c12eb4290f3c6acd22e7736f93ae80dc9ea6e3987cf
+        chat/M2/24g: nemotron_h-lut8-p8192-c131072-q1-q32-last.coreai/v1 sha256:b9f8a9bbbdde3537f8039c12eb4290f3c6acd22e7736f93ae80dc9ea6e3987cf
     license: {id: openmdw-1.1, url: "https://openmdw.ai/license/1-1/", class: open}
     features: [tools, thinking]
     context: 131072
