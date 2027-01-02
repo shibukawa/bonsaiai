@@ -58,11 +58,38 @@ const ActGptOss = "gptoss"
 // ActSiLU is the SwiGLU of most experts (Qwen3.6): silu(gate)·up.
 const ActSiLU = "silu"
 
+// ActReLU2 is Nemotron-H's experts: relu(up)², an up projection and no gate (I rows in the place
+// of the others' 2·I gate and up rows). The host does not run it yet.
+const ActReLU2 = "relu2"
+
 // Act is the experts' gated unit.
 type Act struct {
 	Kind  string  `json:"kind"`
 	Alpha float64 `json:"alpha,omitempty"`
 	Limit float64 `json:"limit,omitempty"`
+}
+
+// GateUpRows is the rows of an expert's first projection for experts of inter: the gate and up
+// interleaved (2·inter), or the up alone of ActReLU2's (inter).
+func (a Act) GateUpRows(inter int) int {
+	if a.Kind == ActReLU2 {
+		return inter
+	}
+	return 2 * inter
+}
+
+// activate is the activations dst (inter) of the first projection's products gu
+// (GateUpRows(inter)).
+func (a Act) activate(dst, gu []float32) {
+	if a.Kind == ActReLU2 {
+		for j, u := range gu[:len(dst)] {
+			u = max(u, 0)
+			dst[j] = u * u
+		}
+		return
+	}
+	alpha, limit, add := a.glu()
+	f32.GLU(dst, gu, alpha, limit, add)
 }
 
 // HostRecord is the experts the host runs on its CPU from the checkpoint as it is
@@ -188,7 +215,7 @@ func OpenHost(rec *HostRecord, sh Shape) (*Host, error) { return OpenHostWith(re
 // OpenHostWith maps the experts of rec, wiring them as p says when they do not all fit.
 func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 	h := &Host{shape: sh, act: rec.Act, layers: map[int]*hostLayer{}, debug: DebugTime(), noCacheMax: 2}
-	if rec.Act.Kind != ActGptOss && rec.Act.Kind != ActSiLU {
+	if rec.Act.Kind != ActGptOss && rec.Act.Kind != ActSiLU && rec.Act.Kind != ActReLU2 {
 		return nil, fmt.Errorf("experts: the gated unit %q is not one the host runs", rec.Act.Kind)
 	}
 	files := map[string]*safetensors.File{}
@@ -253,6 +280,7 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 		return v, err
 	}
 	E, H, I := sh.Experts, sh.Hidden, sh.Inter
+	GU := rec.Act.GateUpRows(I)
 	// a matrix of rows of cols in MXFP4 (blocks (experts, rows, cols/32, 16) and scales) or in a
 	// lowbit format (experts, rows, row bytes), told by its shape
 	// a lowbit matrix's format: the plan its pack names (bonsaiai-dev lowbit's metadata: q2i's
@@ -288,9 +316,9 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 	}
 	h.eb = 0
 	for l, n := range rec.Layers {
-		hl := &hostLayer{sz: [4]int{2 * I * H / 2, 2 * I * H / 32, H * I / 2, H * I / 32}}
+		hl := &hostLayer{sz: [4]int{GU * H / 2, GU * H / 32, H * I / 2, H * I / 32}}
 		var err error
-		if hl.gf, err = formatOf(n.GateUpBlocks, l, true, 2*I, H); err == nil {
+		if hl.gf, err = formatOf(n.GateUpBlocks, l, true, GU, H); err == nil {
 			hl.df, err = formatOf(n.DownBlocks, l, false, H, I)
 		}
 		if err != nil {
@@ -298,7 +326,7 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 			return nil, err
 		}
 		if hl.gf != nil {
-			hl.sz[0], hl.sz[1] = 2*I*hl.gf.RowBytes(H), 0
+			hl.sz[0], hl.sz[1] = GU*hl.gf.RowBytes(H), 0
 		}
 		if hl.df != nil {
 			hl.sz[2], hl.sz[3] = H*hl.df.RowBytes(I), 0
@@ -316,7 +344,7 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 			}
 		}
 		h.eb = max(h.eb, int64(hl.sz[0]+hl.sz[1]+hl.sz[2]+hl.sz[3]))
-		if hl.gb, err = floats(n.GateUpBias, E*2*I); err == nil {
+		if hl.gb, err = floats(n.GateUpBias, E*GU); err == nil {
 			hl.db, err = floats(n.DownBias, E*H)
 		}
 		if err == nil {
@@ -336,7 +364,7 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 		}
 	}
 	h.first, h.usage, h.usageTo = first, NewUsage(n, sh.Experts), p.Usage
-	h.zeroGate, h.zeroDown = make([]float32, 2*I), make([]float32, H)
+	h.zeroGate, h.zeroDown = make([]float32, GU), make([]float32, H)
 	all, budget := h.wiring()
 	if v, _ := DebugOpt("wire"); p.Unwired || v == "0" { // BONSAIAI_DEV=moe.wire=0: none wired (for measuring)
 		all, budget = false, 0
@@ -599,7 +627,8 @@ func (h *Host) gateBias(hl *hostLayer, e int) []float32 {
 	if hl.gb == nil {
 		return h.zeroGate
 	}
-	return hl.gb[e*2*h.shape.Inter : (e+1)*2*h.shape.Inter]
+	gu := h.act.GateUpRows(h.shape.Inter)
+	return hl.gb[e*gu : (e+1)*gu]
 }
 
 func (h *Host) downBias(hl *hostLayer, e int) []float32 {
@@ -634,6 +663,7 @@ var oneRow = true
 // The values are Run's (the same kernel a row, the experts added in the same order).
 func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []float32, cold [][]byte) {
 	H, I := h.shape.Hidden, h.shape.Inter
+	GU := h.act.GateUpRows(I)
 	K := len(idx)
 	bufs := h.rowBufs.Get()
 	if bufs == nil || len(bufs.gu) < K {
@@ -646,9 +676,8 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 	gb, ge := sz[0], sz[1] // an expert's bytes of blocks and scales, gate and up
 	db, de := sz[2], sz[3]
 	nbG, nbD := H/mxfp4.Block, I/mxfp4.Block
-	alpha, limit, add := h.act.glu()
 	rowsG, rowsD := max(rowPiece/H, 1), max(rowPiece/I, 1) // the rows of a piece
-	piecesG, piecesD := (2*I+rowsG-1)/rowsG, (H+rowsD-1)/rowsD
+	piecesG, piecesD := (GU+rowsG-1)/rowsG, (H+rowsD-1)/rowsD
 	type expert struct {
 		gu, down     []float32
 		hv           *mxfp4.Vec
@@ -672,7 +701,7 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 			gw, gs = hl.gw[e*gb:(e+1)*gb], hl.ge[e*ge:(e+1)*ge]
 		}
 		bias := h.gateBias(hl, e)
-		lo, hi := p*rowsG, min((p+1)*rowsG, 2*I)
+		lo, hi := p*rowsG, min((p+1)*rowsG, GU)
 		if f := hl.gf; f != nil {
 			rb := f.RowBytes(H)
 			f.Rows(x.gu[lo:hi], gw[lo*rb:hi*rb], xv)
@@ -686,7 +715,7 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 			return
 		}
 		act := bufs.act[k]
-		f32.GLU(act, x.gu, alpha, limit, add)
+		h.act.activate(act, x.gu)
 		x.hv.Quantize(act)
 		x.ready.Store(true)
 	}
@@ -1185,7 +1214,7 @@ func (h *Host) runExpertsCPU(hl *hostLayer, es []int, rows [][]float32, byExpert
 	sz := hl.sizes(h.shape)
 	gb, ge := sz[0], sz[1] // an expert's bytes of blocks and scales, gate and up
 	db, de := sz[2], sz[3]
-	alpha, limit, add := h.act.glu()
+	GU := h.act.GateUpRows(I)
 	// the experts in groups of at most runItems rows of theirs, so that the products held at
 	// once are those of a step of a prompt however many rows the call has
 	group := func(sub []int) {
@@ -1196,7 +1225,7 @@ func (h *Host) runExpertsCPU(hl *hostLayer, es []int, rows [][]float32, byExpert
 			ru := &run{e: e}
 			vs := make([]*mxfp4.Vec, len(rs))
 			for j, r := range rs {
-				ru.gu = append(ru.gu, make([]float32, 2*I))
+				ru.gu = append(ru.gu, make([]float32, GU))
 				vs[j] = xv[r]
 			}
 			runs = append(runs, ru)
@@ -1223,7 +1252,7 @@ func (h *Host) runExpertsCPU(hl *hostLayer, es []int, rows [][]float32, byExpert
 				addTo(gu, h.gateBias(hl, ru.e))
 			}
 			act := make([]float32, I)
-			f32.GLU(act, gu, alpha, limit, add)
+			h.act.activate(act, gu)
 			v := mxfp4.NewVec(I)
 			v.Quantize(act)
 			ru.hv[items[i].j] = v

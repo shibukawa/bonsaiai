@@ -971,6 +971,16 @@ models:
       # below 32 GB the package above
       # (2: the tokenizer as its binary file, tokenizer.tok in place of its text: chat.binarizeTokenizers; made from 1 by ggml.retokenize)
       ggml: {version: 2, release: b13041, commit: 56354d960f6da37d0de1d52f3cc5254b24298423, quant: q3_k, context: 32768, memory: 32}
+  Nemotron-Cascade-3-30B-A3B:
+    apple:
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], prompt_rows: 32}
+      experts:
+        3bit: "0-51:q3k/q3k"
+      version: 1
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/hostpack.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/nemotronh, "!internal/llm/nemotronh/derive.go", internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
+    # Intel's NPU: not converted yet (the architecture's experts run on the host's of Apple alone)
+    intel:
+      convert: {format: int8}
   FrogNano-4B:
     apple:
       # the weights' formats and the tables' fitting: Qwen3.5-4B's (out of the catalog since

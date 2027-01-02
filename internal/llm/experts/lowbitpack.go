@@ -21,7 +21,8 @@ import (
 // bf16, for a pack in internal/lowbit's formats (WriteLowbitPack).
 type ExpertRows interface {
 	// GateUp writes expert e of layer l's gate and up products (2·inter rows of hidden, the
-	// gate's row j at 2j and the up's at 2j+1, as MXFP4's tensors hold them) into dst.
+	// gate's row j at 2j and the up's at 2j+1, as MXFP4's tensors hold them), or of experts
+	// without a gate (ActReLU2) the up's inter rows, into dst.
 	GateUp(l, e int, dst []float32) error
 	// Down writes its down products (hidden rows of inter) into dst.
 	Down(l, e int, dst []float32) error
@@ -127,7 +128,7 @@ func WriteLowbitPack(rec *HostRecord, sh Shape, src ExpertRows, plan LowbitPlan,
 		case n.DownScales:
 			return safetensors.Out{}, f[1] != nil, nil
 		case n.GateUpBlocks:
-			lf, rows, cols = f[0], 2*I, H
+			lf, rows, cols = f[0], rec.Act.GateUpRows(I), H
 		case n.DownBlocks:
 			lf, rows, cols = f[1], H, I
 		}
@@ -249,7 +250,7 @@ func (m mxfp4Rows) rows(l, e int, gateUp bool, dst []float32) error {
 		return fmt.Errorf("experts: layer %d's experts are not MXFP4", l)
 	}
 	H, I := m.h.shape.Hidden, m.h.shape.Inter
-	w, s, rows, cols := hl.gw, hl.ge, 2*I, H
+	w, s, rows, cols := hl.gw, hl.ge, m.h.act.GateUpRows(I), H
 	if !gateUp {
 		w, s, rows, cols = hl.dw, hl.de, H, I
 	}
