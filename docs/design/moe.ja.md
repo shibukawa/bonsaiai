@@ -2,7 +2,7 @@
 
 [English](moe.md)
 
-BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple の gpt-oss-20b、Qwen3.6-35B-A3B、Nemotron-Cascade-3-30B-A3B、LFM2-8B-A1B 、AMD の NPU の gpt-oss-20b、Qwen3.6-35B-A3B、Qualcomm の Hexagon NPU の LFM2-8B-A1B。経路の選択と専門家をどこで回すか、専門家をメモリにどう置くか、今の値と、何がそれを決めているかを書く。
+BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple の gpt-oss-20b、Qwen3.6-35B-A3B、Nemotron-Labs-Cascade-3-30B-A3B、LFM2-8B-A1B 、AMD の NPU の gpt-oss-20b、Qwen3.6-35B-A3B、Qualcomm の Hexagon NPU の LFM2-8B-A1B。経路の選択と専門家をどこで回すか、専門家をメモリにどう置くか、今の値と、何がそれを決めているかを書く。
 
 ## モデルと動く場所
 
@@ -12,7 +12,7 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 | Qwen3.6-35B-A3B (`qwen3_5_moe`、arch `qwen35moe`、35B、3B) | 40 層 = Gated DeltaNet 30 + 全注意 10、hidden 2048。専門家 256 個 × 中間 512 から 8 個と、sigmoid のゲートつきの共有の専門家 (512) 1 個。bf16 で 72 GB | gpt-oss と同じ形: 専門家は CPU で、派生のチェックポイントの MXFP4 | 専門家は q4。メモリに合わせて置き場 32 / 128 / 全部 | なし |
 | LFM2-8B-A1B (`lfm2_moe`、8.3B、1.5B) | 専門家 32 個から 4 個 | 専門家は Neural Engine で、重みを持たないプログラム (`llm.Routed`)。M2 以降 | なし | なし |
 | Ming-Image-0.2-Design の Ling (`bailing_moe_v2`、Ling-mini-2.0 の形)、画像モデルのテキストエンコーダとして | 20 層 (最初は密)、hidden 2048。専門家 256 個 × 中間 512 から、8 グループのうち 4 グループの中で 8 個 (sigmoid + バイアス)、共有の専門家 1 個 | テキストエンコーダ (`internal/imagegen/ming`): Qwen3.6 の形で、専門家は CPU で派生チェックポイントの MXFP4、固定しない | テキストエンコーダ: 集めたプロンプトのスロット (PR #397) | なし |
-| Nemotron-Cascade-3-30B-A3B (`nemotron_h`、31.6B、働くのは 3B) | 52 層 = Mamba-2 が 23 + MoE が 23 + 注意が 6 (GQA 32 / 2、RoPE なし)。1856 の専門家 128 個 (up と down、relu²) から 6 個 (sigmoid + bias、正規化、× 2.5)、共有の専門家が 1 つ | Qwen3.6 の形。専門家はリリースから 3 ビット (internal/lowbit、重みつき) で CPU | なし | なし |
+| Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`、31.6B、働くのは 3B) | 52 層 = Mamba-2 が 23 + MoE が 23 + 注意が 6 (GQA 32 / 2、RoPE なし)。1856 の専門家 128 個 (up と down、relu²) から 6 個 (sigmoid + bias、正規化、× 2.5)、共有の専門家が 1 つ | Qwen3.6 の形。専門家はリリースから 3 ビット (internal/lowbit、重みつき) で CPU | なし | なし |
 | gpt-oss-120b | 36 層、専門家 128 個から 4 個 | — | 確かめただけで models.yaml にはない (採らなかったもの) | — |
 
 - Neural Engine と Intel の NPU は経路の `gather` を回せない。Apple では部品の間でホストが専門家を選ぶ。Intel の形はない。
@@ -123,7 +123,7 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 - 全注意の層の値は、Go のコードを頼む短い問いで 57 (15 層) と 37 (23 層) に達し、塊の注意の値の重みの既定の倍率 (`paged.OutScale` 1024) が Neural Engine の 2^15 の下に収める 32 を超える。重みがその値に寄ったステップで `attn_o` に inf が入り、`o_proj` が残差の半分 (2880 のうち 1365) に広げ、そのステップのロジットが余計なトークンを出していた (Go のコードに "headed"、"taste"。400 トークンで 26 個、毎回同じ。専門家のファイル、出力層、サンプラーは原因でなく、ここでチェックポイントから変換しても同じ)。モデルの倍率を 64 にした (`gptoss.pagedOutScale`、Qwen3 と同じ)。版 7。どの部品の入出力にも inf は残らず、同じ問いに余計なトークンは出ない (M3 16 GB、2026-12-07)。
 - q1 の mass のプログラム (8 行: 64 ヘッドを 8 の kv ヘッドで、1 トークン) は GPU で動いていた。16 行未満の和を 1 との積にすると、Core AI は Neural Engine のプログラムにしない。`reduce_sum` で足す (`paged.MassName`: `q1.mass1.aimodel`。準備のときに `AddMass` が古いものを書き直す)。両方のプログラムが Neural Engine に載る (`TestMassOnNeuralEngine`)。
 
-### Apple の Nemotron-Cascade-3-30B-A3B
+### Apple の Nemotron-Labs-Cascade-3-30B-A3B
 
 NVIDIA の Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`、`internal/llm/nemotronh`)。コーディングのエージェント向けに後から学習したモデル。models.yaml では `develop: true`。
 
@@ -358,7 +358,7 @@ NPU が読めるのは固定したバッファ (バンク) だけ。専門家の
 
 ## 採らなかったもの
 
-Apple の Nemotron-Cascade-3-30B-A3B (M3 16 GB):
+Apple の Nemotron-Labs-Cascade-3-30B-A3B (M3 16 GB):
 - 次の層の予測した専門家を読んでおく (`moe.prefetch` 2 か 4)、9.1 GB のパックとメモリに近い選び方の上で: 6.5〜7.0 tok/s、なしでは 7.1〜8.4 (外れが増える: 外れた専門家が使っているものを追い出す)。`experts_prefetch` は 0 のまま。
 - 使われる回数 8 回までの専門家をページキャッシュを通さずに読む (`moe.nocache=8`): 4.9〜5.8 tok/s、なしでは 7.1〜8.4。0 は既定の 2 と同じ。
 - 重みの小さい選んだ専門家を飛ばす (`moe.min-ratio=0.15`): router の重みが均等なので、ほとんど飛ばさない (読む量 216 → 214 GB)。

@@ -685,21 +685,46 @@ models:
     # and its export with the tier take 3.3 GB more, the MXFP4 experts from 48 GB 7.1 more
     bytes: {amd: 29.01e9, apple: 27.14e9}
     about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: on AMD's NPU its experts in 2 bits on 16 GB (48 of each layer's 256 in its memory, the others read from the disk when chosen), 3 bits on 24 GB and 4 bits from 48 GB, a context of 131072 (its sparse attention's indexer and attention on the CPU, the keys and values in 4 bits on 16 GB, 8 on 24); on a Mac with Core AI its experts on the CPU, in 2 bits on 16 GB and 3 bits on 24 and 32 GB (weighted by their inputs' importance, from the release) and in 4 bit MXFP4 from 48 GB, and its n-gram table in 4 bits mapped from the disk, a context of 131072 (its caches in 4 bits on 16 GB, 8 on 24); it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
-  Nemotron-Cascade-3-30B-A3B:
-    # NVIDIA's Nemotron-Labs-Cascade-3-30B-A3B (nemotron_h: 23 Mamba-2, 23 mixture of experts and 6
-    # attention layers; 128 experts of 2688 x 1856 a layer, 6 a token, relu² with no gate, and a
-    # shared expert; 31.6B, 3B active; docs/design/llm-models.md). In development.
+  Nemotron-Labs-Cascade-3-30B-A3B:
+    # NVIDIA's Nemotron-H mixture of experts (nemotron_h: 23 Mamba-2, 23 MoE and 6 attention blocks;
+    # 128 relu² experts of 2688 x 1856, 6 a token, and a shared one; 30B, 3B active;
+    # docs/design/llm-nemotron.md), post-trained for agentic coding. Snapdragon alone so far: ggml's
+    # graphs on the HTP (ggmldec.NemotronH) from bartowski's Q8_0 GGUF with the routed experts in
+    # Q4_0 (ggmldec.WriteNemotronHCascade3GGUF, 18.9 GB; the dense matrices in 4 bits too generate
+    # 32 tokens/s, not 25, but lose more: the quality first, 2026-12-31). Its first layers on the
+    # CPU (the HTP's session maps about 16 GiB). AMD: AMD FastFlowLM's Qwen4 decode and prefill
+    # overlays as they are (flmdec's NH, model-recipes.yaml), from the same GGUF, the routed
+    # experts in Q4_K by its importance matrix, the dense matrices in Q8. Not converted for the
+    # Mac (its experts are not gated: experts.Host takes gated ones) nor QNN's packages.
+    # memory: measured on a Snapdragon X2 Plus 32 GB with a cache of 32768 and a prompt of 16384
+    # (GenieX v0.14.0, 16000 MiB on the HTP, 2027-01-02): the process's working set 20.41 GB at
+    # most (its private bytes 4.35), the system's commit 20.6 GB above idle. 446-469 prompt
+    # tokens/s, 26.1 generated at 16384 (about 31 at the start). bytes: the ggml-hexagon package (v1: model.gguf and tokenizer.tok,
+    # made with bonsaiai-dev models package 2027-01-01, in the NAS's sources)
+    # AMD (Ryzen AI 9 365, 59 GB, 2027-01-01): 14.9-15.1 tokens/s (about 12 after 8192 positions,
+    # 10.6 after 16384), a prompt of 1024 tokens in 2.3 s (2048 in 3.2, 4096 in 6.6, 8192 in 14.2,
+    # 16384 in 34.1: the host's attention, in bf16); memory: the process's resident peak with a cache of
+    # 32768 and a prompt of 16384, 23.1 GB, of which the NPU's pinned buffers 21.6 GB (two prompt
+    # passes' buffers among them). bytes: the export's files (21.05 GB)
     # Apple Core AI: as Qwen4-35B-A3B's, the experts on the CPU from a pack of the release's bf16 in
     # q3k weighted by the importance of their columns (11.7 GB: the loss of the next tokens 0.02
     # over the reference's on three texts, MXFP4's 0.11, checked on the CPU), the attention split
     # off to the host (paged). memory and bytes are estimates (not measured)
-    develop: true
-    machine: 16
-    memory: {apple: 8.0}
+    # machine and memory by vendor: Apple's an estimate (not measured), the others measured. Not
+    # develop (the AMD and Snapdragon exports are pinned as released versions); named as the
+    # release and the hub's repository (Nemotron-Cascade-3-30B-A3B before, Apple's)
+    machine: {amd: 32, apple: 16, qualcomm: 32}
+    memory: {amd: 23.1, apple: 8.0, qualcomm: 20.6}
     family: nemotron-cascade3
     tag: 30b-a3b
     kind: chat
     from: hf:nvidia/Nemotron-Labs-Cascade-3-30B-A3B@382ac0c782af4bf77e1648df08cbfd219b99dcf1
+    hub:
+      bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B:
+        amd-xdna2: eb861854a7f1606d45271dd4bd0acb74d35aca2e
+    exports:
+      amd-xdna2:
+        Nemotron-Labs-Cascade-3-30B-A3B.amd-npu2: v1 sha256:27307b2b9b9f15198edd9fb73a963ed1aa13695a8f976e0303870eab09fc6aa7
     license: {id: openmdw-1.1, url: "https://openmdw.ai/license/1-1/", class: open}
     features: [tools, thinking]
     context: 131072
@@ -708,10 +733,10 @@ models:
       3bit: "0-51:q3k/q3k"
     # the next MoE layer is two layers on (a Mamba layer between): the guess is not measured
     experts_prefetch: 0
-    # the model card's: temperature 1.0, top_p 0.95
-    sampling: {temperature: 1.0, top_p: 0.95}
-    bytes: {apple: 14.2e9}
-    about: "NVIDIA's Nemotron-Labs-Cascade-3-30B-A3B, a hybrid of Mamba-2, attention and a mixture of experts (31.6B, 3B active) post-trained for coding agents: on a Mac with Core AI its experts on the CPU in 3 bits (weighted by their inputs' importance, from the release); it reasons first (no_think to answer at once)"
+    # the model card's (vLLM's defaults it gives): temperature 1.0, top_p 0.95, no top_k
+    sampling: {temperature: 1.0, top_k: 0, top_p: 0.95}
+    bytes: {amd: 21.05e9, apple: 14.2e9, qualcomm: 18.91e9}
+    about: "NVIDIA's Nemotron-Labs Cascade-3, a mixture of experts (30B, 3B active) of Mamba-2 and attention layers post-trained for agentic coding: on Snapdragon's NPU with ggml's graphs (its first layers on the CPU) and on AMD's NPU with FastFlowLM's overlays, its experts in 4 bits, a context of 32768; on a Mac with Core AI its experts on the CPU in 3 bits (weighted by their inputs' importance); it reasons first (with tools, the thinking on calls them where without it it answered unasked)"
   FrogNano-4B:
     family: frognano
     tag: 4b

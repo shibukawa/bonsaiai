@@ -2,7 +2,7 @@
 
 [日本語](moe.ja.md)
 
-How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B, Nemotron-Cascade-3-30B-A3B and LFM2-8B-A1B on Apple, gpt-oss-20b and Qwen3.6-35B-A3B on AMD's NPU, and LFM2-8B-A1B on Qualcomm's Hexagon NPU. It covers where the routing and the experts run, how the experts are kept in memory, the current numbers and what limits them.
+How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B, Nemotron-Labs-Cascade-3-30B-A3B and LFM2-8B-A1B on Apple, gpt-oss-20b and Qwen3.6-35B-A3B on AMD's NPU, and LFM2-8B-A1B on Qualcomm's Hexagon NPU. It covers where the routing and the experts run, how the experts are kept in memory, the current numbers and what limits them.
 
 ## Models and where they run
 
@@ -12,7 +12,7 @@ How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B,
 | Qwen3.6-35B-A3B (`qwen3_5_moe`, arch `qwen35moe`, 35B, 3B active) | 40 layers = 30 Gated DeltaNet + 10 full attention, hidden 2048; 256 experts of 512, top 8, plus one shared expert (512) with a sigmoid gate; bf16 72 GB | Same form as gpt-oss: experts on the CPU in MXFP4 from a derived checkpoint | q4 experts; 32 / 128 / all places by memory | No |
 | LFM2-8B-A1B (`lfm2_moe`, 8.3B, 1.5B active) | 32 experts, top 4 | Experts on the Neural Engine in a program without weights (`llm.Routed`); M2 and later | No | No |
 | Ming-Image-0.2-Design's Ling (`bailing_moe_v2`, Ling-mini-2.0's shape), as the image model's text encoder | 20 layers (the first dense), hidden 2048; 256 experts of 512, top 8 from 4 of 8 groups (sigmoid + bias), plus a shared expert | Text encoder (`internal/imagegen/ming`): Qwen3.6's form, experts on the CPU in MXFP4 from a derived checkpoint, none wired | Text encoder: gathered prompt slots (PR #397) | No |
-| Nemotron-Cascade-3-30B-A3B (`nemotron_h`, 31.6B, 3B active) | 52 layers = 23 Mamba-2 + 23 MoE + 6 attention (GQA 32 / 2, no RoPE); 128 experts of 1856 (up and down, relu²), top 6 (sigmoid + bias, normalized, × 2.5), plus a shared expert | Qwen3.6's form; experts on the CPU in 3 bits (internal/lowbit, weighted) from the release | No | No |
+| Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`, 31.6B, 3B active) | 52 layers = 23 Mamba-2 + 23 MoE + 6 attention (GQA 32 / 2, no RoPE); 128 experts of 1856 (up and down, relu²), top 6 (sigmoid + bias, normalized, × 2.5), plus a shared expert | Qwen3.6's form; experts on the CPU in 3 bits (internal/lowbit, weighted) from the release | No | No |
 | gpt-oss-120b | 36 layers, 128 experts, top 4 | — | Checked only, not in models.yaml (see Not adopted) | — |
 
 - The Neural Engine and Intel's NPU cannot do the routing's `gather`. On Apple the host picks the experts between parts. No Intel form exists.
@@ -123,7 +123,7 @@ How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B,
 - Values of the full attention layers reach 57 (layer 15) and 37 (layer 23) over a short request for Go code, past the 32 that the attention over a chunk's default scale of the values' weights (`paged.OutScale` 1024) keeps under the Neural Engine's 2^15. A step whose weights fell on such a value got an inf in `attn_o`; `o_proj` spread it over half the residual stream (1365 of 2880 values) and the step's logits gave stray tokens ("headed", "taste" amid Go code, 26 in 400 tokens, every time; the experts' file, the head and the sampler were not the cause, nor a conversion made here from the checkpoint). The model's scale is 64 (`gptoss.pagedOutScale`, as Qwen3's), version 7: no inf left in any part's inputs or outputs, the same request without them (M3 16 GB, 2026-12-07).
 - q1's mass program (8 rows: 64 heads on 8 kv heads, one token) ran on the GPU: Core AI takes no Neural Engine program of the sum over fewer than 16 rows as a product with ones. They are summed with `reduce_sum` (`paged.MassName`: `q1.mass1.aimodel`; `AddMass` writes an older one again at prepare), and both programs are on the Neural Engine (`TestMassOnNeuralEngine`).
 
-### Nemotron-Cascade-3-30B-A3B on Apple
+### Nemotron-Labs-Cascade-3-30B-A3B on Apple
 
 NVIDIA's Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`, `internal/llm/nemotronh`), post-trained for coding agents. models.yaml marks it `develop: true`.
 
@@ -358,7 +358,7 @@ The NPU reads only pinned buffers (banks). An expert's position in its table is 
 
 ## Not adopted
 
-Apple, Nemotron-Cascade-3-30B-A3B (M3 16 GB):
+Apple, Nemotron-Labs-Cascade-3-30B-A3B (M3 16 GB):
 - Bringing in the next layer's guessed experts (`moe.prefetch` 2 or 4) with the 9.1 GB pack and the choice near memory: 6.5–7.0 tok/s against 7.1–8.4 without (misses up: the wrong experts push out those in use). `experts_prefetch` stays 0.
 - Cold reads past the page cache for experts of up to 8 uses (`moe.nocache=8`): 4.9–5.8 tok/s against 7.1–8.4; 0 is the same as the default 2.
 - Skipping the chosen experts of small weight (`moe.min-ratio=0.15`): the router's weights are even, so it skips almost none (216 → 214 GB read).

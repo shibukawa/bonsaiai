@@ -353,6 +353,11 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 		} else if ok {
 			return loadFLMG4(ctx, c, ex)
 		}
+		if ex, ok, err := flmdec.ReadNHExport(c.IRON); err != nil {
+			return nil, err
+		} else if ok {
+			return loadFLMNH(ctx, c, ex)
+		}
 		return loadIRON(ctx, c)
 	}
 	if len(c.Packages) == 0 {

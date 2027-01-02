@@ -34,8 +34,11 @@ const (
 	Q3_K Type = 11
 	Q8_0 Type = 8
 	Q6_K Type = 14
-	I32  Type = 26
-	I64  Type = 27
+	// Q5_0 is 5.5 bits a weight in blocks of 32; IQ4_NL 4.5 as Q4_0, on a non-linear grid.
+	Q5_0   Type = 6
+	IQ4_NL Type = 20
+	I32    Type = 26
+	I64    Type = 27
 )
 
 // Status is ggml's enum ggml_status (0 success).

@@ -25,7 +25,9 @@ type Step struct {
 	// export for FastFlowLM's Qwen3.5-4B overlays alone (flmdec.WriteF35Export: the device images
 	// and the host's tensors into the export tools/amd/flm_prepare.py began); gemma4, a Gemma 4
 	// E4B's for FastFlowLM's Gemma 4 overlays (flmdec.WriteG4Export, into the export
-	// tools/amd/flm_gemma4_prepare.py began)
+	// tools/amd/flm_gemma4_prepare.py began); nemotronh, a Nemotron-H's for Qwen4's decode and
+	// prefill overlays (flmdec.WriteNHExport: from the GGUF its flm.json names, into the export
+	// tools/amd/flm_nemotronh_prepare.py began)
 	FLM string `yaml:"flm,omitempty" json:"flm,omitempty"`
 }
 
@@ -70,8 +72,8 @@ func checkFinish(at string, steps []Step) error {
 				return fmt.Errorf("%s.remove: %q is a tokenizer file: a tokenizer step makes it binary (and removes it)", at, f)
 			}
 		}
-		if s.FLM != "" && s.FLM != "qwen4" && s.FLM != "qwen35" && s.FLM != "gemma4" {
-			return fmt.Errorf("%s.flm: %q (qwen4, qwen35, gemma4)", at, s.FLM)
+		if s.FLM != "" && s.FLM != "qwen4" && s.FLM != "qwen35" && s.FLM != "gemma4" && s.FLM != "nemotronh" {
+			return fmt.Errorf("%s.flm: %q (qwen4, qwen35, gemma4, nemotronh)", at, s.FLM)
 		}
 		for _, f := range s.Tokenizer {
 			if f == "" || path.IsAbs(f) || path.Clean(f) != f || strings.HasPrefix(f, "../") || f == ".." {

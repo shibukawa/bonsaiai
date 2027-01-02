@@ -38,12 +38,13 @@ const (
 	yUnit = 96   // floats: a y unit
 )
 
-var ckpt, ngramPath, cacheDir, logitsOut *string
+var ckpt, ngramPath, cacheDir, logitsOut, imatrix *string
 
 func main() {
 	ckpt = flag.String("ckpt", os.ExpandEnv("$HOME/models/qwen4src"), "run: the checkpoint")
 	ngramPath = flag.String("ngram", os.ExpandEnv("$HOME/models/ngram-real/ngram.safetensors"), "run: the n-gram table")
 	cacheDir = flag.String("cache", os.ExpandEnv("$HOME/models/flmdec-cache"), "run: the device images")
+	imatrix = flag.String("imatrix", "", "nh: the experts' importance matrix (llama.cpp's imatrix GGUF)")
 	logitsOut = flag.String("logits", "", "run: write each step's logits (float32 rows) here")
 	xclbin := flag.String("xclbin", os.ExpandEnv("$HOME/flm/FastFlowLM/flm-dev-kit/FLM_Xclbin/Qwen4/decode_layer/build/xclbins/decode.xclbin"), "the overlay")
 	flag.Parse()
@@ -70,6 +71,18 @@ func main() {
 		f35Export(flag.Arg(1), flag.Arg(2))
 		return
 	}
+	if mode == "nhexport" {
+		nhExport(flag.Arg(1), flag.Arg(2), flag.Arg(3), arg(4, 32768))
+		return
+	}
+	if mode == "nhcmp" {
+		nhCmp(flag.Arg(1), flag.Arg(2), arg(3, 131072))
+		return
+	}
+	if mode == "nhref" {
+		nhRefRun(flag.Arg(1), flag.Arg(2), flag.Arg(3), arg(4, 64), flag.Arg(5))
+		return
+	}
 	if mode == "q4kfile" {
 		q4kFile(flag.Arg(1), flag.Arg(2), arg(3, 0), arg(4, 0))
 		return
@@ -86,6 +99,26 @@ func main() {
 		log.Fatal(err)
 	}
 	defer dev.Close()
+	if mode == "nh" {
+		nhRun(ctx, dev, flag.Arg(1), flag.Arg(2), flag.Arg(3), arg(4, 64), flag.Arg(5))
+		return
+	}
+	if mode == "nhsynth" {
+		nhSynthRun(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 16), arg(4, 4))
+		return
+	}
+	if mode == "nhcheck" {
+		nhCheckTest(ctx, dev, flag.Arg(1), flag.Arg(2), flag.Arg(3), arg(4, 512), arg(5, 3))
+		return
+	}
+	if mode == "nhpass" {
+		nhPassCost(ctx, dev, flag.Arg(1), flag.Arg(2), flag.Arg(3), arg(4, 512))
+		return
+	}
+	if mode == "nhgen" {
+		nhGen(ctx, dev, flag.Arg(1), flag.Arg(2), flag.Arg(3), arg(4, 64))
+		return
+	}
 	if mode == "g4al" {
 		g4AL(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 150), arg(4, 7))
 		return

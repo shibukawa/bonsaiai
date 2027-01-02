@@ -212,3 +212,38 @@ axpybf:
 	JNZ  axpybf
 	VZEROUPPER
 	RET
+
+// func scanRowAVX2(S, B, C *float32, n int, dA, dx float32) float32
+//
+// A Mamba-2 state row: S = S dA + dx B, then the sum of S C; n a multiple of 16.
+TEXT ·scanRowAVX2(SB), NOSPLIT, $0-44
+	MOVQ S+0(FP), DI
+	MOVQ B+8(FP), SI
+	MOVQ C+16(FP), DX
+	MOVQ n+24(FP), CX
+	VBROADCASTSS dA+32(FP), Y14
+	VBROADCASTSS dx+36(FP), Y15
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+scanloop:
+	VMULPS (DI), Y14, Y2
+	VMULPS 32(DI), Y14, Y3
+	VFMADD231PS (SI), Y15, Y2
+	VFMADD231PS 32(SI), Y15, Y3
+	VMOVUPS Y2, (DI)
+	VMOVUPS Y3, 32(DI)
+	VFMADD231PS (DX), Y2, Y0
+	VFMADD231PS 32(DX), Y3, Y1
+	ADDQ $64, DI
+	ADDQ $64, SI
+	ADDQ $64, DX
+	SUBQ $16, CX
+	JNZ  scanloop
+	VADDPS Y1, Y0, Y0
+	VEXTRACTF128 $1, Y0, X1
+	VADDPS X1, X0, X0
+	VHADDPS X0, X0, X0
+	VHADDPS X0, X0, X0
+	VZEROUPPER
+	MOVSS X0, ret+40(FP)
+	RET

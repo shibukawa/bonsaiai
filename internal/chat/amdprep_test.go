@@ -40,13 +40,13 @@ func TestAMDSuffix(t *testing.T) {
 func TestAMDExportRecipes(t *testing.T) {
 	want := map[string]string{"LFM3-1.7B": "-q4-c64512",
 		"plamo-3-translate-2b": "-q4", "gemma-4-E2B-it": "-q4", "gpt-oss-20b": "-p16",
-		"Qwen4-35B-A3B": "-q4-p48", "FrogNano-4B": ""}
+		"Qwen4-35B-A3B": "-q4-p48", "FrogNano-4B": "", "Nemotron-Labs-Cascade-3-30B-A3B": ""}
 	for _, m := range Catalog {
 		if len(m.AMDExport) == 0 {
 			continue
 		}
 		if IsFLMTool(AMDScript(m)) { // FastFlowLM's overlays: MODEL is the script's choice
-			if want := map[string]string{FLMTool: "qwen35", FLMGemma4Tool: "gemma4"}[AMDScript(m)]; m.AMDExport[0] != want {
+			if want := map[string]string{FLMTool: "qwen35", FLMGemma4Tool: "gemma4", FLMNemotronHTool: "nemotronh"}[AMDScript(m)]; m.AMDExport[0] != want {
 				t.Errorf("%s: %s of model %q", m.Name, AMDScript(m), m.AMDExport[0])
 			}
 			if w := want[m.Name]; !strings.HasSuffix(AMDExportDir(m), m.Name+".amd-npu2"+w) {

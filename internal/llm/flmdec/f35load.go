@@ -187,6 +187,13 @@ type F35Export struct {
 	Version int    `json:"version"` // F35ExportVersion, once the images are written
 	// Drafter is the DFlash2 drafter in DraftDir (its release, OWNER/NAME@COMMIT; "" for none)
 	Drafter string `json:"drafter,omitempty"`
+	// GGUF and Imatrix are what an export of model nemotronh is written from (WriteNHExport): a
+	// GGUF of Q8_0 matrices and its importance matrix, files or URLs (read by ranges)
+	GGUF    string `json:"gguf,omitempty"`
+	Imatrix string `json:"imatrix,omitempty"`
+	// Dense4 is which of a nemotronh export's dense matrices are in Q4_K (ParseNHQuant: in,
+	// head, shared; "" none)
+	Dense4 string `json:"dense4,omitempty"`
 }
 
 // ReadF35Export reads dir's F35File; ok false where there is none.
@@ -203,10 +210,10 @@ func ReadF35Export(dir string) (e F35Export, ok bool, err error) {
 	}
 	switch e.Model {
 	case "qwen35":
-	case "gemma4": // G4's (ReadG4Export)
+	case "gemma4", "nemotronh": // G4's (ReadG4Export), NH's (ReadNHExport)
 		return e, false, nil
 	default:
-		return e, false, fmt.Errorf("flmdec: %s of model %q (qwen35, gemma4)", F35File, e.Model)
+		return e, false, fmt.Errorf("flmdec: %s of model %q (qwen35, gemma4, nemotronh)", F35File, e.Model)
 	}
 	return e, true, nil
 }

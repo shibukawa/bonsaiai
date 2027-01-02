@@ -202,7 +202,8 @@ func TestParse(t *testing.T) {
 // model-recipes.yaml (apple.version), so that a change of what makes them is seen
 // (testdata/apple-versions.txt); its Targets carry it to the sources (vN): as coreai, or as coreml
 // alone for a model whose Macs run Core ML packages (apple.target coreml). A static embedding
-// model has none: it runs its checkpoint on the CPU.
+// model has none: it runs its checkpoint on the CPU; nor Nemotron-Labs-Cascade-3-30B-A3B, which runs
+// on ggml's graphs on Snapdragon alone (its recipe's qualcomm.ggml).
 func TestAppleVersionsOfEveryModel(t *testing.T) {
 	recipes, err := recipe.Builtin()
 	if err != nil {
@@ -210,7 +211,7 @@ func TestAppleVersionsOfEveryModel(t *testing.T) {
 	}
 	n := 0
 	for _, m := range chat.Catalog {
-		if prep.For(m, cache.CoreAITarget) == nil && airole.For(m) == nil || m.Static() {
+		if prep.For(m, cache.CoreAITarget) == nil && airole.For(m) == nil || m.Static() || m.Name == "Nemotron-Labs-Cascade-3-30B-A3B" {
 			continue
 		}
 		n++

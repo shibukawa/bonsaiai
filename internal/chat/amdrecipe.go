@@ -24,8 +24,14 @@ const FLMTool = "flm_prepare.py"
 // step flm gemma4: internal/llm/flmdec.WriteG4Export).
 const FLMGemma4Tool = "flm_gemma4_prepare.py"
 
+// FLMNemotronHTool is FLMTool's of a Nemotron-H for AMD FastFlowLM's Qwen4 overlays (its finish
+// step flm nemotronh: internal/llm/flmdec.WriteNHExport, from the GGUF its arguments name).
+const FLMNemotronHTool = "flm_nemotronh_prepare.py"
+
 // IsFLMTool reports whether script is one that begins an export for FastFlowLM's overlays alone.
-func IsFLMTool(script string) bool { return script == FLMTool || script == FLMGemma4Tool }
+func IsFLMTool(script string) bool {
+	return script == FLMTool || script == FLMGemma4Tool || script == FLMNemotronHTool
+}
 
 // AMDScript is the script of tools/amd model m's export for AMD's NPU is made with (LMTool unless
 // its recipe names an FLM tool).

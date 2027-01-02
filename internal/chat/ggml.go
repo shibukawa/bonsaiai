@@ -31,6 +31,7 @@ var (
 	_ ggmlLM = (*ggmldec.Gemma4)(nil)
 	_ ggmlLM = (*ggmldec.GptOss)(nil)
 	_ ggmlLM = (*ggmldec.Qwen4)(nil)
+	_ ggmlLM = (*ggmldec.NemotronH)(nil)
 )
 
 // mtpLM is a model of ggmldec whose multi-token prediction layer guesses drafts.
@@ -92,6 +93,9 @@ func openGGML(l *ggml.Lib, be ggml.Backend, path string, n int) (ggmlLM, string,
 	case ggmldec.Qwen4Arch:
 		m, err := ggmldec.OpenQwen4(l, be, path, n)
 		return m, "qwen4moe", err
+	case ggmldec.NemotronHArch:
+		m, err := ggmldec.OpenNemotronH(l, be, path, n)
+		return m, "nemotronh", err
 	}
 	return nil, "", fmt.Errorf("chat: %s: no graphs of ggml for architecture %q (internal/llm/ggmldec)", path, arch)
 }

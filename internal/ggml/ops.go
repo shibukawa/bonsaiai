@@ -66,6 +66,7 @@ type ops struct {
 	norm         func(Context, Tensor, float32) Tensor
 	cast         func(Context, Tensor, Type) Tensor
 	ssmConv      func(Context, Tensor, Tensor) Tensor
+	ssmScan      func(Context, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int64) Tensor
 	gatedDelta   func(Context, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool) Tensor
 	ropeMulti    func(Context, Tensor, Tensor, Tensor, int32, *[4]int32, int32, int32, float32, float32, float32, float32, float32, float32) Tensor
 	ropeExt      func(Context, Tensor, Tensor, Tensor, int32, int32, int32, float32, float32, float32, float32, float32, float32) Tensor
@@ -161,6 +162,7 @@ func (o *ops) bind(base *dl.Library) error {
 		{&o.norm, "ggml_norm"},
 		{&o.cast, "ggml_cast"},
 		{&o.ssmConv, "ggml_ssm_conv"},
+		{&o.ssmScan, "ggml_ssm_scan"},
 		{&o.gatedDelta, "ggml_gated_delta_net_ext"},
 		{&o.ropeMulti, "ggml_rope_multi"},
 		{&o.ropeExt, "ggml_rope_ext"},
@@ -608,4 +610,13 @@ func (c *Ctx) TopK(a Tensor, k int) Tensor { return c.L.topK(c.C, a, int32(k)) }
 // -inf elsewhere; cells out of range skipped.
 func (c *Ctx) TopKMask(mask, top, score, blocks, extra Tensor) Tensor {
 	return c.L.topKMask(c.C, mask, top, score, blocks, extra)
+}
+
+// SSMScan is Mamba's selective scan (ggml_ssm_scan, one state a sequence: K 1): the states s
+// [d_state, head_dim, n_head, slots] at ids, the inputs x [head_dim, n_head, tokens, seqs], dt
+// [n_head, tokens, seqs] before its softplus, A [1, n_head] (Mamba-2's) or [d_state, n_head], B and C
+// [d_state, groups, tokens, seqs] (head h's group h/(n_head/groups)). The result is y (x's values)
+// and then the new states, flat.
+func (c *Ctx) SSMScan(s, x, dt, a, b, cc, ids Tensor) Tensor {
+	return c.L.ssmScan(c.C, s, x, dt, a, b, cc, ids, 1)
 }

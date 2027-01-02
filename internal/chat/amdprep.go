@@ -73,10 +73,13 @@ func isExport(dir string) bool {
 	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil {
 		return true
 	}
-	// a dense Qwen3.5's or a Gemma 4 E4B's export for AMD FastFlowLM's overlays, its images
-	// written (flmdec)
+	// a dense Qwen3.5's, a Gemma 4 E4B's or a Nemotron-H's export for AMD FastFlowLM's overlays,
+	// its images written (flmdec)
 	if e, ok, err := flmdec.ReadF35Export(dir); err == nil && ok {
 		return e.Version == flmdec.F35ExportVersion
+	}
+	if e, ok, err := flmdec.ReadNHExport(dir); err == nil && ok {
+		return e.Version == flmdec.NHExportVersion
 	}
 	e, ok, err := flmdec.ReadG4Export(dir)
 	return err == nil && ok && e.Version == flmdec.G4ExportVersion
@@ -314,8 +317,12 @@ func exportAMD(ctx context.Context, python []string, m Model, out string, logf f
 	if _, err := fetch(ctx, m.Source(), "config.json", log); err != nil {
 		return err
 	}
-	if _, err := FetchWeights(ctx, m.Source(), log); err != nil {
-		return err
+	// a Nemotron-H's export is written from a GGUF its recipe names (read by ranges in its finish
+	// step), the release's weights not read
+	if AMDScript(m) != FLMNemotronHTool {
+		if _, err := FetchWeights(ctx, m.Source(), log); err != nil {
+			return err
+		}
 	}
 	for _, f := range checkpointFiles {
 		if _, err := fetch(ctx, m.Source(), f, io.Discard); err != nil && !NotFound(err) {

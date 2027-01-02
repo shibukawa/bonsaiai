@@ -58,6 +58,7 @@ Apple の Neural Engine (Core ML、Core AI)、Intel の NPU (Level Zero、OpenVI
 | [llm-engine.ja.md](llm-engine.ja.md) | KV キャッシュと段、注意の分割 (paged)、疎な注意、プリフィル、最後の行のロジット、プロンプトの保存、長い文脈 |
 | [llm-models.ja.md](llm-models.ja.md) | LFM3 の一族 (VL、Audio、d1)、Gemma 4、PLaMo 3 / Translate / Embedding、MiniLM / BERT、トークナイザー、チャットの形式 |
 | [llm-qwen.ja.md](llm-qwen.ja.md) | Qwen3、Qwen3.5 (Gated DeltaNet)、Qwen2.5-Coder |
+| [llm-nemotron.ja.md](llm-nemotron.ja.md) | Nemotron-H の専門家の混合 (Mamba2、注意、専門家): Nemotron-Labs-Cascade-3-30B-A3B、開発中 |
 | [llm-decoding.ja.md](llm-decoding.ja.md) | 投機的デコード (プロンプトの照合、MTP)、考える長さの上限、ループの検出 |
 | [moe.ja.md](moe.ja.md) | 専門家の混合: Qwen3.6-35B-A3B (Mac と AMD)、gpt-oss-20b |
 | [image-models.ja.md](image-models.ja.md) | NPU をまたぐ画像生成: 一覧、サンプラー、CFG、編集、まとめての生成、アスペクト比、書き出し、残すモデル |

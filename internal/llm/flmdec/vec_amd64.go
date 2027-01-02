@@ -106,3 +106,23 @@ func AxpyBF16(dst []float32, a float32, x []uint16) {
 	}
 	axpyBF16Go(dst[n:], a, x[n:len(dst)])
 }
+
+//go:noescape
+func scanRowAVX2(S, B, C *float32, n int, dA, dx float32) float32
+
+// scanRow is a Mamba-2 state row's step: S = S dA + dx B; the sum of S C.
+func scanRow(S, B, C []float32, dA, dx float32) float32 {
+	n := 0
+	var acc float32
+	if haveAVX2 {
+		if n = len(S) &^ 15; n > 0 {
+			_, _ = B[n-1], C[n-1]
+			acc = scanRowAVX2(&S[0], &B[0], &C[0], n, dA, dx)
+		}
+	}
+	for i := n; i < len(S); i++ {
+		S[i] = S[i]*dA + dx*B[i]
+		acc += S[i] * C[i]
+	}
+	return acc
+}

@@ -21,12 +21,15 @@ import (
 // GraphNPU's (fp16), none in a recipe; the draft there is 1 (no drafts) for Gemma 4 E2B and PLaMo 3
 // Translate 0.8B and 2B, 8 for the 8B (its one program reads the prompts 8 tokens a call), 4 for
 // FrogNano-4B (its multi-token prediction layer's 2 drafts and the token checked in 4 rows), the
-// default for the others. A static embedding model is converted for none.
+// default for the others. A static embedding model is converted for none, nor
+// Nemotron-Labs-Cascade-3-30B-A3B, which runs on ggml's graphs on Snapdragon alone (its recipe's
+// qualcomm.ggml; no programs for the Neural Engine, Intel's NPU or QNN).
 func TestRecipeFormats(t *testing.T) {
 	kinds := []Kind{KindChat, KindDecision, KindEmbed, KindTranscribe, KindSpeech}
 	n := 0
 	for _, m := range Catalog {
-		if !slices.Contains(kinds, m.Kind) || strings.HasPrefix(m.Family, "supertonic") || m.Static() {
+		if !slices.Contains(kinds, m.Kind) || strings.HasPrefix(m.Family, "supertonic") || m.Static() ||
+			m.Name == "Nemotron-Labs-Cascade-3-30B-A3B" {
 			continue
 		}
 		n++
