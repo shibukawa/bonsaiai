@@ -3,23 +3,23 @@
 [日本語](llm-nemotron.ja.md)
 
 NVIDIA's Nemotron-H mixture of experts models (`nemotron_h`, NemotronHForCausalLM):
-Nemotron-Labs-Cascade-3-30B-A3B (post-trained from Nemotron 3 Nano 30B-A3B). In development, on the
-way Qwen4-35B-A3B took ([llm-qwen.md](llm-qwen.md)): the Core AI programs, checked on the CPU
-against a float64 reference, and the Snapdragon path on ggml's graphs (`internal/llm/ggmldec`), run
-and measured on a Snapdragon X2 Plus, and AMD's NPU on FastFlowLM's Qwen4 overlays (`internal/llm/flmdec`'s NH), run
-and measured on a Ryzen AI 9 365; the host's experts and the derived checkpoint are not done.
-How the host runs experts is in [moe.md](moe.md).
+Nemotron-Labs-Cascade-3-30B-A3B (post-trained from Nemotron 3 Nano 30B-A3B), on the way Qwen4-35B-A3B
+took ([llm-qwen.md](llm-qwen.md)): on a Mac the Core AI programs with the experts on the host's CPU
+(`internal/llm/nemotronh`, run and measured on an M3 16 GB), the Snapdragon path on ggml's graphs
+(`internal/llm/ggmldec`, run and measured on a Snapdragon X2 Plus) and AMD's NPU on FastFlowLM's
+Qwen4 overlays (`internal/llm/flmdec`'s NH, run and measured on a Ryzen AI 9 365). How the host runs
+the Mac's experts, their packs and their numbers are in [moe.md](moe.md).
 
 ## State
 
 | Part | State |
 |---|---|
-| `internal/llm/nemotronh` (arch `nemotron_h_moe`, on the whitelist) | config, the Core AI programs cut at the E blocks, the KV cache, the convolutions' windows and the scan's state held by the host |
-| Checked | CPU interpreter (milcpu) against the float64 reference: logits 2.1e-7 relative, steps of 3, of 4 with padded steps in the middle and of 1 token 2.2e-7 (Windows x64) |
+| `internal/llm/nemotronh` (arch `nemotron_h`, on the whitelist) | config, the Core AI programs cut at every MoE layer (`llm.Routed`), the host's experts (up and down, relu²: `experts.ActReLU2`), the derived MXFP4 checkpoint and the packs in 2 and 3 bits (`llm.HostLowbit`); the KV cache, the convolutions' windows and the scan's state held by the host |
+| Checked | A synthetic model against a float64 forward (`TestAgainstFP64`): 6.4e-5 relative; the release on the CPU interpreter (fp16 programs, bf16 experts) against `tools/ref/ref_nemotronh.py`: next token 45 / 45, KL 0.0000; the Neural Engine's perplexity as the float32 reference's loss (M3 16 GB) |
 | Snapdragon (ggml) | `ggmldec.OpenNemotronH` and `WriteNemotronHGGUF`: runs on HTP0 (layers 7-51) and the CPU (0-6), measured (see "Snapdragon"); the chat engine runs it (`internal/chat`'s ggml models, its chat format `NemotronH`) |
-| Catalog | models.yaml's `Nemotron-Labs-Cascade-3-30B-A3B` (machines of 32 GB, Snapdragon only), the recipe's `qualcomm.ggml` (experts Q4_0: quality first; a cache of 32768); its `ggml-hexagon` package v1 (model.gguf and tokenizer.tok, 18.91 GB) written by `bonsaiai-dev models package` (`WriteNemotronHCascade3GGUF`) and in the sources, `bonsaiai-chat` answering from it through bonsaiaid; on the hub (`bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B` at c07cf388, models.yaml's `hub`) |
+| Catalog | models.yaml's `Nemotron-Labs-Cascade-3-30B-A3B` (Apple from 16 GB: the experts in 2 bits on 16 GB and 3 from 24, `experts_swap`; AMD and Snapdragon from 32 GB), the recipe's `qualcomm.ggml` (experts Q4_0: quality first; a cache of 32768); its `ggml-hexagon` package v1 (model.gguf and tokenizer.tok, 18.91 GB) written by `bonsaiai-dev models package` (`WriteNemotronHCascade3GGUF`) and in the sources, `bonsaiai-chat` answering from it through bonsaiaid; on the hub (`bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B` at c07cf388, models.yaml's `hub`) |
 | AMD (FastFlowLM's overlays) | `flmdec.NHModel`: the decode on Qwen4's decode overlay, the prompts on its prefill overlay, both as they are (see "AMD"); the chat engine runs its export (`internal/chat`'s `loadFLMNH`); the recipe's `amd` (`flm_nemotronh_prepare.py`, finish `flm: nemotronh`), version 1: made by `bonsaiai-dev models package` (36 min, the GGUF read from the hub), in the NAS's sources and pinned (models.yaml's `exports`), run from the NAS alone (the NAS-only check, 2027-01-01); on the hub (`bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B` at eb861854, models.yaml's `hub`; its files' SHA-256 checked against the entry) |
-| Not yet | the host's experts (not gated, relu²: `experts` takes gated ones only), the derived checkpoint, the Neural Engine |
+| Not yet | Apple's exports on the hub (models.yaml's `hub` and `exports` for apple), QNN's packages |
 | Tokenizer | `internal/tokenizer`'s `tekken` style (Mistral's pattern): the release's `tokenizer.json`, 45 golden cases and 3045 random strings as HF tokenizers |
 | Not run | `bonsaiai-dev check` with the release (no PyTorch reference: see "Reference") |
 
@@ -45,43 +45,35 @@ How the host runs experts is in [moe.md](moe.md).
 
 ## Programs (Core AI)
 
-Cut at the E blocks (`llm.PlanRouted`): 24 parts. A part from E block N adds
-the routed experts' `moe_o_N` and runs the Mamba2 and attention blocks after it up to the next E
-block's norm (`moe_x_N`), router logits (`moe_logits_N`, fp16 weight) and shared expert. A part may
-therefore hold several blocks after an E block, which `blocks.BuildRouted` (one routed layer a part)
-does not build: the package writes its parts itself rather than change `internal/llm/blocks`, which is
-in every export's code (`internal/recipe`'s version tests). Qwen4 cuts at 41 parts; M1 calls up to 30 parts at full speed ([llm-qwen.md](llm-qwen.md)).
+Cut at every MoE layer (`llm.Routed`, as Qwen3.6's): a part runs from a MoE layer's routed experts'
+output to the next MoE layer's router logits (`moe_logits_N`), its input (`moe_x_N`) and its shared
+expert, with the Mamba-2 and attention layers between; a part may start at a paged attention layer
+(`routed.go`). 30 parts a program (`q1`, and `q32-last` for prompts), lut8 (the head lut6r), the
+attention split off to the host in chunks of 1024 to 8192 (`paged`), all on the Neural Engine (M3).
 
-- **The scan over chunks** (`ssdChunks`, 16 rows): Mamba2 is the Gated DeltaNet's chunk form without
-  the delta rule's correction (q = C, k = B, v = x·dt, the decay's log dt·A). With G the prefix sums of
-  dt·A in the chunk: `y = ((C Bᵀ) ∘ exp(G_t − G_j) ∘ tril) v + exp(G) ∘ (C S₀)`, `S = exp(G_c) S₀ +
-  Bᵀ (exp(G_c − G_j) ∘ v)`. The prefix sums and their differences are linears over the row of dt·A
-  (Qwen3.5's), the differences clamped to ≤ 0 before exp. A chunk of one row uses broadcast products,
-  not a matmul of an inner dimension of 1 (wrong on the Neural Engine).
-- **State the host holds**: `kv_k_N`, `kv_v_N` (attention), `win_conv_N` (3 rows × 6144) and
-  `st_ssm_N` (1, 64, 128, 64) per Mamba2 block. `step_valid` multiplies dt, so a padded row neither
-  decays nor writes the state. `step_window` picks the convolution's window after the step's tokens.
-- **relu² in fp16**: the up projection's output divided by 8 before relu², the down projection's
-  weights times 64 (`relu2Div`): a square of 256 or more is past fp16's range. Whether 8 is enough is
-  not measured on the release.
-
-The state is 23 × 2 MiB in fp32 (vLLM keeps it in fp32, `--mamba-ssm-cache-dtype float32`); the
-programs hold it in fp16, not yet checked on the Neural Engine. The KV cache is 6 KiB a token in fp16
-(6 layers × 2 kv heads × 128 × 2).
+- **Mamba-2**: B and C are contiguous groups (head h reads group h / 8), as the CUDA kernels. The
+  scan over a step's rows with the decay clamped to ≤ 0 before exp; padded rows (`step_valid`) leave
+  the state as it is; the convolution's taps in order. The scan's state and the convolution's window
+  are the host's, in and out of each Mamba-2 part in fp16 (about 1 MB a call).
+- **relu²**: the shared expert's on the Neural Engine in fp16, the routed experts' on the host's CPU
+  (`experts.ActReLU2`: the up projection's rows alone, `Act.GateUpRows`). The Neural Engine's
+  perplexity matches the float32 reference's loss: no fp16 overflow seen.
+- The KV cache is 6 KiB a token in fp16 (6 layers × 2 kv heads × 128 × 2): 0.84 GiB at 131072.
 
 ## Reference
 
 The release's `modeling_nemotron_h.py` imports `mamba_ssm` and `causal_conv1d` unconditionally. Its
 `torch_forward` (the path without CUDA) disagrees with itself: the chunked prompt spreads B and C over
 the heads with `repeat(1, 1, heads/groups, 1)` (`[g0, g1, …, g0, g1, …]`), its cached step with
-`expand` (`[g0 × 8, g1 × 8, …]`), as the CUDA kernels do. The programs and the float64 reference
-(`build_test.go`) follow the kernels. A PyTorch reference for `bonsaiai-dev check` needs that path
+`expand` (`[g0 × 8, g1 × 8, …]`), as the CUDA kernels do: loss 11.2 with `repeat`, 5.0 with
+`expand` on the same text. The programs and the float64 reference (`nemotronh_test.go`) follow the
+kernels. A PyTorch reference for `bonsaiai-dev check` needs that path
 fixed and the CUDA imports stubbed (or transformers' own `nemotron_h`, not checked).
 
-The release is 63 GB in bf16. As Qwen4's, the whole model is not compared with PyTorch in fp32; the
-plan is a check of a few blocks a layer at a time (`tools/ref/stream_weights.py`: the first M, E and
-* blocks) and the quantized model's KL and its own answers' perplexity
-([new-model-checklist.md](new-model-checklist.md)).
+The release is 63 GB in bf16. `tools/ref/ref_nemotronh.py` (numpy in float32, a layer at a time: it runs
+on 16 GB) writes each MoE layer's hidden state and the logits; `TestCheckpoint` runs the parts from
+one MoE layer to the next on them (every part under 0.01 relative error, the worst 0.0084 at layers
+17–20) and the experts' packs' KL against them ([moe.md](moe.md)).
 
 ## Snapdragon (ggml: `internal/llm/ggmldec/nemotronh.go`)
 
@@ -380,22 +372,21 @@ products write bf16 (too coarse for the scores), and a head's 128 values fill a 
 
 ## Tests (`internal/llm/nemotronh`)
 
-- `TestAgainstFP64`, `TestPartsOneByOne`: a small model (`MEM*EM-E`: 8 Mamba2 heads of 4 over 2
-  groups, attention 4 over 2, 8 experts of 32, 2 a token) against the float64 reference over 21
-  tokens (two chunks of the scan): the hidden state after each E block, `moe_x_N`, the hidden state
-  after the last block (NoHead), the logits.
-- `TestCachedSteps`: steps of 3, of 4 (valid 4, 2, 4, 1, 3, 4, 3) and of 1 with the host's state.
-- `TestCascade3Config`: the release's config.json, its tensors' shapes, 24 parts.
-- Broken on purpose, 18 ways, each fails: B and C groups interleaved, no D, the norm not grouped, no
-  silu(z), no conv bias, the decay scaled, no state carried between chunks, the state not decayed, no
-  step_valid, no decay within a chunk, relu for relu², no causal mask, no shared expert, the conv taps
-  reversed, the kv heads swapped, the window off by one, `moe_o_N` not added, no final norm.
+- `TestAgainstFP64`: a synthetic model against a float64 forward written from modeling_nemotron_h.py,
+  6.4e-5 relative, one token at a time and 4 rows with padding alike.
+- `TestPagedSteps`, `TestPagedChunkedSteps`: the attention split off to the host, in steps and in
+  chunks.
+- `TestParseConfig`: the release's config.json. `TestDeriveMXFP4`: the derived checkpoint's experts.
+- `TestCheckpoint`, `TestWriteLowbitPack` (the release and the reference's files named by
+  `NEMOTRONH_*`): the parts against the float32 reference; a pack of the experts in a plan.
+- Broken on purpose, each fails: no D skip, the padding not masked, the chunk's decay mask, the
+  convolution's taps reversed, B and C groups tiled; relu² broken in the host's experts fails their
+  test (`experts`).
 
 ## Unresolved
 
-- The host's experts: an ungated layout (up only) and relu² in `experts.Host`, `internal/lowbit` and
-  IRON's MoE kernels; `HostRouted`, `HostDerived` (the experts to MXFP4 and q2k/q3k a layer at a time).
-- The Neural Engine: the scan's state and its products in fp16, `relu2Div`, the chunk length.
+- Apple: the scan's state in fp16 over long contexts (checked over short texts); the quality with the
+  2-bit experts and `experts_swap` in Japanese and agentbench ([moe.md](moe.md)).
 - AMD: checks that share the experts' reads (a kernel of several rows an expert).
 - Snapdragon: the quality of the
   HTP's decode (a token a step KL 0.070 against the CPU's Q8_0, top-1 flips the CPU does not make).

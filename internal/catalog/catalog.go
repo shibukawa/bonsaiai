@@ -14,6 +14,16 @@ import (
 	"strings"
 )
 
+// ExpertsSwap is models.yaml's experts_swap: how a row's choice of a mixture of experts' experts
+// goes for ones in memory, up to Experts of its lowest chosen (0: none) for ones of the next Look
+// within Margin, in calls of at most Rows rows (internal/llm/experts.Swap, the same fields).
+type ExpertsSwap struct {
+	Experts int     `yaml:"experts"`
+	Look    int     `yaml:"look"`
+	Margin  float64 `yaml:"margin"`
+	Rows    int     `yaml:"rows"`
+}
+
 // Kind is what a model is for.
 type Kind string
 
@@ -222,6 +232,9 @@ type Model struct {
 	// ExpertsPrefetch is how many of the next layer's guessed experts the host brings in ahead
 	// (models.yaml's experts_prefetch; 0: as many as a token picks).
 	ExpertsPrefetch int
+	// ExpertsSwap is how a row's choice of experts goes for ones in memory (models.yaml's
+	// experts_swap; none when its Experts is 0).
+	ExpertsSwap ExpertsSwap
 	// ExpertsPlans are the plans of the experts the host runs in internal/lowbit's formats by
 	// name (models.yaml's experts_plans, which Run.Experts names): the recipe's apple.experts
 	// written where a run reads them, as a Mac that takes pinned exports reads no recipe.

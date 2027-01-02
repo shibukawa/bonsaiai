@@ -590,7 +590,7 @@ func expertsPlacement(m chat.Model, idle time.Duration, key string) experts.Plac
 	if idle <= 0 {
 		idle = -1 // never
 	}
-	p := experts.Placement{Core: m.ExpertsCore, Prefetch: m.ExpertsPrefetch, Idle: idle, Ceiling: filepath.Join(chat.ModelDir(m), "experts-usage", "ceiling")}
+	p := experts.Placement{Core: m.ExpertsCore, Prefetch: m.ExpertsPrefetch, Swap: experts.Swap(m.ExpertsSwap), Idle: idle, Ceiling: filepath.Join(chat.ModelDir(m), "experts-usage", "ceiling")}
 	if key != "off" {
 		p.Usage = chat.ExpertsUsage(chat.ModelDir(m), key)
 	}

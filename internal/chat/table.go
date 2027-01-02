@@ -254,6 +254,9 @@ type modelEntry struct {
 	// the pages it reads for nothing push out those in use (Qwen4-35B-A3B's 2). 0: as many as a
 	// token picks.
 	ExpertsPrefetch *int `yaml:"experts_prefetch"`
+	// ExpertsSwap is how a row's choice of experts goes for ones in memory (experts.Placement.Swap:
+	// {experts, look, margin, rows}).
+	ExpertsSwap *catalog.ExpertsSwap `yaml:"experts_swap"`
 	// ExpertsPlans are the plans of the experts in 2 and 3 bits by name (Model.ExpertsPlans).
 	ExpertsPlans *map[string]string `yaml:"experts_plans"`
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
@@ -903,7 +906,7 @@ func (t *table) resolve(name string, seen []string) (*modelEntry, error) {
 		out.Variants = &vs
 	}
 	merge(&out, &modelEntry{Family: e.Family, Tag: e.Tag, Kind: e.Kind, From: e.From, Arch: e.Arch, Machine: e.Machine,
-		Memory: e.Memory, Bytes: e.Bytes, Features: e.Features, NoThink: e.NoThink, Sampling: e.Sampling, Agent: e.Agent, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, Files: e.Files, With: e.With,
+		Memory: e.Memory, Bytes: e.Bytes, Features: e.Features, NoThink: e.NoThink, Sampling: e.Sampling, Agent: e.Agent, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, ExpertsSwap: e.ExpertsSwap, File: e.File, Files: e.Files, With: e.With,
 		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, Chips: e.Chips, NotOn: e.NotOn,
 		Settings: e.Settings, Programs: e.Programs})
 	return &out, nil
@@ -924,6 +927,9 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	}
 	if e.ExpertsPrefetch != nil {
 		m.ExpertsPrefetch = *e.ExpertsPrefetch
+	}
+	if e.ExpertsSwap != nil {
+		m.ExpertsSwap = *e.ExpertsSwap
 	}
 	if e.ExpertsPlans != nil {
 		m.ExpertsPlans = maps.Clone(*e.ExpertsPlans)

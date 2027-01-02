@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
 
@@ -56,6 +57,22 @@ func TestExpertsPlans(t *testing.T) {
 	}
 	if _, err := lowbitPlan(Setup{Name: m.Name, Repo: m.Source(), Experts: "1bit"}); err == nil {
 		t.Error("a plan of no such name taken")
+	}
+	// Nemotron-Labs-Cascade-3-30B-A3B: 2bit on 16 GB, 3bit from 24 GB, and its choice near memory
+	nm, ok := Lookup("Nemotron-Labs-Cascade-3-30B-A3B")
+	if !ok {
+		t.Fatal("no Nemotron-Labs-Cascade-3-30B-A3B")
+	}
+	for gb, want := range map[int]string{16: "2bit", 24: "3bit", 48: "3bit"} {
+		if got := nm.On(gb).Run.Experts; got != want {
+			t.Errorf("Nemotron-Labs-Cascade-3-30B-A3B on %d GB: experts %q, want %q", gb, got, want)
+		}
+	}
+	if s := nm.ExpertsSwap; s.Experts != 3 || s.Margin != 0.3 || s.Look != 0 || s.Rows != 0 {
+		t.Errorf("Nemotron-Labs-Cascade-3-30B-A3B's experts_swap %+v", s)
+	}
+	if m.ExpertsSwap != (catalog.ExpertsSwap{}) {
+		t.Errorf("Qwen4-35B-A3B has an experts_swap %+v", m.ExpertsSwap)
 	}
 	if d := LowbitDir("Qwen/Qwen4-35B-A3B@abc", "2bit"); filepath.Base(d) != "2bit" || filepath.Base(filepath.Dir(d)) != "Qwen4-35B-A3B" {
 		t.Errorf("LowbitDir %s", d)

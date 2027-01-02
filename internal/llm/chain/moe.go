@@ -46,7 +46,10 @@ type moe struct {
 	// ran on, their time and the time of the calls alone
 	Runs, Calls  int
 	Time, Called time.Duration
-	// the rows whose choice ChooseNear made (BONSAIAI_DEV's moe.swap) and the experts it swapped
+	// near is how a row's choice goes for experts in memory (experts.Placement.Swap, with
+	// BONSAIAI_DEV's moe.swap over it); the rows whose choice ChooseNear made and the experts it
+	// swapped
+	near           experts.Swap
 	Asked, Swapped int
 }
 
@@ -97,7 +100,7 @@ func loadMoE(ctx context.Context, c *Chain, rec *llm.ExpertsRecord, p experts.Pl
 		if experts.DebugTime() {
 			fmt.Fprintf(os.Stderr, "chain: the experts of %d layers on the CPU, from %s\n", len(rec.Host.Layers), rec.Host.Checkpoint)
 		}
-		return &moe{shape: rec.Shape, routing: rec.Routing, host: h}, nil
+		return &moe{shape: rec.Shape, routing: rec.Routing, host: h, near: nearOf(p.Swap)}, nil
 	}
 	g, err := c.gr.Compile(ctx, bonsaiai.GraphSource{Path: rec.Program.Path, Units: c.units})
 	if err != nil {
@@ -606,36 +609,29 @@ func (m *moe) runRows(ctx context.Context, mr *moeRows, ml *moeLayer, xs, logits
 	return nil
 }
 
-// near is BONSAIAI_DEV's moe.swap=N (how many of a row's lowest chosen experts may go for one in
-// memory, 0: none, the default), moe.swap-look=N (of how many after the chosen, 4),
-// moe.swap-margin=F (how much lower the other's key may be, 0.05) and moe.swap-rows=N (in calls
-// of at most this many rows, 1: generation alone): Routing.ChooseNear with Host.Resident.
-var (
-	nearOpts sync.Once
-	near     = struct {
-		swaps, look, rows int
-		margin            float32
-	}{look: 4, rows: 1, margin: 0.05}
-)
-
-func readNearOpts() {
+// nearOf is s (models.yaml's experts_swap) with BONSAIAI_DEV's moe.swap=N (how many of a row's
+// lowest chosen experts may go for one in memory, 0: none), moe.swap-look=N (of how many after
+// the chosen), moe.swap-margin=F (how much lower the other's key may be) and moe.swap-rows=N (in
+// calls of at most this many rows) over it: Routing.ChooseNear with Host.Resident.
+func nearOf(s experts.Swap) experts.Swap {
 	if v, ok := experts.DebugOpt("swap"); ok {
-		near.swaps, _ = strconv.Atoi(v)
+		s.Experts, _ = strconv.Atoi(v)
 	}
 	if v, ok := experts.DebugOpt("swap-look"); ok {
-		near.look, _ = strconv.Atoi(v)
+		s.Look, _ = strconv.Atoi(v)
 	}
 	if v, ok := experts.DebugOpt("swap-rows"); ok {
-		near.rows, _ = strconv.Atoi(v)
+		s.Rows, _ = strconv.Atoi(v)
 	}
 	if v, ok := experts.DebugOpt("swap-margin"); ok {
-		f, _ := strconv.ParseFloat(v, 32)
-		near.margin = float32(f)
+		s.Margin, _ = strconv.ParseFloat(v, 64)
 	}
-	if near.swaps > 0 {
+	s = s.Defaults()
+	if s.Experts > 0 && experts.DebugTime() {
 		fmt.Fprintf(os.Stderr, "chain: experts: up to %d of a row's chosen go for one in memory of the next %d within %.3g (calls of up to %d rows)\n",
-			near.swaps, near.look, near.margin, near.rows)
+			s.Experts, s.Look, s.Margin, s.Rows)
 	}
+	return s
 }
 
 // decodeHostRow unpacks row r (of a call of rows) of layer's hidden input and router logits from
@@ -646,10 +642,9 @@ func (m *moe) decodeHostRow(layer int, xs, logits []byte, r, rows int, lg, bias 
 	vecops.F16ToF32(xr, xs[2*r*H:2*(r+1)*H])
 	vecops.F16ToF32(lg, logits[2*r*E:2*(r+1)*E])
 	ir, wr = make([]int, K), make([]float32, K)
-	nearOpts.Do(readNearOpts)
-	if near.swaps > 0 && rows <= near.rows {
+	if n := m.near; n.Experts > 0 && rows <= n.Rows {
 		m.Swapped += m.routing.ChooseNear(lg, bias, ir, wr, func(e int) bool { return m.host.Resident(layer, e) },
-			near.swaps, near.look, near.margin)
+			n.Experts, n.Look, float32(n.Margin))
 		m.Asked++
 		return xr, yr, ir, wr
 	}

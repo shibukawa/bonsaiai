@@ -12,7 +12,7 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 | Qwen3.6-35B-A3B (`qwen3_5_moe`、arch `qwen35moe`、35B、3B) | 40 層 = Gated DeltaNet 30 + 全注意 10、hidden 2048。専門家 256 個 × 中間 512 から 8 個と、sigmoid のゲートつきの共有の専門家 (512) 1 個。bf16 で 72 GB | gpt-oss と同じ形: 専門家は CPU で、派生のチェックポイントの MXFP4 | 専門家は q4。メモリに合わせて置き場 32 / 128 / 全部 | なし |
 | LFM2-8B-A1B (`lfm2_moe`、8.3B、1.5B) | 専門家 32 個から 4 個 | 専門家は Neural Engine で、重みを持たないプログラム (`llm.Routed`)。M2 以降 | なし | なし |
 | Ming-Image-0.2-Design の Ling (`bailing_moe_v2`、Ling-mini-2.0 の形)、画像モデルのテキストエンコーダとして | 20 層 (最初は密)、hidden 2048。専門家 256 個 × 中間 512 から、8 グループのうち 4 グループの中で 8 個 (sigmoid + バイアス)、共有の専門家 1 個 | テキストエンコーダ (`internal/imagegen/ming`): Qwen3.6 の形で、専門家は CPU で派生チェックポイントの MXFP4、固定しない | テキストエンコーダ: 集めたプロンプトのスロット (PR #397) | なし |
-| Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`、31.6B、働くのは 3B) | 52 層 = Mamba-2 が 23 + MoE が 23 + 注意が 6 (GQA 32 / 2、RoPE なし)。1856 の専門家 128 個 (up と down、relu²) から 6 個 (sigmoid + bias、正規化、× 2.5)、共有の専門家が 1 つ | Qwen3.6 の形。専門家はリリースから 3 ビット (internal/lowbit、重みつき) で CPU | なし | なし |
+| Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`、31.6B、働くのは 3B) | 52 層 = Mamba-2 が 23 + MoE が 23 + 注意が 6 (GQA 32 / 2、RoPE なし)。1856 の専門家 128 個 (up と down、relu²) から 6 個 (sigmoid + bias、正規化、× 2.5)、共有の専門家が 1 つ | Qwen3.6 の形。専門家はリリースから 16 GB で 2 ビット、24 GB から 3 ビット (internal/lowbit、重みつき) で CPU | なし | なし |
 | gpt-oss-120b | 36 層、専門家 128 個から 4 個 | — | 確かめただけで models.yaml にはない (採らなかったもの) | — |
 
 - Neural Engine と Intel の NPU は経路の `gather` を回せない。Apple では部品の間でホストが専門家を選ぶ。Intel の形はない。
@@ -24,6 +24,7 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 | gpt-oss-20b、Apple | 専門家を予算まで固定 (6.4 GB) | 全部固定 (12.2 GB) | 全部固定 |
 | Qwen3.6-35B-A3B、AMD | `--expert-places 32` (8.2 GB) | `--expert-places 128` (17.2 GB) | 全部 (26.3 GB) |
 | Qwen3.6-35B-A3B、Apple | 固定しない (2.7 GB とページキャッシュ) | 同じ | 同じ |
+| Nemotron-Labs-Cascade-3-30B-A3B、Apple | 2bit (9.1 GB) とページキャッシュ、メモリに近い選び方 | 3bit (11.7 GB) | 3bit |
 
 - 32 GB の AMD の機械は置き場 128 のまま: 全部 (26 GB) は余裕が少ない。
 - bonsaiai-chat (`internal/chat`) は MoE のモデルで下書きとキャッシュの tier を使わない (採らなかったもの)。
@@ -125,7 +126,7 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 
 ### Apple の Nemotron-Labs-Cascade-3-30B-A3B
 
-NVIDIA の Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`、`internal/llm/nemotronh`)。コーディングのエージェント向けに後から学習したモデル。models.yaml では `develop: true`。
+NVIDIA の Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`、`internal/llm/nemotronh`)。コーディングのエージェント向けに後から学習したモデル。ほかの NPU (Snapdragon、AMD) は [llm-nemotron.ja.md](llm-nemotron.ja.md)。
 
 - **移植。** Qwen3.6 と同じ形: MoE の層ごとに切る (`llm.Routed`)。Neural Engine が Mamba-2 と注意の層、router の logits、共有の専門家を回し、ホストが専門家を選んで CPU で回す (`llm.HostRouted`)。専門家は up と down だけで relu² (`experts.ActReLU2`、`Act.GateUpRows`)。注意に RoPE はない。
   - Mamba-2 の B と C のグループは連続 (ヘッド h はグループ h / 8 を読む)。HF の `torch_forward` のプロンプトの経路はグループを並べ直して (`repeat`) 誤っている: 同じ文で loss 11.2、正しくは 5.0。
@@ -152,7 +153,9 @@ NVIDIA の Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`、`internal/llm/nemotro
 | 上の 9.1 GB のパック | 5.18〜5.88 tok/s | 19〜27 % |
 | 9.1 GB のパック + メモリに近い選び方 (3、0.3) | 6.50 tok/s | 12〜15 % |
 
-- **メモリに近い選び方** (`experts.Routing.ChooseNear`、`Host.Resident`、`chain.moe.decodeHostRow` で。既定は切、`BONSAIAI_DEV=moe.swap=N`): 行の選んだ専門家の下位のうち、メモリに無いものを N 個まで、順位で次の `moe.swap-look` (4) 個のうちメモリにある一番よいものに換える。換えるのは、その key (score と bias) が換えられる方から `moe.swap-margin` 以内のときだけ。重みは選んだ専門家の score を `Choose` と同じに重みにする。`moe.swap-rows` (1) でその行数までの呼び出し (生成) に限る。既定のパックで 3 個、0.3 以内: 3.82 → 4.53 tok/s (+19 %、外れ 36〜39 → 23〜26 %)、MXFP4 の専門家で perplexity +1.3 %。9.1 GB のパックでは perplexity はほとんど変わらない (14.94 → 14.96)。
+  - 既定 (chat が作る 2 ビットのパックと `experts_swap`) で bonsaiai-chat から、メモリの大半が空いている状態: 3 つの答えで 7.5〜8.2 tok/s、メモリに無い専門家 9.5 %。memwatch の最大 5.16 GB (footprint 0.40、固定した専門家 2.95、Neural Engine 2.07)。2 ビットのパックはビルダーで chat が約 29 分で作る (MXFP4 のパック、20 片の校正、リリースからのパック)。
+
+- **メモリに近い選び方** (`experts.Routing.ChooseNear`、`Host.Resident`、`chain.moe.decodeHostRow` で。models.yaml の `experts_swap` (`experts.Placement.Swap`: Nemotron-Cascade-3 は `{experts: 3, margin: 0.3}`、ほかはなし)、その上に `BONSAIAI_DEV=moe.swap=N`): 行の選んだ専門家の下位のうち、メモリに無いものを N 個まで、順位で次の `moe.swap-look` (4) 個のうちメモリにある一番よいものに換える。換えるのは、その key (score と bias) が換えられる方から `moe.swap-margin` 以内のときだけ。重みは選んだ専門家の score を `Choose` と同じに重みにする。`moe.swap-rows` (1) でその行数までの呼び出し (生成) に限る。既定のパックで 3 個、0.3 以内: 3.82 → 4.53 tok/s (+19 %、外れ 36〜39 → 23〜26 %)、MXFP4 の専門家で perplexity +1.3 %。9.1 GB のパックでは perplexity はほとんど変わらない (14.94 → 14.96)。
 - 専門家の使われ方は平ら: 層のよく使う 25 % の専門家が生成のトークンの専門家の 45 %、50 % が 69 % を回す (37 のプロンプト × 150 トークン、`moe.usage` と `moe.trace`)。記録を LRU に通すと (実測の 4.6 tok/s に合わせて)、同じ大きさなら専門家ごとに分けたパック (よく使うものを 3 ビット) も層ごとに分けたパックも同じ速さ: 速さは大きさで決まり、分け方は品質だけを変える。
 - 初回: 変換と Core AI のコンパイルで約 7 分。以後の読み込みは 0.7〜1.6 秒。
 - チャット: ChatML、thinking は既定で入 (`<think>`)、tool の呼び出しは Qwen3-Coder の XML (`internal/chat/nemotronh.go`)。
@@ -402,7 +405,7 @@ Apple:
 
 ## 未解決
 
-- Mac の Nemotron-Cascade-3: 9.1 GB のパックとメモリに近い選び方は測ったが既定ではない (models.yaml に選び方の項目がない)。それでの日本語の品質と agentbench は測っていない。1 トークンの半分の Neural Engine (Mamba-2 の部品が 1 回の呼び出しに約 1 MB の state を出し入れする)。24 GB 以上の Mac は測っていない (3 ビットのパックは収まるはず)。
+- Mac の Nemotron-Cascade-3: 2 ビットのパックとメモリに近い選び方での日本語の品質と agentbench は測っていない。chat が作る 2 ビットのパック (`experts.CalibTexts` で校正) は、上で測ったもの (`NEMOTRONH_STATS`、1152 トークン) と比べていない。1 トークンの半分の Neural Engine (Mamba-2 の部品が 1 回の呼び出しに約 1 MB の state を出し入れする)。24 GB 以上の Mac は測っていない (3 ビットのパックは収まるはず)。
 - Mac の Qwen3.6: プロンプトの専門家の計算 (21 秒のうち読みを除いて約 13 秒)、生成の外れた専門家の読み、眠ったあとのコア (1 コアを回し続けると Neural Engine の部品が遅くなる)、24 GB 以上の Mac は未測定 (予算までの固定、`experts_core`)、KL は未測定、内側の次元 1 の直しが密な Qwen3.5 を変えたか。
 - Mac の gpt-oss: ほかのアプリが忙しい M3 での先読み 2 個と 4 個 (そこで 2 個が遅ければ `fewWhenShort` を 4 に戻す)。層の間が空いた後の立ち上がり (全部固定でも 1 層 0.15〜0.3 ms): ワーカーの起こし方を変えても縮まなかった。
 - AMD の Qwen3.6: 置き場のプロンプト (P = 32 は全部の 2.2 倍。外れの専門家だけ CPU で、プロンプトの間だけ置き場を広げる、などは試していない)、デコードの先読み (ホストの経路が要る)、GPTQ の符号 (`qwen36_gptq.py`、4.3 時間、18 GB) は models.yaml の書き出しに入っていない、デコードのステップを常駐の 1 配列に、プロンプトの専門家を行列演算器に (q4nx のグループのスケールは 2 の冪でないので部分和に掛ける形に組み直す)。
