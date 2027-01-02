@@ -697,9 +697,9 @@ models:
     # experts in Q4_K by its importance matrix, the dense matrices in Q8. Not converted for the
     # Mac (its experts are not gated: experts.Host takes gated ones) nor QNN's packages.
     # memory: measured on a Snapdragon X2 Plus 32 GB with a cache of 32768 and a prompt of 16384
-    # (2026-12-31): the process's working set 18.97 GB at most (its private bytes 4.78), the
-    # system's commit 19.3 GB above idle. 409-421 prompt tokens/s, 21.2 generated at 16384
-    # (25 at the start). bytes: the ggml-hexagon package (v1: model.gguf and tokenizer.tok,
+    # (GenieX v0.14.0, 16000 MiB on the HTP, 2027-01-02): the process's working set 20.41 GB at
+    # most (its private bytes 4.35), the system's commit 20.6 GB above idle. 446-469 prompt
+    # tokens/s, 26.1 generated at 16384 (about 31 at the start). bytes: the ggml-hexagon package (v1: model.gguf and tokenizer.tok,
     # made with bonsaiai-dev models package 2027-01-01, in the NAS's sources)
     # AMD (Ryzen AI 9 365, 59 GB, 2027-01-01): 14.9-15.1 tokens/s (about 12 after 8192 positions,
     # 10.6 after 16384), a prompt of 1024 tokens in 2.3 s (2048 in 3.2, 4096 in 6.6, 8192 in 14.2,
@@ -707,7 +707,7 @@ models:
     # 32768 and a prompt of 16384, 23.1 GB, of which the NPU's pinned buffers 21.6 GB (two prompt
     # passes' buffers among them). bytes: the export's files (21.05 GB)
     machine: 32
-    memory: {amd: 23.1, qualcomm: 19.3}
+    memory: {amd: 23.1, qualcomm: 20.6}
     family: nemotron-cascade3
     tag: 30b-a3b
     kind: chat
