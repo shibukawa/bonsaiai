@@ -10,6 +10,8 @@ change, and the code behind the Go build tag `llamacpp35500` is tuned on it.
   https://github.com/ggml-org/llama.cpp/issues/35500 (from the hexagon 2.0 refactor, #32582).
   On llama.cpp 56354d9 (GenieX v0.13.0's bundle), v81: LFM3 checks of 2 / 3 / 4 rows cost
   1.31 / 1.54 / 1.69 steps before, 1.03 / 1.12 / 1.21 after.
+  The patch is against 56354d9; GenieX v0.14.0 (llama.cpp 223a76a1f, the bundle now pinned)
+  still lacks the fix.
 
 ## Build and test-sign (Windows on ARM, Snapdragon X2)
 

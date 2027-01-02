@@ -28,10 +28,11 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/ggml"
 )
 
-// The SDK of GenieX v0.13.0, whose llama.cpp (b13041) internal/ggml's bindings follow.
+// The SDK of GenieX v0.14.0, whose llama.cpp (223a76a1f; b13041's headers with functions and a type
+// added, none of internal/ggml's bindings changed) internal/ggml's bindings follow.
 const (
-	sdkURL    = "https://github.com/qualcomm/GenieX/releases/download/v0.13.0/geniex-sdk-windows-arm64-v0.13.0.zip"
-	sdkSHA256 = "18ea485669095ece831584f210ed46417c6b2f26e97ea719ce21a2f574becd98"
+	sdkURL    = "https://github.com/qualcomm/GenieX/releases/download/v0.14.0/geniex-sdk-windows-arm64-v0.14.0.zip"
+	sdkSHA256 = "a3d182354d732a1266370aa1cd899696c13bb437e5038292cb7100b3398034a4"
 	sdkLib    = "sdk-windows-arm64/lib/llama_cpp/"
 )
 

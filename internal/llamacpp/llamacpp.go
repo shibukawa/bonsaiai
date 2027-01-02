@@ -34,7 +34,8 @@ type Release struct {
 
 // Releases are the releases whose files are pinned.
 var Releases = map[string]Release{
-	// GenieX v0.13.0's llama.cpp (its third-party/llama.cpp)
+	// GenieX v0.13.0's llama.cpp (its third-party/llama.cpp). The packages are made with it; the
+	// runtime's libraries are GenieX v0.14.0's (tools/ggml/bundle), whose headers only add to it.
 	"b13041": {Commit: "56354d960f6da37d0de1d52f3cc5254b24298423", Assets: map[string][2]string{
 		"windows/arm64": {"llama-b13041-bin-win-cpu-arm64.zip", "11fc88dcd75c5e7d720b2bdf80dc698df711796bdd544177a9d8f1a6058982de"},
 		"windows/amd64": {"llama-b13041-bin-win-cpu-x64.zip", "014e9f29c16027b371c8bb6e73feb77b55a34db41a809ed0feba23d9c8699282"},
