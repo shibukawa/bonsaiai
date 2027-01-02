@@ -5,11 +5,37 @@ import (
 	"sort"
 )
 
+// Swap is how a row's choice of experts goes for ones in memory (ChooseNear): up to Experts of
+// its lowest chosen experts not in memory, each for the best in memory of the next Look (0: 4)
+// whose key is within Margin (0: 0.05), in calls of at most Rows rows (0: 1, generation alone).
+// Experts 0 is none. models.yaml's experts_swap; BONSAIAI_DEV's moe.swap, moe.swap-look,
+// moe.swap-margin and moe.swap-rows are over it.
+type Swap struct {
+	Experts int     `yaml:"experts"`
+	Look    int     `yaml:"look"`
+	Margin  float64 `yaml:"margin"`
+	Rows    int     `yaml:"rows"`
+}
+
+// Defaults is s with its zero fields at their defaults.
+func (s Swap) Defaults() Swap {
+	if s.Look == 0 {
+		s.Look = 4
+	}
+	if s.Margin == 0 {
+		s.Margin = 0.05
+	}
+	if s.Rows == 0 {
+		s.Rows = 1
+	}
+	return s
+}
+
 // ChooseNear is Choose, then up to swaps of the lowest chosen experts that ok rejects (an expert
 // not in memory) go for the best one ok takes of the next look in order, if its key (score and
 // bias) is at least the rejected one's less margin. The weights are the chosen experts' scores as
-// Choose weighs them. It returns how many experts it swapped. The host's run alone uses it (chain's
-// BONSAIAI_DEV moe.swap): the exports do not change with it (model-recipes.yaml leaves this file
+// Choose weighs them. It returns how many experts it swapped. The host's run alone uses it (Swap):
+// the exports do not change with it (model-recipes.yaml leaves this file
 // out of their code).
 func (r Routing) ChooseNear(logits, bias []float32, idx []int, w []float32, ok func(int) bool, swaps, look int, margin float32) int {
 	score, key, order := r.rank(logits, bias)

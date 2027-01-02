@@ -12,7 +12,7 @@ How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B,
 | Qwen3.6-35B-A3B (`qwen3_5_moe`, arch `qwen35moe`, 35B, 3B active) | 40 layers = 30 Gated DeltaNet + 10 full attention, hidden 2048; 256 experts of 512, top 8, plus one shared expert (512) with a sigmoid gate; bf16 72 GB | Same form as gpt-oss: experts on the CPU in MXFP4 from a derived checkpoint | q4 experts; 32 / 128 / all places by memory | No |
 | LFM2-8B-A1B (`lfm2_moe`, 8.3B, 1.5B active) | 32 experts, top 4 | Experts on the Neural Engine in a program without weights (`llm.Routed`); M2 and later | No | No |
 | Ming-Image-0.2-Design's Ling (`bailing_moe_v2`, Ling-mini-2.0's shape), as the image model's text encoder | 20 layers (the first dense), hidden 2048; 256 experts of 512, top 8 from 4 of 8 groups (sigmoid + bias), plus a shared expert | Text encoder (`internal/imagegen/ming`): Qwen3.6's form, experts on the CPU in MXFP4 from a derived checkpoint, none wired | Text encoder: gathered prompt slots (PR #397) | No |
-| Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`, 31.6B, 3B active) | 52 layers = 23 Mamba-2 + 23 MoE + 6 attention (GQA 32 / 2, no RoPE); 128 experts of 1856 (up and down, relu²), top 6 (sigmoid + bias, normalized, × 2.5), plus a shared expert | Qwen3.6's form; experts on the CPU in 3 bits (internal/lowbit, weighted) from the release | No | No |
+| Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`, 31.6B, 3B active) | 52 layers = 23 Mamba-2 + 23 MoE + 6 attention (GQA 32 / 2, no RoPE); 128 experts of 1856 (up and down, relu²), top 6 (sigmoid + bias, normalized, × 2.5), plus a shared expert | Qwen3.6's form; experts on the CPU in 2 bits on 16 GB, 3 from 24 GB (internal/lowbit, weighted) from the release | No | No |
 | gpt-oss-120b | 36 layers, 128 experts, top 4 | — | Checked only, not in models.yaml (see Not adopted) | — |
 
 - The Neural Engine and Intel's NPU cannot do the routing's `gather`. On Apple the host picks the experts between parts. No Intel form exists.
@@ -24,6 +24,7 @@ How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B,
 | gpt-oss-20b, Apple | budget of wired experts (6.4 GB) | all wired (12.2 GB) | all wired |
 | Qwen3.6-35B-A3B, AMD | `--expert-places 32` (8.2 GB) | `--expert-places 128` (17.2 GB) | all experts (26.3 GB) |
 | Qwen3.6-35B-A3B, Apple | none wired (2.7 GB + page cache) | same | same |
+| Nemotron-Labs-Cascade-3-30B-A3B, Apple | 2bit (9.1 GB) + page cache, the choice near memory | 3bit (11.7 GB) | 3bit |
 
 - A 32 GB AMD machine stays on 128 places: all experts (26 GB) leave too little room.
 - bonsaiai-chat (`internal/chat`) turns off drafts and cache tiers for a MoE model (see Not adopted).
@@ -152,7 +153,9 @@ NVIDIA's Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`, `internal/llm/nemotronh`
 | 9.1 GB pack above | 5.18–5.88 tok/s | 19–27 % |
 | 9.1 GB pack + the choice near memory (3, 0.3) | 6.50 tok/s | 12–15 % |
 
-- **The choice near memory** (`experts.Routing.ChooseNear`, `Host.Resident`, in `chain.moe.decodeHostRow`; off by default, `BONSAIAI_DEV=moe.swap=N`): up to N of a row's lowest chosen experts that are not in memory go for the best expert of the next `moe.swap-look` (4) in order that is, if its key (score and bias) is within `moe.swap-margin` of the one it replaces; the weights are the chosen experts' scores as `Choose` weighs them. `moe.swap-rows` (1) limits it to calls of that many rows (generation). With the default pack, 3 experts within 0.3: 3.82 → 4.53 tok/s (+19 %, misses 36–39 → 23–26 %), perplexity +1.3 % on MXFP4 experts; with the 9.1 GB pack it adds nothing to the perplexity (14.94 → 14.96).
+  - The defaults (the 2bit pack chat makes and `experts_swap`) through bonsaiai-chat, most of the memory free: 7.5–8.2 tok/s over three answers, 9.5 % not in memory; memwatch's peak 5.16 GB (footprint 0.40, wired experts 2.95, the Neural Engine 2.07). chat makes the 2bit pack on a builder in about 29 min (the MXFP4 pack, the calibration over 20 pieces, the pack from the release).
+
+- **The choice near memory** (`experts.Routing.ChooseNear`, `Host.Resident`, in `chain.moe.decodeHostRow`; models.yaml's `experts_swap` (`experts.Placement.Swap`: Nemotron-Cascade-3's `{experts: 3, margin: 0.3}`, none for the others), `BONSAIAI_DEV=moe.swap=N` over it): up to N of a row's lowest chosen experts that are not in memory go for the best expert of the next `moe.swap-look` (4) in order that is, if its key (score and bias) is within `moe.swap-margin` of the one it replaces; the weights are the chosen experts' scores as `Choose` weighs them. `moe.swap-rows` (1) limits it to calls of that many rows (generation). With the default pack, 3 experts within 0.3: 3.82 → 4.53 tok/s (+19 %, misses 36–39 → 23–26 %), perplexity +1.3 % on MXFP4 experts; with the 9.1 GB pack it adds nothing to the perplexity (14.94 → 14.96).
 - Expert use is flat: a layer's 25 % most used experts run 45 % of the generated tokens' experts, 50 % run 69 % (37 prompts × 150 tokens, `moe.usage` and `moe.trace`). An LRU replay of the trace (calibrated to the measured 4.6 tok/s) gives the same speed for a pack split by expert (the most used in 3 bits) as for one split by layer at the same size: the size decides the speed, the split only the quality.
 - First start: conversion and the Core AI compile about 7 min; later loads 0.7–1.6 s.
 - Chat: ChatML, thinking on by default (`<think>`), tool calls in Qwen3-Coder's XML (`internal/chat/nemotronh.go`).
@@ -402,7 +405,7 @@ Apple:
 
 ## Open
 
-- Nemotron-Cascade-3 Mac: the 9.1 GB pack and the choice near memory are measured but not the defaults (models.yaml has no field for the choice); Japanese quality and agentbench with them not measured; the Neural Engine's half of a token (each Mamba-2 part passes about 1 MB of state in and out a call); 24 GB and larger Macs not measured (the 3-bit pack should fit).
+- Nemotron-Cascade-3 Mac: Japanese quality and agentbench with the 2bit pack and the choice near memory not measured; the 2bit pack chat makes (calibrated over `experts.CalibTexts`) not measured against the one measured above (`NEMOTRONH_STATS`, 1152 tokens); the Neural Engine's half of a token (each Mamba-2 part passes about 1 MB of state in and out a call); 24 GB and larger Macs not measured (the 3-bit pack should fit).
 - Qwen3.6 Mac: prompt expert compute (about 13 s of 21 s excluding reads); missed-expert reads in generation; cores slow after sleeping (keeping one spinning slows the Neural Engine parts); 24 GB and larger Macs not measured (budget wiring, `experts_core`); KL not measured; whether the inner-dim-1 fix changed dense Qwen3.5.
 - gpt-oss Mac: top-2 vs top-4 prefetch on an M3 with other applications busy (if top 2 is slower there, set `fewWhenShort` back to 4). The wake-up after a gap between layers (0.15–0.3 ms a layer, even all wired): changing how workers are woken did not shorten it.
 - Qwen3.6 AMD: prompt with places (P = 32 is 2.2× all; ideas: compute misses on the CPU, widen places during prompts); decode prefetch (needs host routing); GPTQ codes (`qwen36_gptq.py`, 4.3 h, 18 GB) not in the models.yaml export; one resident array for the decode step; prompt experts on the matrix unit (q4nx group scales are not powers of two and must be applied to partial sums).

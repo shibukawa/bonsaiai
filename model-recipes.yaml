@@ -998,7 +998,11 @@ models:
         --rows, "1024", --context, "32768"]
     apple:
       convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], prompt_rows: 32}
+      # the experts' plans (models.yaml's experts picks one by the machine's memory): 2bit keeps
+      # the first and last three MoE layers (1–6, 47–51) in q3k, the sensitive ones
+      # (docs/design/moe.md)
       experts:
+        2bit: "0-7:q3k/q3k,8-46:q2i/q2k,47-51:q3k/q3k"
         3bit: "0-51:q3k/q3k"
       version: 1
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/hostpack.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/nemotronh, "!internal/llm/nemotronh/derive.go", internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go", "!internal/llm/experts/choosenear.go"]

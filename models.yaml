@@ -74,6 +74,10 @@
 #   experts_prefetch  of a mixture of experts whose experts the host runs: how many of the next
 #                 layer's experts its guess brings in ahead (default: as many as a token picks);
 #                 fewer where the guess is often wrong (its wrong reads push out the pages in use)
+#   experts_swap  of a mixture of experts whose experts the host runs: {experts, look, margin, rows}:
+#                 up to experts of a token's lowest chosen experts not in memory go for the best in
+#                 memory of the next look (4) whose key is within margin (0.05), in calls of at most
+#                 rows (1: generation); none by default (Nemotron-Labs-Cascade-3-30B-A3B: 3 within 0.3)
 #   no_think      answers without thinking unless asked (its chat template's own default)
 #   sampling      how it draws its tokens when a request does not say: {temperature, top_k, top_p,
 #                 repetition}, each given over the default's (temperature 0.1, top_k 50, top_p off,
@@ -694,8 +698,8 @@ models:
     # 32 tokens/s, not 25, but lose more: the quality first, 2026-12-31). Its first layers on the
     # CPU (the HTP's session maps about 16 GiB). AMD: AMD FastFlowLM's Qwen4 decode and prefill
     # overlays as they are (flmdec's NH, model-recipes.yaml), from the same GGUF, the routed
-    # experts in Q4_K by its importance matrix, the dense matrices in Q8. Not converted for the
-    # Mac (its experts are not gated: experts.Host takes gated ones) nor QNN's packages.
+    # experts in Q4_K by its importance matrix, the dense matrices in Q8. Not converted for QNN's
+    # packages.
     # memory: measured on a Snapdragon X2 Plus 32 GB with a cache of 32768 and a prompt of 16384
     # (GenieX v0.14.0, 16000 MiB on the HTP, 2027-01-02): the process's working set 20.41 GB at
     # most (its private bytes 4.35), the system's commit 20.6 GB above idle. 446-469 prompt
@@ -706,15 +710,20 @@ models:
     # 16384 in 34.1: the host's attention, in bf16); memory: the process's resident peak with a cache of
     # 32768 and a prompt of 16384, 23.1 GB, of which the NPU's pinned buffers 21.6 GB (two prompt
     # passes' buffers among them). bytes: the export's files (21.05 GB)
-    # Apple Core AI: as Qwen4-35B-A3B's, the experts on the CPU from a pack of the release's bf16 in
-    # q3k weighted by the importance of their columns (11.7 GB: the loss of the next tokens 0.02
-    # over the reference's on three texts, MXFP4's 0.11, checked on the CPU), the attention split
-    # off to the host (paged). memory and bytes are estimates (not measured)
-    # machine and memory by vendor: Apple's an estimate (not measured), the others measured. Not
+    # Apple Core AI (internal/llm/nemotronh, docs/design/moe.md): as Qwen4-35B-A3B's, the experts on
+    # the CPU from a pack of the release's bf16 weighted by the importance of their columns, the
+    # attention split off to the host (paged). On 16 GB 2bit (9.1 GB: the first and last three MoE
+    # layers in q3k, the middle 17 in q2i/q2k; KL 0.26 / 0.12 / 0.34 on English, code and Japanese
+    # against 3bit's 0.21 / 0.09 / 0.24, perplexity +7 %): the page cache holds more of it, 4.98 →
+    # 5.88 tok/s (M3 16 GB, 200-token answers, the two in turn); from 24 GB 3bit (11.7 GB, every
+    # MoE layer q3k/q3k), which fits. Apple's memory: memwatch's peak over three answers with the
+    # defaults (footprint 0.40, wired experts 2.95, the Neural Engine 2.07), 7.5–8.2 tok/s then
+    # (M3 16 GB, most of the memory free)
+    # machine and memory by vendor, measured. Not
     # develop (the AMD and Snapdragon exports are pinned as released versions); named as the
     # release and the hub's repository (Nemotron-Cascade-3-30B-A3B before, Apple's)
     machine: {amd: 32, apple: 16, qualcomm: 32}
-    memory: {amd: 23.1, apple: 8.0, qualcomm: 20.6}
+    memory: {amd: 23.1, apple: 5.2, qualcomm: 20.6}
     family: nemotron-cascade3
     tag: 30b-a3b
     kind: chat
@@ -729,15 +738,26 @@ models:
     license: {id: openmdw-1.1, url: "https://openmdw.ai/license/1-1/", class: open}
     features: [tools, thinking]
     context: 131072
-    experts: 3bit
+    experts: 2bit
     experts_plans:
+      2bit: "0-7:q3k/q3k,8-46:q2i/q2k,47-51:q3k/q3k"
       3bit: "0-51:q3k/q3k"
-    # the next MoE layer is two layers on (a Mamba layer between): the guess is not measured
+    variants:
+      24: {experts: 3bit}
+    # the guess of the next layer's experts brings in wrong ones that push out those in use: 2 or 4
+    # ahead made the generation 6.5–7.0 tok/s against 7.1–8.4 without (M3 16 GB, 2bit and the swap)
     experts_prefetch: 0
+    # up to 3 of a row's 6 chosen experts not in memory go for ones in memory of the next 4 within
+    # 0.3 of their key (experts.Swap): 2bit 5.18 → 6.50 tok/s, the experts not in memory 23–27 →
+    # 12–15 %, perplexity 14.94 → 14.96; with 3bit 3.82 → 4.53 tok/s (M3 16 GB). The host's experts
+    # of Apple alone run it
+    experts_swap: {experts: 3, margin: 0.3}
     # the model card's (vLLM's defaults it gives): temperature 1.0, top_p 0.95, no top_k
     sampling: {temperature: 1.0, top_k: 0, top_p: 0.95}
-    bytes: {amd: 21.05e9, apple: 14.2e9, qualcomm: 18.91e9}
-    about: "NVIDIA's Nemotron-Labs Cascade-3, a mixture of experts (30B, 3B active) of Mamba-2 and attention layers post-trained for agentic coding: on Snapdragon's NPU with ggml's graphs (its first layers on the CPU) and on AMD's NPU with FastFlowLM's overlays, its experts in 4 bits, a context of 32768; on a Mac with Core AI its experts on the CPU in 3 bits (weighted by their inputs' importance); it reasons first (with tools, the thinking on calls them where without it it answered unasked)"
+    # Apple: the Core AI export (1.79 GB), the host's tables (0.70), the tokenizer and the 2bit
+    # experts (9.08); 24 GB's 3bit takes 11.68 in their place
+    bytes: {amd: 21.05e9, apple: 11.6e9, qualcomm: 18.91e9}
+    about: "NVIDIA's Nemotron-Labs Cascade-3, a mixture of experts (30B, 3B active) of Mamba-2 and attention layers post-trained for agentic coding: on Snapdragon's NPU with ggml's graphs (its first layers on the CPU) and on AMD's NPU with FastFlowLM's overlays, its experts in 4 bits, a context of 32768; on a Mac with Core AI its experts on the CPU in 2 bits on 16 GB and 3 from 24 GB (weighted by their inputs' importance); it reasons first (with tools, the thinking on calls them where without it it answered unasked)"
   FrogNano-4B:
     family: frognano
     tag: 4b

@@ -49,6 +49,9 @@ type Placement struct {
 	// ahead: for experts run once in a while, for a prompt each (Ming-Image's text encoder,
 	// internal/imagegen/ming), whose pages wired would stay taken between the runs.
 	Unwired bool
+	// Swap is how a row's choice goes for experts in memory (models.yaml's experts_swap), none
+	// when its Experts is 0.
+	Swap Swap
 	// Stats, when set, sums the importance of the experts' columns as they run (CollectStats),
 	// every call run a row at a time on the CPU: a calibration's (chat's lowbit packs).
 	Stats *Stats
