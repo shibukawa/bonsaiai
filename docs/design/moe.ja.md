@@ -126,7 +126,7 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 
 ### Apple の Nemotron-Labs-Cascade-3-30B-A3B
 
-NVIDIA の Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`、`internal/llm/nemotronh`)。コーディングのエージェント向けに後から学習したモデル。models.yaml では `develop: true`。
+NVIDIA の Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`、`internal/llm/nemotronh`)。コーディングのエージェント向けに後から学習したモデル。ほかの NPU (Snapdragon、AMD) は [llm-nemotron.ja.md](llm-nemotron.ja.md)。
 
 - **移植。** Qwen3.6 と同じ形: MoE の層ごとに切る (`llm.Routed`)。Neural Engine が Mamba-2 と注意の層、router の logits、共有の専門家を回し、ホストが専門家を選んで CPU で回す (`llm.HostRouted`)。専門家は up と down だけで relu² (`experts.ActReLU2`、`Act.GateUpRows`)。注意に RoPE はない。
   - Mamba-2 の B と C のグループは連続 (ヘッド h はグループ h / 8 を読む)。HF の `torch_forward` のプロンプトの経路はグループを並べ直して (`repeat`) 誤っている: 同じ文で loss 11.2、正しくは 5.0。

@@ -3,22 +3,23 @@
 [English](llm-nemotron.md)
 
 NVIDIA の Nemotron-H の専門家の混合のモデル (`nemotron_h`、NemotronHForCausalLM):
-Nemotron-Labs-Cascade-3-30B-A3B (Nemotron 3 Nano 30B-A3B から事後学習したもの)。開発中で、Qwen4-35B-A3B と
-同じ順に進める ([llm-qwen.ja.md](llm-qwen.ja.md)): Core AI のプログラム (CPU で float64 の参照と照合) と、
-ggml のグラフでの Snapdragon の経路 (`internal/llm/ggmldec`、Snapdragon X2 Plus で動かして測った)、FastFlowLM の
-Qwen4 のオーバーレイでの AMD の NPU の経路 (`internal/llm/flmdec` の NH、Ryzen AI 9 365 で動かして測った) はできた。
-ホストの専門家と派生チェックポイントはまだ。ホストが専門家を回す仕組みは [moe.ja.md](moe.ja.md)。
+Nemotron-Labs-Cascade-3-30B-A3B (Nemotron 3 Nano 30B-A3B から事後学習したもの)。Qwen4-35B-A3B と同じ順に
+進めた ([llm-qwen.ja.md](llm-qwen.ja.md)): Mac では Core AI のプログラムと、ホストの CPU の専門家
+(`internal/llm/nemotronh`、M3 16 GB で動かして測った)、ggml のグラフでの Snapdragon の経路 (`internal/llm/ggmldec`、
+Snapdragon X2 Plus で動かして測った)、FastFlowLM の Qwen4 のオーバーレイでの AMD の NPU の経路
+(`internal/llm/flmdec` の NH、Ryzen AI 9 365 で動かして測った)。Mac の専門家をホストがどう回すか、そのパックと
+数字は [moe.ja.md](moe.ja.md)。
 
 ## 状態
 
 | 部分 | 状態 |
 |---|---|
-| `internal/llm/nemotronh` (arch `nemotron_h_moe`、ホワイトリストに登録) | config、E のブロックで切った Core AI のプログラム、ホストが持つ KV キャッシュ・畳み込みの窓・走査の状態 |
-| 確かめたこと | CPU インタプリタ (milcpu) で float64 の参照と: ロジットの相対誤差 2.1e-7。3 トークンずつ、途中に詰め物のある 4 トークンずつ、1 トークンずつで 2.2e-7 (Windows x64) |
+| `internal/llm/nemotronh` (arch `nemotron_h`、ホワイトリストに登録) | config、MoE の層ごとに切った Core AI のプログラム (`llm.Routed`)、ホストの専門家 (up と down、relu²: `experts.ActReLU2`)、派生の MXFP4 のチェックポイントと 2・3 ビットのパック (`llm.HostLowbit`)。ホストが持つ KV キャッシュ・畳み込みの窓・走査の状態 |
+| 確かめたこと | 合成モデルを float64 の forward と (`TestAgainstFP64`): 相対誤差 6.4e-5。リリースを CPU インタプリタで (fp16 のプログラム、bf16 の専門家) `tools/ref/ref_nemotronh.py` と: 次のトークン 45 / 45、KL 0.0000。Neural Engine の perplexity は float32 の参照の loss と合う (M3 16 GB) |
 | Snapdragon (ggml) | `ggmldec.OpenNemotronH` と `WriteNemotronHGGUF`: HTP0 (層 7-51) と CPU (層 0-6) で動く。測った値は「Snapdragon」。チャットのエンジンで動く (`internal/chat` の ggml のモデル、チャットの書式 `NemotronH`) |
-| カタログ | models.yaml の `Nemotron-Labs-Cascade-3-30B-A3B` (32 GB の機械、Snapdragon だけ)、レシピの `qualcomm.ggml` (専門家 Q4_0: 品質優先、キャッシュ 32768)。`ggml-hexagon` のパッケージ v1 (model.gguf と tokenizer.tok、18.91 GB) は `bonsaiai-dev models package` が書き (`WriteNemotronHCascade3GGUF`)、ソースに置いた。bonsaiaid 経由の `bonsaiai-chat` がそこから答える。ハブにも置いた (`bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B` の c07cf388、models.yaml の `hub`) |
+| カタログ | models.yaml の `Nemotron-Labs-Cascade-3-30B-A3B` (Apple は 16 GB から: 専門家は 16 GB で 2 ビット、24 GB から 3 ビット、`experts_swap`。AMD と Snapdragon は 32 GB から)、レシピの `qualcomm.ggml` (専門家 Q4_0: 品質優先、キャッシュ 32768)。`ggml-hexagon` のパッケージ v1 (model.gguf と tokenizer.tok、18.91 GB) は `bonsaiai-dev models package` が書き (`WriteNemotronHCascade3GGUF`)、ソースに置いた。bonsaiaid 経由の `bonsaiai-chat` がそこから答える。ハブにも置いた (`bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B` の c07cf388、models.yaml の `hub`) |
 | AMD (FastFlowLM のオーバーレイ) | `flmdec.NHModel`: デコードは Qwen4 のデコードのオーバーレイ、プロンプトはそのプリフィルのオーバーレイで、どちらもそのまま使う (「AMD」)。チャットのエンジンがそのエクスポートを動かす (`internal/chat` の `loadFLMNH`)。レシピの `amd` (`flm_nemotronh_prepare.py`、finish の `flm: nemotronh`) は版 1。`bonsaiai-dev models package` で作り (36 分。GGUF はハブから読む)、NAS のソースに置いて固定した (models.yaml の `exports`)。NAS だけから動くことを確かめた (NAS だけの確認、2027-01-01)。ハブにも置いた (`bonsaiai/Nemotron-Labs-Cascade-3-30B-A3B` の eb861854、models.yaml の `hub`。ファイルの SHA-256 をエントリと照合済み) |
-| まだのもの | ホストの専門家 (ゲートなし、relu²。`experts` はゲート付きだけ)、派生チェックポイント、Neural Engine |
+| まだのもの | Apple の書き出しの hub への公開 (models.yaml の apple の `hub` と `exports`)、QNN のパッケージ |
 | トークナイザー | `internal/tokenizer` の `tekken` の型 (Mistral のパターン): リリースの `tokenizer.json` で、正解 45 件とランダムな文字列 3045 件が HF tokenizers と一致 |
 | 走らせていないもの | リリースでの `bonsaiai-dev check` (PyTorch の参照がない。「参照」を参照) |
 
@@ -43,39 +44,32 @@ hidden 2688、語彙 131072、出力層は共有しない。
 
 ## プログラム (Core AI)
 
-E のブロックで切る (`llm.PlanRouted`): 24 パート。E ブロック N から始まるパートは、
-ルーティングされた専門家の `moe_o_N` を足し、その後の Mamba2 と注意のブロックを、次の E ブロックの norm
-(`moe_x_N`)、ルータのロジット (`moe_logits_N`、重みは fp16)、共有の専門家まで回す。なので 1 つのパートが E ブロックの
-後の複数のブロックを持つことがあり、`blocks.BuildRouted` (1 パートにルーティングされた層 1 つ) は
-それを組み立てない。どの書き出しのコードにも入る `internal/llm/blocks` (`internal/recipe` の版のテスト) を
-変えずに、このパッケージがパートを自分で書く。Qwen4 は 41
-パートに切れる。M1 が全速で呼べるのは 30 パートまで ([llm-qwen.ja.md](llm-qwen.ja.md))。
+MoE の層ごとに切る (`llm.Routed`、Qwen3.6 と同じ): パートは、MoE の層のルーティングした専門家の出力から、
+次の MoE の層のルータのロジット (`moe_logits_N`)、その入力 (`moe_x_N`)、共有の専門家までを、間の Mamba-2 と注意の
+層ごと回す。パートはページングした注意の層から始まることもある (`routed.go`)。1 つのプログラムに 30 パート
+(`q1`、プロンプトには `q32-last`)、lut8 (ヘッドは lut6r)、注意は 1024〜8192 の塊でホストに切り出す (`paged`)。
+全部 Neural Engine で動く (M3)。
 
-- **塊ごとの走査** (`ssdChunks`、16 行): Mamba2 は Gated DeltaNet の塊の形から delta rule の補正を除いたもの
-  (q = C、k = B、v = x·dt、減衰の対数 dt·A)。塊の中の dt·A の累積和を G として:
-  `y = ((C Bᵀ) ∘ exp(G_t − G_j) ∘ tril) v + exp(G) ∘ (C S₀)`、`S = exp(G_c) S₀ + Bᵀ (exp(G_c − G_j) ∘ v)`。累積和とその差は
-  dt·A の行への linear (Qwen3.5 のもの) で、差は exp の前に 0 以下に切る。1 行の塊は、内側の次元 1 の matmul
-  (Neural Engine で誤る) でなく broadcast の積で計算する。
-- **ホストが持つ状態**: `kv_k_N`、`kv_v_N` (注意)、Mamba2 ブロックごとの `win_conv_N` (3 行 × 6144) と `st_ssm_N`
-  (1, 64, 128, 64)。`step_valid` を dt に掛けるので、詰め物の行は状態を減衰させず、書きもしない。`step_window` が
-  ステップのトークンの後の畳み込みの窓を選ぶ。
-- **fp16 の relu²**: up の出力を 8 で割ってから relu² にし、down の重みを 64 倍する (`relu2Div`)。256 以上の二乗は fp16
-  の範囲を超える。8 で足りるかはリリースで測っていない。
-
-状態は fp32 で 23 × 2 MiB (vLLM は fp32 で持つ、`--mamba-ssm-cache-dtype float32`)。プログラムは fp16 で持ち、Neural
-Engine ではまだ確かめていない。KV キャッシュは fp16 で 1 トークン 6 KiB (6 層 × kv ヘッド 2 × 128 × 2)。
+- **Mamba-2**: B と C は連続したグループ (ヘッド h はグループ h / 8 を読む)。CUDA のカーネルと同じ。ステップの行に
+  わたる走査で、減衰は exp の前に 0 以下に切る。詰め物の行 (`step_valid`) は状態をそのままにする。畳み込みのタップは
+  順どおり。走査の状態と畳み込みの窓はホストが持ち、Mamba-2 のパートごとに fp16 で出し入れする (1 回の呼び出しに約 1 MB)。
+- **relu²**: 共有の専門家のものは Neural Engine で fp16、ルーティングした専門家のものはホストの CPU
+  (`experts.ActReLU2`: up の行だけ、`Act.GateUpRows`)。Neural Engine の perplexity は float32 の参照の loss と合い、
+  fp16 の溢れは見えない。
+- KV キャッシュは fp16 で 1 トークン 6 KiB (6 層 × kv ヘッド 2 × 128 × 2)。131072 で 0.84 GiB。
 
 ## 参照
 
 リリースの `modeling_nemotron_h.py` は `mamba_ssm` と `causal_conv1d` を無条件に import する。その `torch_forward`
 (CUDA なしの道) は自分と食い違う: 塊で読むプロンプトは B と C を `repeat(1, 1, heads/groups, 1)` でヘッドに広げ
 (`[g0, g1, …, g0, g1, …]`)、キャッシュを使う 1 ステップは CUDA のカーネルと同じく `expand` で広げる
-(`[g0 × 8, g1 × 8, …]`)。プログラムと float64 の参照 (`build_test.go`) はカーネルに従う。`bonsaiai-dev check` 用の
+(`[g0 × 8, g1 × 8, …]`)。同じ文で `repeat` では loss 11.2、`expand` では 5.0。プログラムと float64 の参照
+(`nemotronh_test.go`) はカーネルに従う。`bonsaiai-dev check` 用の
 PyTorch の参照には、その道を直し、CUDA の import を差し替える必要がある (transformers 自体の `nemotron_h` は未確認)。
 
-リリースは bf16 で 63 GB。Qwen4 と同じく、モデル全体を fp32 の PyTorch とは比べない。予定は、層ごとに読む少数の
-ブロックの照合 (`tools/ref/stream_weights.py`: 最初の M、E、* のブロック) と、量子化したモデルの KL とモデル自身の
-答えのパープレキシティ ([new-model-checklist.ja.md](new-model-checklist.ja.md))。
+リリースは bf16 で 63 GB。`tools/ref/ref_nemotronh.py` (float32 の numpy で 1 層ずつ。16 GB で動く) が MoE の層ごとの
+隠れ状態とロジットを書く。`TestCheckpoint` は、その上で MoE の層から次の MoE の層までのパートを回し (どのパートも
+相対誤差 0.01 未満、最大は 17〜20 層の 0.0084)、専門家のパックの KL をそれと比べる ([moe.ja.md](moe.ja.md))。
 
 ## Snapdragon (ggml: `internal/llm/ggmldec/nemotronh.go`)
 
@@ -345,21 +339,19 @@ sgemm の 1.3〜2.2 倍。キーと値はパスごとに 1 回詰める): 16384 
 
 ## テスト (`internal/llm/nemotronh`)
 
-- `TestAgainstFP64`、`TestPartsOneByOne`: 小さなモデル (`MEM*EM-E`: 4 のヘッド 8 個とグループ 2 つの Mamba2、注意 4 対 2、
-  32 の専門家 8 個から 2 個) を 21 トークン (走査の塊 2 つ) で float64 の参照と比べる: 各 E ブロックの後の隠れ状態、
-  `moe_x_N`、最後のブロックの後の隠れ状態 (NoHead)、ロジット。
-- `TestCachedSteps`: ホストの状態で 3 トークンずつ、4 トークンずつ (有効 4、2、4、1、3、4、3)、1 トークンずつ。
-- `TestCascade3Config`: リリースの config.json、そのテンソルの形、24 パート。
-- わざと 18 通り壊すと、どれも失敗する: B と C のグループを交互に、D なし、グループに分けない norm、silu(z) なし、
-  畳み込みのバイアスなし、減衰の倍率違い、塊の間で状態を渡さない、状態を減衰させない、step_valid なし、塊の中の
-  減衰なし、relu² の代わりに relu、因果的マスクなし、共有の専門家なし、畳み込みのタップを逆順に、kv ヘッドの入れ替え、
-  窓の 1 行ずれ、`moe_o_N` を足さない、最終 norm なし。
+- `TestAgainstFP64`: 合成モデルを modeling_nemotron_h.py から書いた float64 の forward と比べる。相対誤差 6.4e-5。
+  1 トークンずつでも、詰め物つきの 4 行でも同じ。
+- `TestPagedSteps`、`TestPagedChunkedSteps`: ホストに切り出した注意を、ステップごとと塊ごとで。
+- `TestParseConfig`: リリースの config.json。`TestDeriveMXFP4`: 派生チェックポイントの専門家。
+- `TestCheckpoint`、`TestWriteLowbitPack` (リリースと参照のファイルは `NEMOTRONH_*` で指定): パートを float32 の参照と。
+  計画どおりの専門家のパック。
+- わざと壊すと、どれも失敗する: D のスキップなし、詰め物のマスクなし、塊の減衰のマスク、畳み込みのタップを逆順に、
+  B と C のグループを並べ直す。ホストの専門家の relu² を壊すと、そのテスト (`experts`) が失敗する。
 
 ## 未解決
 
-- ホストの専門家: ゲートなしの並び (up だけ) と relu² を `experts.Host`、`internal/lowbit`、IRON の MoE のカーネルに。
-  `HostRouted`、`HostDerived` (専門家を層ごとに MXFP4 と q2k/q3k に)。
-- Neural Engine: 走査の状態とその積の fp16、`relu2Div`、塊の長さ。
+- Apple: 長い文脈での走査の状態の fp16 (短い文で確かめただけ)。2 ビットの専門家と `experts_swap` での日本語と
+  agentbench の品質 ([moe.ja.md](moe.ja.md))。
 - AMD: 専門家の読み込みを行の間で共有する検査 (専門家 1 つで複数行を計算するカーネル)。
 - Snapdragon: HTP のデコードの品質 (CPU の
   Q8_0 に対して 1 トークンずつの KL 0.070。CPU では起きない top-1 の入れ替わり)。

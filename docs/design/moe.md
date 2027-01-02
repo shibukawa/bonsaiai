@@ -126,7 +126,7 @@ How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B,
 
 ### Nemotron-Labs-Cascade-3-30B-A3B on Apple
 
-NVIDIA's Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`, `internal/llm/nemotronh`), post-trained for coding agents. models.yaml marks it `develop: true`.
+NVIDIA's Nemotron-Labs-Cascade-3-30B-A3B (`nemotron_h`, `internal/llm/nemotronh`), post-trained for coding agents. Its other NPUs (Snapdragon, AMD) are in [llm-nemotron.md](llm-nemotron.md).
 
 - **Port.** As Qwen3.6's form: the model is cut at every MoE layer (`llm.Routed`). The Neural Engine runs the Mamba-2 and attention layers, the routers' logits and the shared experts; the host picks the experts and runs them on the CPU (`llm.HostRouted`). The experts are up and down only with relu² (`experts.ActReLU2`, `Act.GateUpRows`). The attention has no RoPE.
   - Mamba-2's B and C groups are contiguous (head h reads group h / 8). HF's `torch_forward` prefill path tiles them (`repeat`) and is wrong: loss 11.2 against 5.0 on the same text.
