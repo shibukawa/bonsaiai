@@ -37,12 +37,12 @@ type hostPrefill struct {
 }
 
 type prefillSlot struct {
-	req                            *bonsaiai.Request
+	req                           *bonsaiai.Request
 	x, gu, dn, gs, ds, rw, gb, db *bonsaiai.Buffer
-	y                              *bonsaiai.Buffer
-	all                            []*bonsaiai.Buffer
-	lastLayer                      *hostLayer
-	lastExp                        []int
+	y                             *bonsaiai.Buffer
+	all                           []*bonsaiai.Buffer
+	lastLayer                     *hostLayer
+	lastExp                       []int
 }
 
 func (s *prefillSlot) close() {
@@ -72,7 +72,8 @@ func (h *Host) EnablePrefillNPU(gr bonsaiai.GraphRunner, units string) {
 		return
 	}
 	H, I := h.shape.Hidden, h.shape.Inter
-	if H < 256 || I < 128 || H%32 != 0 || I%32 != 0 {
+	if H < 256 || I < 128 || H%32 != 0 || I%32 != 0 || h.act.Kind == ActReLU2 {
+		// (its program takes a gate and an up projection)
 		return
 	}
 	G, M, minRows := 8, 64, 24

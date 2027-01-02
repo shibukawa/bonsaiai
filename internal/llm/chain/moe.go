@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,8 @@ type moe struct {
 	// ran on, their time and the time of the calls alone
 	Runs, Calls  int
 	Time, Called time.Duration
+	// the rows whose choice ChooseNear made (BONSAIAI_DEV's moe.swap) and the experts it swapped
+	Asked, Swapped int
 }
 
 // report prints what the experts took with BONSAIAI_DEV's moe.time.
@@ -55,6 +58,10 @@ func (m *moe) report() {
 	ms := func(d time.Duration, n int) float64 { return float64(d.Microseconds()) / 1e3 / float64(n) }
 	fmt.Fprintf(os.Stderr, "chain: experts: %d runs, %d layer rows; %.2f ms a layer row (the program's calls %.2f), %.1f ms a run\n",
 		m.Runs, m.Calls, ms(m.Time, m.Calls), ms(m.Called, m.Calls), ms(m.Time, max(m.Runs, 1)))
+	if m.Asked > 0 {
+		fmt.Fprintf(os.Stderr, "chain: experts: %d experts of %d rows' choices went for ones in memory (%.2f a row)\n",
+			m.Swapped, m.Asked, float64(m.Swapped)/float64(m.Asked))
+	}
 }
 
 // moeRows is a loaded program of one expert on the rows of a call.
@@ -525,7 +532,7 @@ func (m *moe) runMany(ctx context.Context, layer int, xs, logits, out [][]byte, 
 	for c := range xs {
 		clear(out[c])
 		for r := range rows[c] {
-			xr, yr, ir, wr := m.decodeHostRow(xs[c], logits[c], r, lg, m.host.ChoiceBias(layer))
+			xr, yr, ir, wr := m.decodeHostRow(layer, xs[c], logits[c], r, rows[c], lg, m.host.ChoiceBias(layer))
 			from, x, y, idx, w = append(from, at{c, r}), append(x, xr), append(y, yr), append(idx, ir), append(w, wr)
 			if len(from) == maxBatch {
 				if err := flush(); err != nil {
@@ -599,13 +606,53 @@ func (m *moe) runRows(ctx context.Context, mr *moeRows, ml *moeLayer, xs, logits
 	return nil
 }
 
-// decodeHostRow unpacks row r's hidden input and router logits from fp16 and selects its top-k experts.
-func (m *moe) decodeHostRow(xs, logits []byte, r int, lg, bias []float32) (xr, yr []float32, ir []int, wr []float32) {
+// near is BONSAIAI_DEV's moe.swap=N (how many of a row's lowest chosen experts may go for one in
+// memory, 0: none, the default), moe.swap-look=N (of how many after the chosen, 4),
+// moe.swap-margin=F (how much lower the other's key may be, 0.05) and moe.swap-rows=N (in calls
+// of at most this many rows, 1: generation alone): Routing.ChooseNear with Host.Resident.
+var (
+	nearOpts sync.Once
+	near     = struct {
+		swaps, look, rows int
+		margin            float32
+	}{look: 4, rows: 1, margin: 0.05}
+)
+
+func readNearOpts() {
+	if v, ok := experts.DebugOpt("swap"); ok {
+		near.swaps, _ = strconv.Atoi(v)
+	}
+	if v, ok := experts.DebugOpt("swap-look"); ok {
+		near.look, _ = strconv.Atoi(v)
+	}
+	if v, ok := experts.DebugOpt("swap-rows"); ok {
+		near.rows, _ = strconv.Atoi(v)
+	}
+	if v, ok := experts.DebugOpt("swap-margin"); ok {
+		f, _ := strconv.ParseFloat(v, 32)
+		near.margin = float32(f)
+	}
+	if near.swaps > 0 {
+		fmt.Fprintf(os.Stderr, "chain: experts: up to %d of a row's chosen go for one in memory of the next %d within %.3g (calls of up to %d rows)\n",
+			near.swaps, near.look, near.margin, near.rows)
+	}
+}
+
+// decodeHostRow unpacks row r (of a call of rows) of layer's hidden input and router logits from
+// fp16 and selects its top-k experts: some of them near in memory with BONSAIAI_DEV's moe.swap.
+func (m *moe) decodeHostRow(layer int, xs, logits []byte, r, rows int, lg, bias []float32) (xr, yr []float32, ir []int, wr []float32) {
 	H, E, K := m.shape.Hidden, m.shape.Experts, m.shape.TopK
 	xr, yr = make([]float32, H), make([]float32, H)
 	vecops.F16ToF32(xr, xs[2*r*H:2*(r+1)*H])
 	vecops.F16ToF32(lg, logits[2*r*E:2*(r+1)*E])
 	ir, wr = make([]int, K), make([]float32, K)
+	nearOpts.Do(readNearOpts)
+	if near.swaps > 0 && rows <= near.rows {
+		m.Swapped += m.routing.ChooseNear(lg, bias, ir, wr, func(e int) bool { return m.host.Resident(layer, e) },
+			near.swaps, near.look, near.margin)
+		m.Asked++
+		return xr, yr, ir, wr
+	}
 	m.routing.Choose(lg, bias, ir, wr)
 	return xr, yr, ir, wr
 }
@@ -622,7 +669,7 @@ func (m *moe) runHost(layer int, xs, logits, out []byte, rows int) error {
 	y := make([][]float32, rows)
 	lg := make([]float32, E)
 	for r := range rows {
-		x[r], y[r], idx[r], w[r] = m.decodeHostRow(xs, logits, r, lg, m.host.ChoiceBias(layer))
+		x[r], y[r], idx[r], w[r] = m.decodeHostRow(layer, xs, logits, r, rows, lg, m.host.ChoiceBias(layer))
 	}
 	if err := m.host.Run(layer, x, idx, w, y); err != nil {
 		return fmt.Errorf("chain: layer %d's experts: %w", layer, err)

@@ -30,7 +30,8 @@ func MXFP4Names(layer int, bias bool) MXFP4 {
 // WriteMXFP4File writes the experts of layers into one safetensors file at path in the form the
 // host runs them on its CPU (Host, HostRecord): for each layer the experts' gate and up
 // projections in MXFP4 with their rows interleaved (the gate's row j as row 2j, the up's as
-// 2j+1), the down projection in MXFP4, and with names' Bias the layer's bias of the choice in
+// 2j+1), or of experts without a gate (Names.Gate nil: Nemotron-H's, ActReLU2) the up's rows
+// alone, the down projection in MXFP4, and with names' Bias the layer's bias of the choice in
 // F32, under MXFP4Names. get reads a checkpoint tensor as float32. A layer's experts are encoded
 // over the CPU's cores as the file reaches it, so that one layer of them is in memory. It returns
 // the record's layers.
@@ -50,6 +51,10 @@ func WriteMXFP4File(path string, sh Shape, layers []int, names func(layer int) N
 		bias           []byte
 		err            error
 	}
+	GU := 2 * I // the rows of the first projection
+	if names(layers[0]).Gate == nil {
+		GU = I
+	}
 	data := map[int]*layerData{}
 	var current *layerData // the layer encoded last: one is held at a time
 	load := func(l int) (*layerData, error) {
@@ -60,12 +65,15 @@ func WriteMXFP4File(path string, sh Shape, layers []int, names func(layer int) N
 			}
 			current = d
 			n := names(l)
-			d.gw, d.ge = make([]byte, E*2*I*H/2), make([]byte, E*2*I*H/mxfp4.Block)
+			d.gw, d.ge = make([]byte, E*GU*H/2), make([]byte, E*GU*H/mxfp4.Block)
 			d.dw, d.de = make([]byte, E*H*I/2), make([]byte, E*H*I/mxfp4.Block)
 			d.err = syncx.ForEachIndexAll(context.Background(), runtime.NumCPU(), E, func(_ context.Context, e int) error {
-				gate, err := get(n.Gate(e))
-				if err != nil {
-					return err
+				var gate []float32
+				if GU == 2*I {
+					var err error
+					if gate, err = get(n.Gate(e)); err != nil {
+						return err
+					}
 				}
 				up, err := get(n.Up(e))
 				if err != nil {
@@ -75,10 +83,14 @@ func WriteMXFP4File(path string, sh Shape, layers []int, names func(layer int) N
 				if err != nil {
 					return err
 				}
-				if len(gate) != I*H || len(up) != I*H || len(down) != H*I {
+				if (GU == 2*I && len(gate) != I*H) || len(up) != I*H || len(down) != H*I {
 					return fmt.Errorf("experts: layer %d expert %d: projections of %d, %d and %d values, want %d", l, e, len(gate), len(up), len(down), H*I)
 				}
-				for j := 0; j < I; j++ {
+				for j := 0; j < I && GU == I; j++ {
+					o := (e*I + j) * H
+					mxfp4.Encode(d.gw[o/2:(o+H)/2], d.ge[o/mxfp4.Block:(o+H)/mxfp4.Block], up[j*H:(j+1)*H])
+				}
+				for j := 0; j < I && GU == 2*I; j++ {
 					for k, src := range [2][]float32{gate[j*H : (j+1)*H], up[j*H : (j+1)*H]} {
 						o := (e*2*I + 2*j + k) * H
 						mxfp4.Encode(d.gw[o/2:(o+H)/2], d.ge[o/mxfp4.Block:(o+H)/mxfp4.Block], src)
@@ -127,8 +139,8 @@ func WriteMXFP4File(path string, sh Shape, layers []int, names func(layer int) N
 		recs[l] = n
 		g, d := H/mxfp4.Block, I/mxfp4.Block
 		outs = append(outs,
-			safetensors.Out{Name: n.GateUpBlocks, DType: "U8", Shape: []int{E, 2 * I, g, 16}, Size: int64(E * 2 * I * H / 2), Data: lazy(l, func(d *layerData) []byte { return d.gw })},
-			safetensors.Out{Name: n.GateUpScales, DType: "U8", Shape: []int{E, 2 * I, g}, Size: int64(E * 2 * I * g), Data: lazy(l, func(d *layerData) []byte { return d.ge })},
+			safetensors.Out{Name: n.GateUpBlocks, DType: "U8", Shape: []int{E, GU, g, 16}, Size: int64(E * GU * H / 2), Data: lazy(l, func(d *layerData) []byte { return d.gw })},
+			safetensors.Out{Name: n.GateUpScales, DType: "U8", Shape: []int{E, GU, g}, Size: int64(E * GU * g), Data: lazy(l, func(d *layerData) []byte { return d.ge })},
 			safetensors.Out{Name: n.DownBlocks, DType: "U8", Shape: []int{E, H, d, 16}, Size: int64(E * H * I / 2), Data: lazy(l, func(d *layerData) []byte { return d.dw })},
 			safetensors.Out{Name: n.DownScales, DType: "U8", Shape: []int{E, H, d}, Size: int64(E * H * d), Data: lazy(l, func(d *layerData) []byte { return d.de })})
 		if bias {

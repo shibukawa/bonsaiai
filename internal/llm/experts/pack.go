@@ -47,7 +47,7 @@ func writePack(rec *HostRecord, dir string, replace func(l int, name string) (ou
 	var out []safetensors.Out
 	for _, l := range slices.Sorted(maps.Keys(rec.Layers)) {
 		n, _ := routerNames(rec, l) // the router and norm the prefetcher reads, gpt-oss's named by it
-		for _, name := range []string{n.GateUpBlocks, n.GateUpScales, n.DownBlocks, n.DownScales, n.GateUpBias, n.DownBias, n.Router, n.RouterBias, n.Norm} {
+		for _, name := range []string{n.GateUpBlocks, n.GateUpScales, n.DownBlocks, n.DownScales, n.GateUpBias, n.DownBias, n.Router, n.RouterBias, n.Norm, n.ChoiceBias} {
 			if name == "" {
 				continue
 			}

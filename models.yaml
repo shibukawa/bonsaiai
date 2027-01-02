@@ -685,6 +685,33 @@ models:
     # and its export with the tier take 3.3 GB more, the MXFP4 experts from 48 GB 7.1 more
     bytes: {amd: 29.01e9, apple: 27.14e9}
     about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: on AMD's NPU its experts in 2 bits on 16 GB (48 of each layer's 256 in its memory, the others read from the disk when chosen), 3 bits on 24 GB and 4 bits from 48 GB, a context of 131072 (its sparse attention's indexer and attention on the CPU, the keys and values in 4 bits on 16 GB, 8 on 24); on a Mac with Core AI its experts on the CPU, in 2 bits on 16 GB and 3 bits on 24 and 32 GB (weighted by their inputs' importance, from the release) and in 4 bit MXFP4 from 48 GB, and its n-gram table in 4 bits mapped from the disk, a context of 131072 (its caches in 4 bits on 16 GB, 8 on 24); it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
+  Nemotron-Cascade-3-30B-A3B:
+    # NVIDIA's Nemotron-Labs-Cascade-3-30B-A3B (nemotron_h: 23 Mamba-2, 23 mixture of experts and 6
+    # attention layers; 128 experts of 2688 x 1856 a layer, 6 a token, relu² with no gate, and a
+    # shared expert; 31.6B, 3B active; docs/design/llm-models.md). In development.
+    # Apple Core AI: as Qwen4-35B-A3B's, the experts on the CPU from a pack of the release's bf16 in
+    # q3k weighted by the importance of their columns (11.7 GB: the loss of the next tokens 0.02
+    # over the reference's on three texts, MXFP4's 0.11, checked on the CPU), the attention split
+    # off to the host (paged). memory and bytes are estimates (not measured)
+    develop: true
+    machine: 16
+    memory: {apple: 8.0}
+    family: nemotron-cascade3
+    tag: 30b-a3b
+    kind: chat
+    from: hf:nvidia/Nemotron-Labs-Cascade-3-30B-A3B@382ac0c782af4bf77e1648df08cbfd219b99dcf1
+    license: {id: openmdw-1.1, url: "https://openmdw.ai/license/1-1/", class: open}
+    features: [tools, thinking]
+    context: 131072
+    experts: 3bit
+    experts_plans:
+      3bit: "0-51:q3k/q3k"
+    # the next MoE layer is two layers on (a Mamba layer between): the guess is not measured
+    experts_prefetch: 0
+    # the model card's: temperature 1.0, top_p 0.95
+    sampling: {temperature: 1.0, top_p: 0.95}
+    bytes: {apple: 14.2e9}
+    about: "NVIDIA's Nemotron-Labs-Cascade-3-30B-A3B, a hybrid of Mamba-2, attention and a mixture of experts (31.6B, 3B active) post-trained for coding agents: on a Mac with Core AI its experts on the CPU in 3 bits (weighted by their inputs' importance, from the release); it reasons first (no_think to answer at once)"
   FrogNano-4B:
     family: frognano
     tag: 4b

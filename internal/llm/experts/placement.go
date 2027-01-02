@@ -324,7 +324,8 @@ func (h *Host) expertBytes() int64 {
 		return h.eb // the largest of its layers' (their formats may differ)
 	}
 	H, I := h.shape.Hidden, h.shape.Inter
-	return int64(2*I*H/2 + 2*I*H/32 + H*I/2 + H*I/32)
+	GU := h.act.GateUpRows(I)
+	return int64(GU*H/2 + GU*H/32 + H*I/2 + H*I/32)
 }
 
 // spans are the pages of expert e of layer l: its four ranges (the gate and up blocks and
