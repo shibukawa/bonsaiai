@@ -26,8 +26,7 @@ var (
 // NemotronHQuant is what WriteNemotronHGGUF turns from Q8_0: the routed experts into Experts, and
 // the layers' other matrices that Dense matches (nil: none) into DenseType, the output layer into
 // Output (0: Q8_0 as it is; the importance matrix has none for it). The types are of
-// blocks of 32 the HTP's products take: Q4_0 or IQ4_NL (4.5 bits a weight), Q5_0 (5.5), and for the
-// experts MXFP4 (4.25; the importance matrix does not weight its rounding). The K-quants' rows of
+// blocks of 32 the HTP's products take: Q4_0 or IQ4_NL (4.5 bits a weight), Q5_0 (5.5). The K-quants' rows of
 // 256 do not divide the experts' 2688 and 1856, and padding them gains nothing on the HTP (it holds
 // Q3_K at 4 bits a weight: 5.4 MB an expert padded, Q4_0's 5.6).
 type NemotronHQuant struct {
@@ -68,8 +67,8 @@ func WriteNemotronHCascade3GGUF(ck, out string) error {
 // matrix with its importance from the matrix at imatrix (a file or a URL, "" for none).
 func WriteNemotronHGGUF(l *ggml.Lib, src, imatrix, out string, q NemotronHQuant) error {
 	ok := func(t ggml.Type) bool { return t == ggml.Q4_0 || t == ggml.IQ4_NL || t == ggml.Q5_0 }
-	if !ok(q.Experts) && q.Experts != ggml.MXFP4 || q.Dense != nil && !ok(q.DenseType) || q.Output != 0 && !ok(q.Output) {
-		return fmt.Errorf("ggmldec: matrices of types %d, %d and %d (Q4_0, IQ4_NL or Q5_0; the experts MXFP4 too)", q.Experts, q.DenseType, q.Output)
+	if !ok(q.Experts) || q.Dense != nil && !ok(q.DenseType) || q.Output != 0 && !ok(q.Output) {
+		return fmt.Errorf("ggmldec: matrices of types %d, %d and %d (Q4_0, IQ4_NL or Q5_0)", q.Experts, q.DenseType, q.Output)
 	}
 	ctx := context.Background()
 	remote := func(p string) bool { return strings.HasPrefix(p, "https://") || strings.HasPrefix(p, "http://") }

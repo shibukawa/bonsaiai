@@ -237,8 +237,9 @@ What was tried for speed (2026-12-31):
   the importance matrix has none for it), six runs of 512 tokens each: Q5_0 25.2 tokens/s (the
   default 25.1), KL 0.071 (0.070), top-1 148/160; IQ4_NL 25.6, KL 0.074, 143/160. Not adopted:
   2% for quality.
-- **The experts in MXFP4** (2027-01-02, GenieX v0.14.0, 16000 MiB; `NemotronHQuant.Experts`
-  `ggml.MXFP4`, from the Q8_0 GGUF, the importance matrix not weighting its rounding): 17.98 GB
+- **The experts in MXFP4** (2027-01-02, GenieX v0.14.0, 16000 MiB; written by
+  `WriteNemotronHGGUF` with MXFP4 (type 39) allowed for the experts, a change not kept; from the
+  Q8_0 GGUF, the importance matrix not weighting its rounding): 17.98 GB
   against 18.90, CPU 0-3 and HTP0 4-51. Against llama.cpp's Q8_0 (top-20 KL, top-1 of 160), a token
   a step 0.110 / 147 against Q4_0's 0.083 / 144, whole 0.187 / 139 against 0.093 / 146; the prompt
   509-544 tokens/s against 518-557, generated 27.0-27.3 against 29.5-31.3. Not adopted: worse and
