@@ -236,6 +236,12 @@ What was tried for speed (2026-12-31):
   the importance matrix has none for it), six runs of 512 tokens each: Q5_0 25.2 tokens/s (the
   default 25.1), KL 0.071 (0.070), top-1 148/160; IQ4_NL 25.6, KL 0.074, 143/160. Not adopted:
   2% for quality.
+- **The experts in MXFP4** (2027-01-02, GenieX v0.14.0, 16000 MiB; `NemotronHQuant.Experts`
+  `ggml.MXFP4`, from the Q8_0 GGUF, the importance matrix not weighting its rounding): 17.98 GB
+  against 18.90, CPU 0-3 and HTP0 4-51. Against llama.cpp's Q8_0 (top-20 KL, top-1 of 160), a token
+  a step 0.110 / 147 against Q4_0's 0.083 / 144, whole 0.187 / 139 against 0.093 / 146; the prompt
+  509-544 tokens/s against 518-557, generated 27.0-27.3 against 29.5-31.3. Not adopted: worse and
+  slower (the HTP's MXFP4 products are slower than its Q4_0 ones).
 - **A drafter**: the model has no multi-token prediction layers (Nemotron 3's Super and Ultra have
   them, Nano not), and no EAGLE head was found. The family's smallest, Nemotron 3 Nano 4B, is dense:
   2.3-4 GB a token against this model's 2.8, so no draft pays.
@@ -389,7 +395,7 @@ products write bf16 (too coarse for the scores), and a head's 128 values fill a 
   IRON's MoE kernels; `HostRouted`, `HostDerived` (the experts to MXFP4 and q2k/q3k a layer at a time).
 - The Neural Engine: the scan's state and its products in fp16, `relu2Div`, the chunk length.
 - AMD: checks that share the experts' reads (a kernel of several rows an expert).
-- Snapdragon: the package on the hub (its pin in models.yaml); MXFP4 experts; the quality of the
+- Snapdragon: the package on the hub (its pin in models.yaml); the quality of the
   HTP's decode (a token a step KL 0.070 against the CPU's Q8_0, top-1 flips the CPU does not make).
 
 ## Not adopted

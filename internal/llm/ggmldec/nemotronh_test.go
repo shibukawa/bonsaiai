@@ -79,7 +79,7 @@ func TestWriteNemotronHGGUF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	types := map[string]ggml.Type{"": ggml.Q4_0, "q4_0": ggml.Q4_0, "iq4_nl": ggml.IQ4_NL, "q5_0": ggml.Q5_0}
+	types := map[string]ggml.Type{"": ggml.Q4_0, "q4_0": ggml.Q4_0, "iq4_nl": ggml.IQ4_NL, "q5_0": ggml.Q5_0, "mxfp4": ggml.MXFP4}
 	q := NemotronHQuant{Experts: types[os.Getenv("NEMOTRONH_WRITE_EXPERTS")], DenseType: types[os.Getenv("NEMOTRONH_WRITE_DENSE_TYPE")]}
 	if o := os.Getenv("NEMOTRONH_WRITE_OUTPUT"); o != "" {
 		q.Output = types[o]
