@@ -92,7 +92,7 @@ func (m *NHModel) Commit(n int) error {
 	if n == R {
 		return nil
 	}
-	ip := m.L.C.InProj()
+	ip := NHInProj(m.L.C)
 	for i, ly := range m.layers {
 		if mb := ly.mamba; mb != nil {
 			copy(mb.win, ck.saved[i][0])

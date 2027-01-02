@@ -155,54 +155,6 @@
   "want": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n<function>\n<name>get_weather</name>\n<description>Gets the weather of a city.</description>\n<parameters>\n<parameter>\n<name>city</name>\n<type>string</type>\n<description>The city's name</description>\n</parameter>\n<parameter>\n<name>unit</name>\n<type>string</type>\n<enum>[\"celsius\", \"fahrenheit\"]</enum>\n</parameter>\n<parameter>\n<name>days</name>\n<type>integer</type>\n<description>How many days</description>\n<nullable>True</nullable>\n</parameter>\n<required>[\"city\"]</required>\n</parameters>\n</function>\n<function>\n<name>edit</name>\n<description>Edits files.</description>\n<parameters>\n<parameter>\n<name>edits</name>\n<type>array</type>\n<description>The edits</description>\n<items>{\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}, \"Old\": {\"type\": \"string\"}, \"new\": {\"type\": \"string\"}}, \"required\": [\"path\", \"new\"]}</items>\n</parameter>\n<parameter>\n<name>options</name>\n<type>object</type>\n<properties>{\"dry_run\": {\"type\": \"boolean\"}}</properties>\n<required>[\"dry_run\"]</required>\n</parameter>\n<parameter>\n<name>meta</name>\n<type>object</type>\n<owner>{\"type\": \"string\"}</owner>\n</parameter>\n<parameter>\n<name>tags</name>\n<type>array</type>\n<items>{\"type\": [\"string\", \"null\"]}</items>\n</parameter>\n<required>[\"edits\"]</required>\n</parameters>\n</function>\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT><|im_end|>\n<|im_start|>user\nWeather in Tokyo?<|im_end|>\n<|im_start|>assistant\n<think>"
  },
  {
-  "name": "system and tools",
-  "no_think": true,
-  "tools": [
-   {
-    "type": "function",
-    "function": {
-     "name": "get_weather",
-     "description": "Gets the weather of a city.",
-     "parameters": {
-      "type": "object",
-      "properties": {
-       "city": {
-        "type": "string",
-        "description": "The city's name"
-       },
-       "unit": {
-        "type": "string",
-        "enum": [
-         "celsius",
-         "fahrenheit"
-        ]
-       },
-       "days": {
-        "type": "integer",
-        "description": "How many days",
-        "nullable": true
-       }
-      },
-      "required": [
-       "city"
-      ]
-     }
-    }
-   }
-  ],
-  "messages": [
-   {
-    "role": "system",
-    "content": "Be brief."
-   },
-   {
-    "role": "user",
-    "content": "Weather?"
-   }
-  ],
-  "want": "<|im_start|>system\nBe brief.\n\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n<function>\n<name>get_weather</name>\n<description>Gets the weather of a city.</description>\n<parameters>\n<parameter>\n<name>city</name>\n<type>string</type>\n<description>The city's name</description>\n</parameter>\n<parameter>\n<name>unit</name>\n<type>string</type>\n<enum>[\"celsius\", \"fahrenheit\"]</enum>\n</parameter>\n<parameter>\n<name>days</name>\n<type>integer</type>\n<description>How many days</description>\n<nullable>True</nullable>\n</parameter>\n<required>[\"city\"]</required>\n</parameters>\n</function>\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT><|im_end|>\n<|im_start|>user\nWeather?<|im_end|>\n<|im_start|>assistant\n<think></think>"
- },
- {
   "name": "call and responses",
   "tools": [
    {

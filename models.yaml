@@ -706,8 +706,15 @@ models:
     # 16384 in 34.1: the host's attention, in bf16); memory: the process's resident peak with a cache of
     # 32768 and a prompt of 16384, 23.1 GB, of which the NPU's pinned buffers 21.6 GB (two prompt
     # passes' buffers among them). bytes: the export's files (21.05 GB)
-    machine: 32
-    memory: {amd: 23.1, qualcomm: 19.3}
+    # Apple Core AI: as Qwen4-35B-A3B's, the experts on the CPU from a pack of the release's bf16 in
+    # q3k weighted by the importance of their columns (11.7 GB: the loss of the next tokens 0.02
+    # over the reference's on three texts, MXFP4's 0.11, checked on the CPU), the attention split
+    # off to the host (paged). memory and bytes are estimates (not measured)
+    # machine and memory by vendor: Apple's an estimate (not measured), the others measured. Not
+    # develop (the AMD and Snapdragon exports are pinned as released versions); named as the
+    # release and the hub's repository (Nemotron-Cascade-3-30B-A3B before, Apple's)
+    machine: {amd: 32, apple: 16, qualcomm: 32}
+    memory: {amd: 23.1, apple: 8.0, qualcomm: 19.3}
     family: nemotron-cascade3
     tag: 30b-a3b
     kind: chat
@@ -720,10 +727,16 @@ models:
         Nemotron-Labs-Cascade-3-30B-A3B.amd-npu2: v1 sha256:27307b2b9b9f15198edd9fb73a963ed1aa13695a8f976e0303870eab09fc6aa7
     license: {id: openmdw-1.1, url: "https://openmdw.ai/license/1-1/", class: open}
     features: [tools, thinking]
+    context: 131072
+    experts: 3bit
+    experts_plans:
+      3bit: "0-51:q3k/q3k"
+    # the next MoE layer is two layers on (a Mamba layer between): the guess is not measured
+    experts_prefetch: 0
     # the model card's (vLLM's defaults it gives): temperature 1.0, top_p 0.95, no top_k
     sampling: {temperature: 1.0, top_k: 0, top_p: 0.95}
-    bytes: {amd: 21.05e9, qualcomm: 18.91e9}
-    about: "NVIDIA's Nemotron-Labs Cascade-3, a mixture of experts (30B, 3B active) of Mamba-2 and attention layers post-trained for agentic coding: on Snapdragon's NPU with ggml's graphs (its first layers on the CPU) and on AMD's NPU with FastFlowLM's overlays, its experts in 4 bits, a context of 32768; it reasons first (with tools, the thinking on calls them where without it it answered unasked)"
+    bytes: {amd: 21.05e9, apple: 14.2e9, qualcomm: 18.91e9}
+    about: "NVIDIA's Nemotron-Labs Cascade-3, a mixture of experts (30B, 3B active) of Mamba-2 and attention layers post-trained for agentic coding: on Snapdragon's NPU with ggml's graphs (its first layers on the CPU) and on AMD's NPU with FastFlowLM's overlays, its experts in 4 bits, a context of 32768; on a Mac with Core AI its experts on the CPU in 3 bits (weighted by their inputs' importance); it reasons first (with tools, the thinking on calls them where without it it answered unasked)"
   FrogNano-4B:
     family: frognano
     tag: 4b

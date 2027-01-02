@@ -109,3 +109,91 @@ func TestWriteMXFP4File(t *testing.T) {
 		}
 	}
 }
+
+// Experts without a gate (Names.Gate nil: Nemotron-H's) are written as their up projection's rows
+// alone and run on the host as relu² (ActReLU2): down(relu(up x)²) of their weights in MXFP4, one
+// row (a generated token, runRow) and several (a prompt, runExpertsCPU) alike.
+func TestWriteMXFP4FileReLU2(t *testing.T) {
+	sh := Shape{Hidden: 64, Inter: 96, Experts: 4, TopK: 2}
+	H, I, E := sh.Hidden, sh.Inter, sh.Experts
+	r := rand.New(rand.NewPCG(7, 8))
+	vals := map[string][]float32{}
+	rnd := func(n int, s float64) []float32 {
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = float32(r.NormFloat64() * s)
+		}
+		return v
+	}
+	names := func(l int) Names {
+		return Names{
+			Up:   func(e int) string { return fmt.Sprintf("%d.%d.up", l, e) },
+			Down: func(e int) string { return fmt.Sprintf("%d.%d.down", l, e) },
+		}
+	}
+	layers := []int{0, 3}
+	for _, l := range layers {
+		n := names(l)
+		for e := range E {
+			vals[n.Up(e)], vals[n.Down(e)] = rnd(I*H, 0.2), rnd(H*I, 0.2)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "experts.safetensors")
+	recs, err := WriteMXFP4File(path, sh, layers, names, func(name string) ([]float32, error) { return vals[name], nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := OpenHostWith(&HostRecord{Checkpoint: path, Layers: recs, Act: Act{Kind: ActReLU2}}, sh, Placement{Unwired: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if got := h.expertBytes(); got != int64(I*H/2+I*H/32+H*I/2+H*I/32) {
+		t.Errorf("an expert of %d bytes", got)
+	}
+	ref := func(l int, x []float32, idx []int, w []float32) []float64 {
+		n := names(l)
+		want := make([]float64, H)
+		for k, e := range idx {
+			u, d := roundMXFP4(vals[n.Up(e)], H), roundMXFP4(vals[n.Down(e)], I)
+			a := make([]float64, I)
+			for j := range I {
+				var us float64
+				for c := range H {
+					us += float64(u[j*H+c]) * float64(x[c])
+				}
+				a[j] = math.Pow(math.Max(us, 0), 2)
+			}
+			for j := range H {
+				var s float64
+				for c := range I {
+					s += float64(d[j*I+c]) * a[c]
+				}
+				want[j] += float64(w[k]) * s
+			}
+		}
+		return want
+	}
+	for _, l := range layers {
+		for _, rows := range []int{1, 5} {
+			xs, idx, w, out := make([][]float32, rows), make([][]int, rows), make([][]float32, rows), make([][]float32, rows)
+			for i := range rows {
+				xs[i], idx[i], w[i], out[i] = rnd(H, 1), []int{(i + 3) % E, i % 3}, []float32{0.6, 0.4}, make([]float32, H)
+			}
+			if err := h.Run(l, xs, idx, w, out); err != nil {
+				t.Fatal(err)
+			}
+			for i := range rows {
+				want := ref(l, xs[i], idx[i], w[i])
+				var num, den float64
+				for j := range H {
+					dv := float64(out[i][j]) - want[j]
+					num, den = num+dv*dv, den+want[j]*want[j]
+				}
+				if rel := math.Sqrt(num / den); rel > 0.03 {
+					t.Errorf("layer %d, %d rows, row %d: relative error %.3f against MXFP4 in float64", l, rows, i, rel)
+				}
+			}
+		}
+	}
+}

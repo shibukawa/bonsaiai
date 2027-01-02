@@ -73,13 +73,13 @@ const (
 	//	[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|
 	//	\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+
 	o200k
-	// tekken is Mistral's Tekken pattern (Nemotron 3's, Nemotron-Labs-Cascade-3's): o200k's without
-	// the contractions, numbers in single digits:
+	// nemotron is NVIDIA's Nemotron-H chat models' (Nemotron-Labs-Cascade-3-30B-A3B): o200k's
+	// without the contractions and with every digit a piece of its own:
 	//
 	//	[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|
 	//	[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|
 	//	\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+
-	tekken
+	nemotron
 )
 
 // The pre-tokenizer patterns Load accepts. They are applied by split, not by a regular expression:
@@ -93,7 +93,7 @@ var patterns = map[string]style{
 	`(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`:                                                                                                                                                         qwen35,
 	`(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`:                                                                                                                                                                     qwen2,
 	`[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+`: o200k,
-	`[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+`:                                                                tekken,
+	`[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+`:                                                                nemotron,
 }
 
 type file struct {
@@ -209,7 +209,7 @@ func parse(raw []byte) (*Tokenizer, error) {
 	if pt.Type != "Sequence" || len(pt.Pretokenizers) != 2 ||
 		pt.Pretokenizers[0].Type != "Split" || pt.Pretokenizers[0].Behavior != "Isolated" || pt.Pretokenizers[0].Invert || !knownPattern(pt.Pretokenizers[0].Pattern.Regex) ||
 		pt.Pretokenizers[1].Type != "ByteLevel" || pt.Pretokenizers[1].AddPrefix || pt.Pretokenizers[1].UseRegex {
-		return nil, fmt.Errorf("pre-tokenizer is not supported; only Split (the GPT-4, Qwen3, Qwen3.5, o200k or Tekken pattern, isolated) or individual Digits, then ByteLevel without prefix space")
+		return nil, fmt.Errorf("pre-tokenizer is not supported; only Split (the GPT-4, Qwen3, Qwen3.5, o200k or Nemotron pattern, isolated) or individual Digits, then ByteLevel without prefix space")
 	}
 	t := newTokenizer(&f)
 	t.style, t.nfc = patterns[pt.Pretokenizers[0].Pattern.Regex], nfc
@@ -632,12 +632,14 @@ func contraction(rs []rune, j int) int {
 
 // matchO200k is match for o200k's pattern (the style's comment), each alternative tried in
 // order with a backtracking regular expression's choices: the optional first character taken
-// first, the upper run as long as the lower run after it still has a character. Tekken's is the
-// same without the contractions (contr false) and with numbers of one digit (digits 1).
-func matchO200k(rs []rune, i int, contr bool, digits int) int {
+// first, the upper run as long as the lower run after it still has a character. Nemotron's
+// (nemotron) has no contractions and numbers in single digits.
+func matchO200k(rs []rune, i int, st style) int {
 	contraction := contraction
-	if !contr {
+	digits := 3
+	if st == nemotron {
 		contraction = func([]rune, int) int { return 0 }
+		digits = 1
 	}
 	prefix := func(r rune) bool { return !isNL(r) && !isL(r) && !isN(r) }
 	run := func(j int, f func(rune) bool) int {
@@ -676,7 +678,7 @@ func matchO200k(rs []rune, i int, contr bool, digits int) int {
 			return e - i
 		}
 	}
-	// \p{N}{1,3} (\p{N} in Tekken's)
+	// \p{N}{1,3}
 	if isN(rs[i]) {
 		k := i
 		for k < len(rs) && k-i < digits && isN(rs[k]) {
@@ -721,11 +723,8 @@ func match(rs []rune, i int, st style) int {
 	if st == gpt2 {
 		return matchGPT2(rs, i)
 	}
-	if st == o200k {
-		return matchO200k(rs, i, true, 3)
-	}
-	if st == tekken {
-		return matchO200k(rs, i, false, 1)
+	if st == o200k || st == nemotron {
+		return matchO200k(rs, i, st)
 	}
 	// the letters of the second alternative: \p{L}, or [\p{L}\p{M}] in Qwen3.5's
 	letter := isL

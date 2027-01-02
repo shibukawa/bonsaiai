@@ -48,7 +48,7 @@ func nhHostTensors(c *nemotronh.Config) []string {
 			for _, n := range []string{"ssm_conv1d.weight", "ssm_conv1d.bias", "ssm_a", "ssm_d", "ssm_dt.bias", "ssm_norm.weight"} {
 				names = append(names, nhName(i, n))
 			}
-		case nemotronh.MoE:
+		case nemotronh.MoELayer:
 			names = append(names, nhName(i, "ffn_gate_inp.weight"), nhName(i, "exp_probs_b.bias"))
 		}
 	}
@@ -109,11 +109,11 @@ func WriteNHExport(dir, src, imatrix string, log func(string, ...any)) error {
 		return os.Rename(tmp, filepath.Join(dir, name))
 	}
 	for i := 0; i < c.NumLayers; i++ {
-		size := map[byte]int{nemotronh.Mamba: l.MBytes, nemotronh.Attention: l.ABytes, nemotronh.MoE: l.EBytes}[c.Kind(i)]
+		size := map[byte]int{nemotronh.Mamba: l.MBytes, nemotronh.Attention: l.ABytes, nemotronh.MoELayer: l.EBytes}[c.Kind(i)]
 		if err := write(nhLayerFile(i), size, func(b []byte) error { return l.LayerImage(g, i, b) }); err != nil {
 			return err
 		}
-		if c.Kind(i) == nemotronh.MoE {
+		if c.Kind(i) == nemotronh.MoELayer {
 			E := c.NumExperts
 			up, dn := make([]byte, E*l.UpE+PkSlack), make([]byte, E*l.DnE+PkSlack)
 			if err := l.ExpertImages(g, i, up, dn); err != nil {
@@ -340,7 +340,7 @@ func (m *NHModel) SetState(pos int, st []byte) error {
 
 // No drafter of its own (the checks: nhcheck.go).
 
-func (m *NHModel) CanDraft() bool                       { return false }
+func (m *NHModel) CanDraft() bool { return false }
 func (m *NHModel) Draft(context.Context, int32) ([]int32, error) {
 	return nil, errors.New("flmdec: no drafter")
 }

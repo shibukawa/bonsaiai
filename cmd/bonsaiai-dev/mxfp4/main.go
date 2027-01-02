@@ -8,6 +8,9 @@
 //	bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen3.6-35B-A3B
 //	bonsaiai-dev mxfp4 -o DIR ~/models/Qwen3.6-35B-A3B
 //
+// A Nemotron-H checkpoint (Nemotron-Labs-Cascade-3-30B-A3B: an expert's up and down projections a
+// tensor each, bf16) gets its layers' experts stacked in MXFP4 (nemotronh.DeriveMXFP4).
+//
 // A gpt-oss checkpoint saved with its experts unpacked to bf16 (a fine-tune, 41.8 GB for the 20b)
 // is packed again as the release holds them (gptoss.DeriveMXFP4):
 //
@@ -26,6 +29,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/llm/gptoss"
+	"github.com/shibukawa/bonsaiai/internal/llm/nemotronh"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen4"
 )
@@ -57,6 +61,12 @@ func Main() {
 	if raw, err := src.ReadFile("config.json"); err == nil && qwen4.IsConfig(raw) {
 		// Qwen4-MoE: its n-gram table too (qwen4.DeriveMXFP4)
 		derive = qwen4.DeriveMXFP4
+		if repo, ok := strings.CutPrefix(from, "hf:"); ok {
+			src = qwen4.NewHTTPSource(ctx, repo, *rev)
+		}
+	}
+	if raw, err := src.ReadFile("config.json"); err == nil && nemotronh.IsConfig(raw) {
+		derive = nemotronh.DeriveMXFP4
 		if repo, ok := strings.CutPrefix(from, "hf:"); ok {
 			src = qwen4.NewHTTPSource(ctx, repo, *rev)
 		}

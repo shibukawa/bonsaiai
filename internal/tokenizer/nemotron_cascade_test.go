@@ -28,8 +28,8 @@ func TestSplitTekken(t *testing.T) {
 		{"ʰa ʰA aʰB", []string{"ʰa", " ʰ", "A", " aʰ", "B"}},
 		{"ﬁ ①②③ Ａ", []string{"ﬁ", " ", "①", "②", "③", " Ａ"}},
 	} {
-		if got := splitStyle(c.in, tekken); !slices.Equal(got, c.want) {
-			t.Errorf("splitStyle(%q, tekken) = %q, want %q", c.in, got, c.want)
+		if got := splitStyle(c.in, nemotron); !slices.Equal(got, c.want) {
+			t.Errorf("splitStyle(%q, nemotron) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

@@ -128,7 +128,7 @@ func NewNHHostQ(c *nemotronh.Config, q NHQuant, w NHWeights, embed func(int32, [
 			}
 		case nemotronh.Attention:
 			ly.attn = &nhAttn{c: c}
-		case nemotronh.MoE:
+		case nemotronh.MoELayer:
 			r := &nhRouter{k: c.TopK, scale: float32(c.RoutedScale)}
 			if r.W, err = w.F32(nhName(i, "ffn_gate_inp.weight")); err != nil {
 				return nil, err
@@ -162,7 +162,7 @@ func (m *NHModel) LoadNH(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.
 	}
 	for i, ly := range m.layers {
 		t := time.Now()
-		size := map[byte]int{nemotronh.Mamba: l.MBytes, nemotronh.Attention: l.ABytes, nemotronh.MoE: l.EBytes}[ly.kind]
+		size := map[byte]int{nemotronh.Mamba: l.MBytes, nemotronh.Attention: l.ABytes, nemotronh.MoELayer: l.EBytes}[ly.kind]
 		if ly.buf, err = dev.AllocBuffer(size); err != nil {
 			return err
 		}
@@ -170,7 +170,7 @@ func (m *NHModel) LoadNH(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.
 			return err
 		}
 		up, dn := ly.buf, ly.buf
-		if ly.kind == nemotronh.MoE {
+		if ly.kind == nemotronh.MoELayer {
 			E := l.C.NumExperts
 			if ly.up, err = dev.AllocBuffer(E*l.UpE + PkSlack); err != nil {
 				return err
@@ -597,7 +597,7 @@ func (m *NHModel) Step(ctx context.Context, token int32) ([]float32, error) {
 				out, err = p.Dense(i, "o", o)
 				t = m.part("attn o", t)
 			}
-		case nemotronh.MoE:
+		case nemotronh.MoELayer:
 			t = m.part("norms", t)
 			ids, w := ly.router.route(xn)
 			t = m.part("router", t)

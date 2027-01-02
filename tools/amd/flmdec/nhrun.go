@@ -352,12 +352,12 @@ func (s nhSynth) F32(name string) ([]float32, error) {
 	}
 	sc := float32(1 / math.Sqrt(float64(D)))
 	n := map[string]int{
-		"ssm_in.weight": c.InProj() * D, "ssm_out.weight": D * c.Inner(), "attn_q.weight": H * hd * D,
+		"ssm_in.weight": flmdec.NHInProj(c) * D, "ssm_out.weight": D * flmdec.NHInner(c), "attn_q.weight": H * hd * D,
 		"attn_k.weight": G * hd * D, "attn_v.weight": G * hd * D, "attn_output.weight": D * H * hd,
-		"ffn_up_shexp.weight": c.SharedInter * D, "ffn_down_shexp.weight": D * c.SharedInter,
+		"ffn_up_shexp.weight": c.SharedIntermediate * D, "ffn_down_shexp.weight": D * c.SharedIntermediate,
 		"ffn_gate_inp.weight": c.NumExperts * D, "exp_probs_b.bias": c.NumExperts, "attn_norm.weight": D,
-		"ssm_conv1d.weight": c.ConvDim() * c.ConvKernel, "ssm_conv1d.bias": c.ConvDim(), "ssm_a": c.MambaHeads,
-		"ssm_d": c.MambaHeads, "ssm_dt.bias": c.MambaHeads, "ssm_norm.weight": c.Inner(), "output_norm.weight": D,
+		"ssm_conv1d.weight": flmdec.NHConvDim(c) * c.ConvKernel, "ssm_conv1d.bias": flmdec.NHConvDim(c), "ssm_a": c.MambaHeads,
+		"ssm_d": c.MambaHeads, "ssm_dt.bias": c.MambaHeads, "ssm_norm.weight": flmdec.NHInner(c), "output_norm.weight": D,
 		"output.weight": c.VocabSize * D,
 	}[suffix]
 	if n == 0 {

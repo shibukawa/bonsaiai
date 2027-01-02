@@ -81,7 +81,7 @@ func NewNHLayout(c *nemotronh.Config) (*NHLayout, error) { return NewNHLayoutQ(c
 
 // NewNHLayoutQ plans the model's products, the dense matrices q says in Q4_K.
 func NewNHLayoutQ(c *nemotronh.Config, q NHQuant) (*NHLayout, error) {
-	l := &NHLayout{C: c, Q: q, D: c.HiddenSize, FF: c.MoEIntermediate, SF: c.SharedInter, Inner: c.Inner(), ConvDim: c.ConvDim(), InRow: c.InProj()}
+	l := &NHLayout{C: c, Q: q, D: c.HiddenSize, FF: c.MoEIntermediate, SF: c.SharedIntermediate, Inner: NHInner(c), ConvDim: NHConvDim(c), InRow: NHInProj(c)}
 	l.KD, l.KFF, l.KSF = pad256(l.D), pad256(l.FF), pad256(l.SF)
 	l.QKV = (c.NumHeads + 2*c.NumKVHeads) * c.HeadDim
 	var err error
@@ -99,7 +99,7 @@ func NewNHLayoutQ(c *nemotronh.Config, q NHQuant) (*NHLayout, error) {
 		return nil, err
 	}
 	l.MBytes = l.MOut.WOff + l.MOut.Bytes() + nhSlack
-	if c.HasKind(nemotronh.Attention) {
+	if NHHas(c, nemotronh.Attention) {
 		if l.AQKV, err = Plan(l.QKV, l.KD, 0, nhDenseNB, true); err != nil {
 			return nil, err
 		}
@@ -330,7 +330,7 @@ func (l *NHLayout) LayerImage(w NHWeights, i int, buf []byte) error {
 		}
 		K := c.NumHeads * c.HeadDim
 		return l.AO.Pack(buf, Part{Q: q8Of(o, l.D, K, K), N: l.D})
-	case nemotronh.MoE:
+	case nemotronh.MoELayer:
 		up, err := get("ffn_up_shexp.weight")
 		if err != nil {
 			return err

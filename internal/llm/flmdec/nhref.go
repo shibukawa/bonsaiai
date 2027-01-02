@@ -181,9 +181,9 @@ func (r *NHRef) Dense(i int, which string, x []float32) ([]float32, error) {
 	}
 	switch which {
 	case "in":
-		return r.mat(nhName(i, "ssm_in.weight"), c.InProj(), D, x)
+		return r.mat(nhName(i, "ssm_in.weight"), NHInProj(c), D, x)
 	case "out":
-		return r.mat(nhName(i, "ssm_out.weight"), D, c.Inner(), x)
+		return r.mat(nhName(i, "ssm_out.weight"), D, NHInner(c), x)
 	case "qkv":
 		H, G, hd := c.NumHeads, c.NumKVHeads, c.HeadDim
 		q, err := r.mat(nhName(i, "attn_q.weight"), H*hd, D, x)
@@ -208,7 +208,7 @@ func (r *NHRef) Dense(i int, which string, x []float32) ([]float32, error) {
 // MoE is NHProducts' MoE.
 func (r *NHRef) MoE(i int, xn []float32, ids []int, w []float32) ([]float32, error) {
 	c := r.C
-	D, FF, SF := c.HiddenSize, c.MoEIntermediate, c.SharedInter
+	D, FF, SF := c.HiddenSize, c.MoEIntermediate, c.SharedIntermediate
 	up, err := r.G.Q8(nhName(i, "ffn_up_exps.weight"))
 	if err != nil {
 		return nil, err
@@ -269,12 +269,12 @@ func (r *NHRefQ) MoE(i int, xn []float32, ids []int, w []float32) ([]float32, er
 	if err != nil {
 		return nil, err
 	}
-	out, err := r.mat(nhName(i, "ffn_up_shexp.weight"), c.SharedInter, c.HiddenSize, xn)
+	out, err := r.mat(nhName(i, "ffn_up_shexp.weight"), c.SharedIntermediate, c.HiddenSize, xn)
 	if err != nil {
 		return nil, err
 	}
 	relu2(out, out)
-	if out, err = r.mat(nhName(i, "ffn_down_shexp.weight"), c.HiddenSize, c.SharedInter, out); err != nil {
+	if out, err = r.mat(nhName(i, "ffn_down_shexp.weight"), c.HiddenSize, c.SharedIntermediate, out); err != nil {
 		return nil, err
 	}
 	for k, e := range ids {

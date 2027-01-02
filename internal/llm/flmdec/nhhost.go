@@ -34,9 +34,9 @@ func newNHMamba(c *nemotronh.Config, w NHWeights, i int) (*nhMamba, error) {
 		}
 		*t.dst = v
 	}
-	m.win = make([]float32, (c.ConvKernel-1)*c.ConvDim())
+	m.win = make([]float32, (c.ConvKernel-1)*NHConvDim(c))
 	m.S = make([]float32, c.MambaHeads*c.MambaHeadDim*c.StateSize)
-	m.xc, m.y = make([]float32, c.ConvDim()), make([]float32, c.Inner())
+	m.xc, m.y = make([]float32, NHConvDim(c)), make([]float32, NHInner(c))
 	return m, nil
 }
 
@@ -55,7 +55,7 @@ func softplus(x float32) float32 {
 // step runs one token: in is in_proj's row (z, xBC, dt); the normed, gated y (Inner) for out_proj.
 func (m *nhMamba) step(in []float32) []float32 {
 	c := m.c
-	inner, cd, K := c.Inner(), c.ConvDim(), c.ConvKernel
+	inner, cd, K := NHInner(c), NHConvDim(c), c.ConvKernel
 	z, xbc, dt := in[:inner], in[inner:inner+cd], in[inner+cd:inner+cd+c.MambaHeads]
 	for ch := 0; ch < cd; ch++ {
 		w := m.conv[ch*K : ch*K+K]
@@ -69,9 +69,9 @@ func (m *nhMamba) step(in []float32) []float32 {
 	copy(m.win, m.win[cd:])
 	copy(m.win[(K-2)*cd:], xbc)
 	H, P, N := c.MambaHeads, c.MambaHeadDim, c.StateSize
-	per := H / c.Groups
+	per := H / c.NGroups
 	x := m.xc[:inner]
-	B, C := m.xc[inner:inner+c.Groups*N], m.xc[inner+c.Groups*N:]
+	B, C := m.xc[inner:inner+c.NGroups*N], m.xc[inner+c.NGroups*N:]
 	parallelN(H, 8, func(h int) {
 		g := h / per
 		d := softplus(dt[h] + m.dtB[h])
@@ -90,8 +90,8 @@ func (m *nhMamba) step(in []float32) []float32 {
 	for j := range m.y {
 		m.y[j] *= m.g[j]
 	}
-	gs := inner / c.Groups
-	for g := 0; g < c.Groups; g++ {
+	gs := inner / c.NGroups
+	for g := 0; g < c.NGroups; g++ {
 		nhRMSNorm(m.y[g*gs:(g+1)*gs], m.y[g*gs:(g+1)*gs], m.norm[g*gs:(g+1)*gs], m.eps)
 	}
 	return m.y

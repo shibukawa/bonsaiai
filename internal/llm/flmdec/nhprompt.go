@@ -333,7 +333,7 @@ func (m *NHModel) promptPass(ctx context.Context, p *nhPrompt, tokens []int32, p
 				return nil, err
 			}
 			t0 = m.part("prompt attn o", t0)
-		case nemotronh.MoE:
+		case nemotronh.MoELayer:
 			ch.over(i) // no state
 			if out, err = m.moeRows(ctx, p, ly, xn, T); err != nil {
 				return nil, err
@@ -495,7 +495,7 @@ func (m *NHModel) moeRows(ctx context.Context, p *nhPrompt, ly *nhLayer, xn []fl
 // rows runs T tokens' in_proj rows (in: T x InProj): the normed, gated y rows (T x Inner).
 func (mb *nhMamba) rows(in []float32, T int) []float32 {
 	c := mb.c
-	inner, cd, Kc, ip := c.Inner(), c.ConvDim(), c.ConvKernel, c.InProj()
+	inner, cd, Kc, ip := NHInner(c), NHConvDim(c), c.ConvKernel, NHInProj(c)
 	H, P, N := c.MambaHeads, c.MambaHeadDim, c.StateSize
 	xc := make([]float32, T*cd)
 	// the convolution, a row at a time: tap k of row t reads row t - (Kc-1) + k, the window's
@@ -524,7 +524,7 @@ func (mb *nhMamba) rows(in []float32, T int) []float32 {
 	copy(mb.win, nw)
 	parallelRows(T, 0, func(t int, _ []float32) { f32.SiLU(xc[t*cd:(t+1)*cd], xc[t*cd:(t+1)*cd]) })
 	y := make([]float32, T*inner)
-	per := H / c.Groups
+	per := H / c.NGroups
 	// a head's step and decay by row, then the scan by (head, 8 of its rows) over the rows
 	dt, dA := make([]float32, T*H), make([]float32, T*H)
 	parallelRows(T, 0, func(t int, _ []float32) {
@@ -540,7 +540,7 @@ func (mb *nhMamba) rows(in []float32, T int) []float32 {
 		for t := 0; t < T; t++ {
 			d, a := dt[t*H+h], dA[t*H+h]
 			row := xc[t*cd:]
-			Bg, Cg := row[inner+g*N:inner+(g+1)*N], row[inner+c.Groups*N+g*N:inner+c.Groups*N+(g+1)*N]
+			Bg, Cg := row[inner+g*N:inner+(g+1)*N], row[inner+c.NGroups*N+g*N:inner+c.NGroups*N+(g+1)*N]
 			for p := p0; p < p0+pb; p++ {
 				xv := row[h*P+p]
 				S := mb.S[(h*P+p)*N : (h*P+p+1)*N]
@@ -548,14 +548,14 @@ func (mb *nhMamba) rows(in []float32, T int) []float32 {
 			}
 		}
 	})
-	gs := inner / c.Groups
+	gs := inner / c.NGroups
 	parallelRows(T, inner, func(t int, buf []float32) {
 		yr := y[t*inner : (t+1)*inner]
 		f32.SiLU(buf, in[t*ip:t*ip+inner])
 		for j := range yr {
 			yr[j] *= buf[j]
 		}
-		for g := 0; g < c.Groups; g++ {
+		for g := 0; g < c.NGroups; g++ {
 			nhRMSNorm(yr[g*gs:(g+1)*gs], yr[g*gs:(g+1)*gs], mb.norm[g*gs:(g+1)*gs], mb.eps)
 		}
 	})

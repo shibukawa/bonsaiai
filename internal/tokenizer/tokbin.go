@@ -389,7 +389,7 @@ func loadBinary(path string) (*Tokenizer, error) {
 		if err := json.Unmarshal(r.head.Meta, &m); err != nil {
 			return fail(err)
 		}
-		if int(m.Style) < 0 || m.Style > tekken {
+		if int(m.Style) < 0 || m.Style > nemotron {
 			return fail(fmt.Errorf("pre-tokenizer style %d", m.Style))
 		}
 		t.style, t.nfc, t.ignoreMerges, t.added, t.addedID, t.control = m.Style, m.NFC, m.IgnoreMerges, m.Added, m.AddedID, m.Control

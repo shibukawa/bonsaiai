@@ -2,18 +2,19 @@ package chat
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/pyjson"
 )
 
-// NemotronH is the chat format of nvidia/Nemotron-Labs-Cascade-3-30B-A3B (its chat_template.jinja):
-// ChatML turns, always a system turn, the thinking in <think> right after the answer's start (an
-// empty <think></think> without it), the tools declared in the system turn as XML (each parameter
-// a <parameter> of its own) and called in the XML form Qwen3.5's also uses (<tool_call><function=NAME>
-// <parameter=KEY>), the tools' responses in a turn of the tool role. The template keeps the
-// thinking of every earlier answer (its truncate_history_thinking is off by default).
+// NemotronH is the chat format of NVIDIA's Nemotron-H chat models (chat_template.jinja of
+// Nemotron-Labs-Cascade-3-30B-A3B, Nemotron-3-Nano's): ChatML turns, always a system turn (empty
+// when there is no system message), the tools declared in it in an XML of their own (<function>
+// <name> <description> <parameters> <parameter>), tool calls in the XML form of Qwen3.5's
+// (<tool_call><function=NAME><parameter=KEY>), thinking in <think> right after the assistant's
+// turn opens, and the results of tools in a turn of the role tool. Every assistant message keeps
+// its thinking, as the template does by default (truncate_history_thinking false, as NVIDIA's
+// serving command sets it); one without gets an empty <think></think>.
 var NemotronH Template = nemotronHFormat{}
 
 type nemotronHFormat struct{}
@@ -57,11 +58,11 @@ func (nemotronHFormat) Render(msgs []Message, tools []Tool, o Options) (string, 
 			} else if !strings.Contains(content, "<think>") && !strings.Contains(content, "</think>") {
 				content = "<think></think>" + content
 			}
+			sb.WriteString("<|im_start|>assistant\n")
 			if len(m.ToolCalls) == 0 {
-				sb.WriteString("<|im_start|>assistant\n" + strings.TrimSpace(content) + "<|im_end|>\n")
+				sb.WriteString(strings.TrimSpace(content) + "<|im_end|>\n")
 				continue
 			}
-			sb.WriteString("<|im_start|>assistant\n")
 			if c := strings.TrimSpace(content); c != "" {
 				sb.WriteString(c + "\n")
 			} else {
@@ -74,6 +75,8 @@ func (nemotronHFormat) Render(msgs []Message, tools []Tool, o Options) (string, 
 				sb.WriteString("\n")
 			}
 			sb.WriteString("<|im_end|>\n")
+		case "user", "system":
+			sb.WriteString("<|im_start|>" + m.Role + "\n" + m.Content.Text + "<|im_end|>\n")
 		case "tool":
 			if i > first && msgs[i-1].Role != "tool" {
 				sb.WriteString("<|im_start|>tool\n")
@@ -83,35 +86,34 @@ func (nemotronHFormat) Render(msgs []Message, tools []Tool, o Options) (string, 
 				sb.WriteString("<|im_end|>\n")
 			}
 		default:
-			// user, system and any other role: the content as it is
-			sb.WriteString("<|im_start|>" + m.Role + "\n" + m.Content.Text + "<|im_end|>\n")
+			return "", false, fmt.Errorf("chat: unexpected message role %q", m.Role)
 		}
 	}
-	sb.WriteString("<|im_start|>assistant\n")
 	if o.NoThink {
-		sb.WriteString("<think></think>")
+		sb.WriteString("<|im_start|>assistant\n<think></think>")
 		return sb.String(), false, nil
 	}
-	sb.WriteString("<think>")
+	sb.WriteString("<|im_start|>assistant\n<think>")
 	return sb.String(), true, nil
 }
 
 // nemotronHTool writes a tool's declaration as the template does: its name, description and
-// parameters as XML elements, each other key of a parameter, of the parameters and of the tool
-// an element of its name (an object or a list as JSON, anything else as Python's str() of it).
+// parameters (each with its name, type, description, enum and its other keys), the parameters'
+// other keys and required, and the tool's other keys (render_extra_keys: an object or a list as
+// JSON, anything else as Python's str() of it).
 func nemotronHTool(sb *strings.Builder, f *pyjson.Value) {
-	sb.WriteString("\n<function>\n<name>" + pyStr(f.Get("name")) + "</name>")
+	sb.WriteString("\n<function>\n<name>" + f.Get("name").Str + "</name>")
 	if d := f.Get("description"); d != nil {
 		sb.WriteString("\n<description>" + strings.TrimSpace(pyStr(d)) + "</description>")
 	}
 	sb.WriteString("\n<parameters>")
-	ps := f.Get("parameters")
-	if props := ps.Get("properties"); ps != nil && ps.Kind == '{' && props != nil && props.Kind == '{' {
+	params := f.Get("parameters")
+	if props := params.Get("properties"); params != nil && params.Kind == '{' && props != nil && props.Kind == '{' {
 		for i, name := range props.Keys {
 			p := props.Fields[i]
 			sb.WriteString("\n<parameter>\n<name>" + name + "</name>")
-			if t := p.Get("type"); t != nil {
-				sb.WriteString("\n<type>" + pyStr(t) + "</type>")
+			if ty := p.Get("type"); ty != nil {
+				sb.WriteString("\n<type>" + pyStr(ty) + "</type>")
 			}
 			if d := p.Get("description"); d != nil {
 				sb.WriteString("\n<description>" + strings.TrimSpace(pyStr(d)) + "</description>")
@@ -121,48 +123,46 @@ func nemotronHTool(sb *strings.Builder, f *pyjson.Value) {
 				e.Write(sb)
 				sb.WriteString("</enum>")
 			}
-			nemotronHExtra(sb, p, "name", "type", "description", "enum")
+			extraKeys(sb, p, "name", "type", "description", "enum")
 			sb.WriteString("\n</parameter>")
 		}
 	}
-	nemotronHExtra(sb, ps, "type", "properties", "required")
-	if r := ps.Get("required"); ps != nil && ps.Kind == '{' && r != nil {
+	extraKeys(sb, params, "type", "properties", "required")
+	if r := params.Get("required"); r != nil {
 		sb.WriteString("\n<required>")
 		r.Write(sb)
 		sb.WriteString("</required>")
 	}
 	sb.WriteString("\n</parameters>")
-	nemotronHExtra(sb, f, "type", "name", "description", "parameters")
+	extraKeys(sb, f, "type", "name", "description", "parameters", "defer_loading")
 	sb.WriteString("\n</function>")
 }
 
-// nemotronHExtra writes the keys of v, an object, but handled (the template's render_extra_keys).
-func nemotronHExtra(sb *strings.Builder, v *pyjson.Value, handled ...string) {
+// extraKeys is the template's render_extra_keys: each key of the object v but those handled, as
+// <KEY>VALUE</KEY>, an object or a list as JSON, anything else as Python's str() of it.
+func extraKeys(sb *strings.Builder, v *pyjson.Value, handled ...string) {
 	if v == nil || v.Kind != '{' {
 		return
 	}
 	for i, k := range v.Keys {
-		if slices.Contains(handled, k) {
+		skip := false
+		for _, h := range handled {
+			skip = skip || k == h
+		}
+		if skip {
 			continue
 		}
 		sb.WriteString("\n<" + k + ">")
-		if x := v.Fields[i]; x.Kind == '{' || x.Kind == '[' {
-			x.Write(sb)
+		if f := v.Fields[i]; f.Kind == '{' || f.Kind == '[' {
+			f.Write(sb)
 		} else {
-			sb.WriteString(pyStr(x))
+			sb.WriteString(pyStr(f))
 		}
 		sb.WriteString("</" + k + ">")
 	}
 }
 
-// Parse takes apart an answer as Qwen3.5's: the thinking up to </think>, then the content and the
-// tool calls; a finished answer whose thinking never closed but holds a whole tool call is taken
-// as closed before the call.
+// Parse takes apart an answer as Qwen3.5's (the same tool calls, the thinking up to </think>).
 func (nemotronHFormat) Parse(text string, thinking bool, tools []Tool, final bool) Answer {
-	a := Parse(closeAtCall(text, thinking, final), thinking, tools, final)
-	a.Reasoning = strings.TrimLeft(a.Reasoning, "\n")
-	if !a.Thinking {
-		a.Reasoning = strings.TrimRight(a.Reasoning, "\n")
-	}
-	return a
+	return Qwen35.Parse(text, thinking, tools, final)
 }
