@@ -51,7 +51,11 @@ func nhHost(ggPath, dir string) (*flmdec.NHGGUF, *flmdec.NHModel, *tokenizer.Tok
 	if err != nil {
 		log.Fatal(err)
 	}
-	m, err := flmdec.NewNHHost(c, g, emb)
+	q, err := flmdec.ParseNHQuant(os.Getenv("NH_Q4"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	m, err := flmdec.NewNHHostQ(c, q, g, emb)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -101,7 +105,8 @@ func nhLoad(ctx context.Context, dev *bonsaiai.Device, g *flmdec.NHGGUF, m *flmd
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err := m.UsePrompt(dev, pk, 0); err != nil {
+		rows, _ := strconv.Atoi(os.Getenv("NH_ROWS"))
+		if err := m.UsePrompt(dev, pk, rows); err != nil {
 			log.Fatal(err)
 		}
 	}
@@ -391,7 +396,11 @@ func nhSynthRun(ctx context.Context, dev *bonsaiai.Device, dir, pattern string, 
 		copy(dst, w.rnd(fmt.Sprint("tok", tok), len(dst), 1))
 		return nil
 	}
-	m, err := flmdec.NewNHHost(c, w, emb)
+	q, err := flmdec.ParseNHQuant(os.Getenv("NH_Q4"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	m, err := flmdec.NewNHHostQ(c, q, w, emb)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -427,7 +436,6 @@ func nhSynthRun(ctx context.Context, dev *bonsaiai.Device, dir, pattern string, 
 	}
 }
 
-
 // nhExport makes an export in out from the GGUF and the release's files in dir (what the recipe's
 // script and its finish step flm nemotronh do).
 func nhExport(ggPath, dir, out string, context int) {
@@ -443,7 +451,7 @@ func nhExport(ggPath, dir, out string, context int) {
 			log.Fatal(err)
 		}
 	}
-	desc := fmt.Sprintf("{\n  \"model\": \"nemotronh\",\n  \"rows\": 256,\n  \"context\": %d,\n  \"version\": 0\n}\n", context)
+	desc := fmt.Sprintf("{\n  \"model\": \"nemotronh\",\n  \"rows\": 1024,\n  \"context\": %d,\n  \"dense4\": %q,\n  \"version\": 0\n}\n", context, os.Getenv("NH_Q4"))
 	if err := os.WriteFile(out+"/"+flmdec.F35File, []byte(desc), 0o644); err != nil {
 		log.Fatal(err)
 	}

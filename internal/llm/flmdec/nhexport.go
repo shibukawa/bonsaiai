@@ -79,7 +79,11 @@ func WriteNHExport(dir, src, imatrix string, log func(string, ...any)) error {
 	if err != nil {
 		return err
 	}
-	l, err := NewNHLayout(c)
+	q, err := ParseNHQuant(e.Dense4)
+	if err != nil {
+		return err
+	}
+	l, err := NewNHLayoutQ(c, q)
 	if err != nil {
 		return err
 	}
@@ -203,7 +207,11 @@ func OpenNH(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir s
 	if err != nil {
 		return nil, err
 	}
-	m, err := NewNHHost(c, nhHost{f}, NHEmbedQ8(emb, c.HiddenSize))
+	q, err := ParseNHQuant(e.Dense4)
+	if err != nil {
+		return nil, err
+	}
+	m, err := NewNHHostQ(c, q, nhHost{f}, NHEmbedQ8(emb, c.HiddenSize))
 	if err != nil {
 		return nil, err
 	}

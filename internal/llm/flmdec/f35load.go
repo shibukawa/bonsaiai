@@ -191,6 +191,9 @@ type F35Export struct {
 	// GGUF of Q8_0 matrices and its importance matrix, files or URLs (read by ranges)
 	GGUF    string `json:"gguf,omitempty"`
 	Imatrix string `json:"imatrix,omitempty"`
+	// Dense4 is which of a nemotronh export's dense matrices are in Q4_K (ParseNHQuant: in,
+	// head, shared; "" none)
+	Dense4 string `json:"dense4,omitempty"`
 }
 
 // ReadF35Export reads dir's F35File; ok false where there is none.

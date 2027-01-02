@@ -102,7 +102,12 @@ func f16To32(h uint16) float32 {
 // NewNHHost makes the model's host part (norms, Mamba-2, attention caches, routers) from the
 // weights; LoadNH puts its products on the overlay, or set Ref.
 func NewNHHost(c *nemotronh.Config, w NHWeights, embed func(int32, []float32) error) (*NHModel, error) {
-	l, err := NewNHLayout(c)
+	return NewNHHostQ(c, NHQuant{}, w, embed)
+}
+
+// NewNHHostQ is NewNHHost with the dense matrices q says in Q4_K.
+func NewNHHostQ(c *nemotronh.Config, q NHQuant, w NHWeights, embed func(int32, []float32) error) (*NHModel, error) {
+	l, err := NewNHLayoutQ(c, q)
 	if err != nil {
 		return nil, err
 	}
@@ -313,13 +318,41 @@ func (m *NHModel) dense(ctx context.Context, r *Round, wa uint64, x []float32) (
 	return y, nil
 }
 
+// denseQ4 runs Q4_K product q at device address wa on x (at least q.K values).
+func (m *NHModel) denseQ4(ctx context.Context, q *Q4R, wa uint64, buf []byte, x []float32) ([]float32, error) {
+	io := m.E.IO.Bytes()
+	q.headers(io, IoHDR, x)
+	m.flush(IoHDR, q.HeaderBytes())
+	y := func(j int) int { return IoYD + j*q.maxG()*yBytes }
+	p := &Phase{}
+	var s2mm []Entry
+	q.phase(m.E, p, &s2mm, IoHDR, wa, y, func(rr int) int { return 12 + rr })
+	p.E = append(p.E, s2mm...)
+	if err := m.exec(ctx, p); err != nil {
+		return nil, err
+	}
+	m.flush(IoYD, len(q.Chans)*q.maxG()*yBytes)
+	out := make([]float32, q.N)
+	q.gather(io, y, out)
+	if checkOn {
+		checkLog(fmt.Sprintf("nh dense q4 %dx%d", q.N, q.K), relDiff(out, q.cpu(buf, x)))
+	}
+	return out, nil
+}
+
 // Dense is the overlay's product (NHProducts).
 func (m *NHModel) Dense(i int, which string, x []float32) ([]float32, error) {
 	ctx := context.Background()
 	if i < 0 {
+		if q := m.L.LMQ; q != nil {
+			return m.denseQ4(ctx, q, m.lmA, m.lm.Bytes(), x)
+		}
 		return m.dense(ctx, m.L.LM, m.lmA, x)
 	}
 	ly, l := m.layers[i], m.L
+	if which == "in" && l.MInQ != nil {
+		return m.denseQ4(ctx, l.MInQ, ly.a, ly.buf.Bytes(), x)
+	}
 	r := map[string]*Round{"in": l.MIn, "out": l.MOut, "qkv": l.AQKV, "o": l.AO}[which]
 	if len(x) < r.K {
 		x = append(append(make([]float32, 0, r.K), x...), make([]float32, r.K-len(x))...)
@@ -358,8 +391,12 @@ func (m *NHModel) moePhaseA(ly *nhLayer, ids []int) *Phase {
 	}
 	writeHeader(io[nhHA:nhHA+xu*Unit], opGEMVQ4K, q+1, l.KD/256, nhUpNB, m.xn, l.KD)
 	writeHeader(io[nhHA+2*Unit:nhHA+(2+xu)*Unit], opGEMVQ4K, q, l.KD/256, nhUpNB, m.xn, l.KD)
-	l.SHU.WriteHeader(io, nhHA+4*Unit, m.xn)
-	m.flush(nhHA, 6*Unit)
+	if l.SHUQ != nil {
+		l.SHUQ.headers(io, nhHA+4*Unit, m.xn)
+	} else {
+		l.SHU.WriteHeader(io, nhHA+4*Unit, m.xn)
+	}
+	m.flush(nhHA, 8*Unit)
 	p := &Phase{}
 	var s2mm []Entry
 	for j, c := range nhRouted {
@@ -377,7 +414,13 @@ func (m *NHModel) moePhaseA(ly *nhLayer, ids []int) *Phase {
 		s2mm = append(s2mm, Entry{ctlOf(c, 8+rr, eS2MM), uint32(cnt * YUnit), e.dIO + uint64(y)})
 		p.Sent = append(p.Sent, y+(cnt-1)*yBytes+95*4)
 	}
+	if l.SHUQ != nil {
+		l.SHUQ.phase(e, p, &s2mm, nhHA+4*Unit, ly.a, func(j int) int { return nhYA + nhShared[j]*nhYSlot*yBytes }, func(rr int) int { return 12 + rr })
+	}
 	for j, c := range nhShared {
+		if l.SHUQ != nil {
+			break
+		}
 		rr := c / 8
 		p.E = append(p.E, Entry{ctlOf(c, 2*rr, 0), uint32(l.SHU.XU * Unit / 4), e.dIO + uint64(nhHA+4*Unit)},
 			Entry{ctlOf(c, 2*rr+1, ePack), l.SHU.PkWords, ly.a + uint64(l.SHU.WOff+j*l.SHU.WCh)})
@@ -416,9 +459,17 @@ func (m *NHModel) moePhaseB(ly *nhLayer, ids []int, h [][]float32, hs []float32)
 		p.Sent = append(p.Sent, y+(cnt-1)*yBytes+95*4)
 	}
 	sh := nhHB + 20*Unit
-	l.SHD.WriteHeader(io, sh, hs)
-	m.flush(nhHB, 22*Unit)
+	if l.SHDQ != nil {
+		l.SHDQ.headers(io, sh, hs)
+		l.SHDQ.phase(e, p, &s2mm, sh, ly.a, func(j int) int { return nhYB + nhShared[j]*nhYSlot*yBytes }, func(rr int) int { return 12 + rr })
+	} else {
+		l.SHD.WriteHeader(io, sh, hs)
+	}
+	m.flush(nhHB, 24*Unit)
 	for j, c := range nhShared {
+		if l.SHDQ != nil {
+			break
+		}
 		rr := c / 8
 		p.E = append(p.E, Entry{ctlOf(c, 2*rr, 0), uint32(l.SHD.XU * Unit / 4), e.dIO + uint64(sh)},
 			Entry{ctlOf(c, 2*rr+1, ePack), l.SHD.PkWords, ly.a + uint64(l.SHD.WOff+j*l.SHD.WCh)})
@@ -456,7 +507,11 @@ func (m *NHModel) MoE(i int, xn []float32, ids []int, w []float32) ([]float32, e
 		}
 	}
 	shu := make([]float32, l.KSF)
-	l.SHU.Gather(io, func(j int) int { return nhYA + nhShared[j]*nhYSlot*yBytes }, shu)
+	if l.SHUQ != nil {
+		l.SHUQ.gather(io, func(j int) int { return nhYA + nhShared[j]*nhYSlot*yBytes }, shu)
+	} else {
+		l.SHU.Gather(io, func(j int) int { return nhYA + nhShared[j]*nhYSlot*yBytes }, shu)
+	}
 	if checkOn {
 		m.checkUp(ly, ids, up, shu)
 	}
@@ -469,7 +524,11 @@ func (m *NHModel) MoE(i int, xn []float32, ids []int, w []float32) ([]float32, e
 	}
 	m.flush(nhYB, Channels*nhYSlot*yBytes)
 	out := make([]float32, l.D)
-	l.SHD.Gather(io, func(j int) int { return nhYB + nhShared[j]*nhYSlot*yBytes }, out)
+	if l.SHDQ != nil {
+		l.SHDQ.gather(io, func(j int) int { return nhYB + nhShared[j]*nhYSlot*yBytes }, out)
+	} else {
+		l.SHD.Gather(io, func(j int) int { return nhYB + nhShared[j]*nhYSlot*yBytes }, out)
+	}
 	var dn [][]float32
 	if checkOn {
 		dn = make([][]float32, len(ids))
@@ -593,7 +652,11 @@ func (m *NHModel) checkUp(ly *nhLayer, ids []int, up [][]float32, shu []float32)
 		worst = max(worst, relDiff(up[k][:l.FF], want))
 	}
 	checkLog("nh experts up", worst)
-	checkLog("nh shared up", relDiff(shu[:l.SF], subCPU(l.SHU, ly.buf.Bytes(), m.xn)))
+	if l.SHUQ != nil {
+		checkLog("nh shared up q4", relDiff(shu[:l.SF], l.SHUQ.cpu(ly.buf.Bytes(), m.xn)))
+	} else {
+		checkLog("nh shared up", relDiff(shu[:l.SF], subCPU(l.SHU, ly.buf.Bytes(), m.xn)))
+	}
 }
 
 func (m *NHModel) checkDown(ly *nhLayer, ids []int, h [][]float32, hs []float32, dn [][]float32) {

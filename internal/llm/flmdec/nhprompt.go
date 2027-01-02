@@ -256,6 +256,21 @@ func (m *NHModel) product(ctx context.Context, p *nhPrompt, r *Round, w *bonsaia
 	return p.getRows(p.Y, T, pitch, r.N), nil
 }
 
+// productQ4 runs Q4_K product q (weights w) on the T rows x (K of each) at at: their outputs.
+func (m *NHModel) productQ4(ctx context.Context, p *nhPrompt, q *Q4R, w *bonsaiai.Buffer, x []float32, T, K int, at Place) ([]float32, error) {
+	din := dqDin(q.K)
+	p.putRows(at, x, T, K, din)
+	pitch := nhExPitch(q.Groups)
+	t0 := time.Now()
+	st := DQStage{Y: p.Y.Arg, X: at.Arg, W: 2, Din: uint32(din), Fmt: FmtQ4K, Act: ActNone, Jobs: []DQJob{
+		{Rows: uint32(T), Groups: uint32(q.Groups), XOff: at.Off / 2, YOff: p.Y.Off / 2, YPitch: uint32(pitch), W: q.DQ(din)}}}
+	if err := p.pre.RunStages(ctx, &DQRun{Switch: SwitchBlocks, Stages: []DQStage{st}}, w); err != nil {
+		return nil, fmt.Errorf("flmdec: the Q4_K product %d x %d: %w", q.N, q.K, err)
+	}
+	m.part(fmt.Sprintf("npu prompt q4 %d x %d", q.N, q.K), t0)
+	return p.getRows(p.Y, T, pitch, q.N), nil
+}
+
 // promptPass runs one pass of tokens at positions from pos on runner p, its layers' states
 // after the pass before's (ch); the last pass's logits.
 func (m *NHModel) promptPass(ctx context.Context, p *nhPrompt, tokens []int32, pos int, ch *nhChain, last bool) ([]float32, error) {
@@ -278,7 +293,12 @@ func (m *NHModel) promptPass(ctx context.Context, p *nhPrompt, tokens []int32, p
 		switch ly.kind {
 		case nemotronh.Mamba:
 			var in []float32
-			if in, err = m.product(ctx, p, l.MIn, ly.buf, xn, T, D, p.X); err != nil {
+			if l.MInQ != nil {
+				in, err = m.productQ4(ctx, p, l.MInQ, ly.buf, xn, T, D, p.X)
+			} else {
+				in, err = m.product(ctx, p, l.MIn, ly.buf, xn, T, D, p.X)
+			}
+			if err != nil {
 				return nil, err
 			}
 			t0 = m.part("prompt mamba in", t0)
@@ -406,6 +426,10 @@ func (m *NHModel) moeRows(ctx context.Context, p *nhPrompt, ly *nhLayer, xn []fl
 		{Rows: uint32(T), XOff: p.X.Off / 2, YOff: p.Y.Off / 2, YPitch: uint32(pSU), W: l.SHU.DQ(dinD)}}}
 	shD := DQStage{Y: p.SD.Arg, X: p.H.Arg, W: 2, Din: uint32(dinS), Fmt: FmtQ8, Act: ActNone, Jobs: []DQJob{
 		{Rows: uint32(T), XOff: p.H.Off / 2, YOff: p.SD.Off / 2, YPitch: uint32(pSD), W: l.SHD.DQ(dinS)}}}
+	if l.SHUQ != nil {
+		shU.Fmt, shU.Jobs[0].Groups, shU.Jobs[0].W = FmtQ4K, uint32(l.SHUQ.Groups), l.SHUQ.DQ(dinD)
+		shD.Fmt, shD.Jobs[0].Groups, shD.Jobs[0].W = FmtQ4K, uint32(l.SHDQ.Groups), l.SHDQ.DQ(dinS)
+	}
 	t0 = m.part("prompt experts x", t0)
 	if err := p.pre.RunStages(ctx, &DQRun{Switch: SwitchBlocks, Stages: []DQStage{shU, up}}, ly.buf, ly.up, ly.dn); err != nil {
 		return nil, fmt.Errorf("flmdec: the experts' up: %w", err)
@@ -534,9 +558,8 @@ func (a *nhAttn) rows(qkv []float32, T, pos int) []float32 {
 	per := H / G
 	n := pos + T
 	const tb = 128 // the query rows a block: tb x per rows of scores
-	kt := make([]float32, hd*n)
 	q := make([]float32, tb*per*hd)
-	sc := make([]float32, tb*per*n)
+	sc := make([]float32, tb*per*((n+bfNR-1)/bfNR*bfNR))
 	ob := make([]float32, tb*per*hd)
 	sums := make([]float32, tb*per)
 	ones := make([]float32, n)
@@ -544,12 +567,9 @@ func (a *nhAttn) rows(qkv []float32, T, pos int) []float32 {
 		ones[j] = 1
 	}
 	for g := 0; g < G; g++ {
-		// the group's keys transposed (hd x n), the product's B
-		parallelRows(hd, 0, func(d int, _ []float32) {
-			for j := 0; j < n; j++ {
-				kt[d*n+j] = a.k[j*kvw+g*hd+d]
-			}
-		})
+		// the group's keys and values as the bf16 products' B (AVX512-BF16: twice fp32's products)
+		kp := PanelsOfRowsT(a.k, n, hd, kvw, g*hd)
+		vp := PanelsOfRows(a.v, n, hd, kvw, g*hd)
 		for t0 := 0; t0 < T; t0 += tb {
 			rows := min(tb, T-t0)
 			nk := pos + t0 + rows // the block's keys
@@ -562,13 +582,14 @@ func (a *nhAttn) rows(qkv []float32, T, pos int) []float32 {
 				}
 			}
 			m := rows * per
-			s := sc[:m*nk]
+			ld := (nk + bfNR - 1) / bfNR * bfNR
+			s := sc[:m*ld]
 			clear(s)
-			sgemm.MulAdd(m, nk, hd, sgemm.A{Data: q, Stride: hd}, sgemm.Matrix{Data: kt, Stride: n, N: nk}, s, nk, 0)
+			MulBF16Cols(m, hd, q, hd, kp, nk, s, ld)
 			// each row's softmax on the vector unit, unnormed: its sum divides the row's output
 			parallelRows(m, 0, func(i int, _ []float32) {
 				t := t0 + i/per
-				r := s[i*nk : (i+1)*nk]
+				r := s[i*ld : i*ld+nk]
 				lim := pos + t + 1
 				clear(r[lim:])
 				_, mx, _ := vecops.MinMax(r[:lim])
@@ -577,7 +598,7 @@ func (a *nhAttn) rows(qkv []float32, T, pos int) []float32 {
 				sums[i] = Dot(r[:lim], ones[:lim])
 			})
 			clear(ob[:m*hd])
-			sgemm.MulAdd(m, hd, nk, sgemm.A{Data: s, Stride: nk}, sgemm.Matrix{Data: a.v[g*hd:], Stride: kvw, N: hd}, ob, hd, 0)
+			MulBF16(m, nk, s, ld, vp, ob, hd)
 			for i := 0; i < m; i++ {
 				inv := 1 / sums[i]
 				row := ob[i*hd : (i+1)*hd]

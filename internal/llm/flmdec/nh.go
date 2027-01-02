@@ -24,10 +24,10 @@ import (
 // nhYSlot units of its phase's area.
 const (
 	nhIoBase = (IoSize + 4095) / 4096 * 4096
-	nhHA     = nhIoBase       // phase A's headers: the routed ups' two (by their groups), the shared up's; 2 units each
-	nhHB     = nhHA + 6*Unit  // phase B's: two a routed channel (its tasks), then the shared down's (2 units)
+	nhHA     = nhIoBase       // phase A's headers: the routed ups' two (by their groups), the shared up's two (Q4: by groups); 2 units each
+	nhHB     = nhHA + 8*Unit  // phase B's: two a routed channel (its tasks), then the shared down's (Q4: two; 2 units each)
 	nhYSlot  = 64             // y units a channel's slot
-	nhYA     = nhHB + 22*Unit // phase A's y
+	nhYA     = nhHB + 24*Unit // phase A's y
 	nhYB     = nhYA + Channels*nhYSlot*yBytes
 	NHIoSize = nhYB + Channels*nhYSlot*yBytes
 
@@ -65,6 +65,10 @@ type NHLayout struct {
 	MIn, MOut, AQKV, AO *Round
 	SHU, SHD            *Sub
 	LM                  *Round
+	// Q is which dense matrices are in Q4_K (NHQuant): their products then these (in place of
+	// MIn, SHU and SHD, LM)
+	Q                     NHQuant
+	MInQ, SHUQ, SHDQ, LMQ *Q4R
 	// the bytes of a layer's buffer by kind (Mamba-2, attention, MoE)
 	MBytes, ABytes, EBytes int
 	// an expert's units: up and down [pair][cb][2]; its bytes in each table
@@ -72,16 +76,26 @@ type NHLayout struct {
 	UpE, DnE         int
 }
 
-// NewNHLayout plans the model's products.
-func NewNHLayout(c *nemotronh.Config) (*NHLayout, error) {
-	l := &NHLayout{C: c, D: c.HiddenSize, FF: c.MoEIntermediate, SF: c.SharedInter, Inner: c.Inner(), ConvDim: c.ConvDim(), InRow: c.InProj()}
+// NewNHLayout plans the model's products, the dense matrices in Q8.
+func NewNHLayout(c *nemotronh.Config) (*NHLayout, error) { return NewNHLayoutQ(c, NHQuant{}) }
+
+// NewNHLayoutQ plans the model's products, the dense matrices q says in Q4_K.
+func NewNHLayoutQ(c *nemotronh.Config, q NHQuant) (*NHLayout, error) {
+	l := &NHLayout{C: c, Q: q, D: c.HiddenSize, FF: c.MoEIntermediate, SF: c.SharedInter, Inner: c.Inner(), ConvDim: c.ConvDim(), InRow: c.InProj()}
 	l.KD, l.KFF, l.KSF = pad256(l.D), pad256(l.FF), pad256(l.SF)
 	l.QKV = (c.NumHeads + 2*c.NumKVHeads) * c.HeadDim
 	var err error
 	if l.MIn, err = Plan(l.InRow, l.KD, 0, nhDenseNB, true); err != nil {
 		return nil, err
 	}
-	if l.MOut, err = Plan(l.D, l.Inner, l.MIn.Bytes(), nhDenseNB, true); err != nil {
+	inBytes := l.MIn.Bytes()
+	if q.In {
+		if l.MInQ, err = PlanQ4(l.InRow, l.KD, 0, allChannels); err != nil {
+			return nil, err
+		}
+		inBytes = l.MInQ.Bytes()
+	}
+	if l.MOut, err = Plan(l.D, l.Inner, inBytes, nhDenseNB, true); err != nil {
 		return nil, err
 	}
 	l.MBytes = l.MOut.WOff + l.MOut.Bytes() + nhSlack
@@ -101,8 +115,22 @@ func NewNHLayout(c *nemotronh.Config) (*NHLayout, error) {
 		return nil, err
 	}
 	l.EBytes = l.SHD.WOff + l.SHD.Bytes() + nhSlack
+	if q.Shared {
+		if l.SHUQ, err = PlanQ4(l.SF, l.KD, 0, nhShared); err != nil {
+			return nil, err
+		}
+		if l.SHDQ, err = PlanQ4(l.D, l.KSF, l.SHUQ.Bytes(), nhShared); err != nil {
+			return nil, err
+		}
+		l.EBytes = l.SHDQ.WOff + l.SHDQ.Bytes() + nhSlack
+	}
 	if l.LM, err = Plan(c.VocabSize, l.KD, 0, 0, true); err != nil {
 		return nil, err
+	}
+	if q.Head {
+		if l.LMQ, err = PlanQ4(c.VocabSize, l.KD, 0, allChannels); err != nil {
+			return nil, err
+		}
 	}
 	if l.FF%(32*nhUpNB) != 0 || l.D%(32*nhDnNB) != 0 {
 		return nil, fmt.Errorf("flmdec: experts of %d x %d are not whole groups of %d and %d rows", l.FF, l.D, 32*nhUpNB, 32*nhDnNB)
@@ -117,7 +145,14 @@ func NewNHLayout(c *nemotronh.Config) (*NHLayout, error) {
 }
 
 // LMBytes is the head's buffer's bytes.
-func (l *NHLayout) LMBytes() int { return l.LM.Bytes() + PkSlack }
+func (l *NHLayout) LMBytes() int {
+	if l.LMQ != nil {
+		return l.LMQ.Bytes() + nhSlack
+	}
+	return l.LM.Bytes() + PkSlack
+}
+
+var allChannels = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
 
 // Sub is a Q8 product on a few channels (the shared expert's, beside the routed experts): one
 // split (K at most 4096), channel j's units u = (j G + g) NB + b, its weights at WOff + j WCh,
@@ -270,7 +305,9 @@ func (l *NHLayout) LayerImage(w NHWeights, i int, buf []byte) error {
 		if err != nil {
 			return err
 		}
-		if err := l.MIn.Pack(buf, Part{Q: q8Of(in, l.InRow, l.D, l.KD), N: l.InRow}); err != nil {
+		if l.MInQ != nil {
+			l.MInQ.Pack(buf, in, l.D, impOf(w, nhName(i, "ssm_in.weight"), 0, l.KD))
+		} else if err := l.MIn.Pack(buf, Part{Q: q8Of(in, l.InRow, l.D, l.KD), N: l.InRow}); err != nil {
 			return err
 		}
 		return l.MOut.Pack(buf, Part{Q: q8Of(out, l.D, l.Inner, l.Inner), N: l.D})
@@ -301,6 +338,11 @@ func (l *NHLayout) LayerImage(w NHWeights, i int, buf []byte) error {
 		dn, err := get("ffn_down_shexp.weight")
 		if err != nil {
 			return err
+		}
+		if l.SHUQ != nil {
+			l.SHUQ.Pack(buf, up, l.D, impOf(w, nhName(i, "ffn_up_shexp.weight"), 0, l.KD))
+			l.SHDQ.Pack(buf, dn, l.SF, impOf(w, nhName(i, "ffn_down_shexp.weight"), 0, l.KSF))
+			return nil
 		}
 		l.SHU.Pack(buf, q8Of(up, l.SF, l.D, l.KD))
 		l.SHD.Pack(buf, q8Of(dn, l.D, l.SF, l.KSF))
@@ -370,5 +412,9 @@ func (l *NHLayout) HeadImage(w NHWeights, buf []byte) error {
 		return err
 	}
 	V := l.C.VocabSize
+	if l.LMQ != nil {
+		l.LMQ.Pack(buf, o, l.D, impOf(w, "output.weight", 0, l.KD))
+		return nil
+	}
 	return l.LM.Pack(buf, Part{Q: q8Of(o, V, l.D, l.KD), N: V})
 }
