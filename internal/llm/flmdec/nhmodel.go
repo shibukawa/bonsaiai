@@ -32,6 +32,7 @@ type NHModel struct {
 	pos     int
 	x, xn   []float32
 	pps     []*nhPrompt // the prompt's passes' runners (UsePrompt)
+	chk     *nhCheck    // the check of drafts not yet committed
 	profMu  sync.Mutex
 }
 

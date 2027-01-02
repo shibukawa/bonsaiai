@@ -52,3 +52,30 @@ func TestNemotronHFLMChat(t *testing.T) {
 		t.Errorf("content %q, calls %+v: want an answer", c.Content, c.ToolCalls)
 	}
 }
+
+// TestNemotronHFLMDrafts times an answer that copies most of its prompt (a Go function with a
+// variable renamed), where the prompt's drafts pay, and one of prose, where they seldom do: the
+// tokens a second and the drafts kept (BONSAIAI_DEV=flm.drafts=0 for none).
+func TestNemotronHFLMDrafts(t *testing.T) {
+	dir := os.Getenv("BONSAIAI_TEST_NEMOTRONH_FLM")
+	if dir == "" {
+		t.Skip("BONSAIAI_TEST_NEMOTRONH_FLM not set")
+	}
+	ctx := context.Background()
+	e, err := Load(ctx, Config{IRON: dir, Name: "Nemotron-Labs-Cascade-3-30B-A3B", Log: testLog{t}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	code := "```go\nfunc sum(xs []int) int {\n\ttotal := 0\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tcontinue\n\t\t}\n\t\ttotal += x\n\t}\n\treturn total\n}\n\nfunc mean(xs []int) float64 {\n\tif len(xs) == 0 {\n\t\treturn 0\n\t}\n\ttotal := sum(xs)\n\treturn float64(total) / float64(len(xs))\n}\n```"
+	for i, q := range []string{"Rename the variable total to acc in this Go code and output the whole code only:\n\n" + code,
+		"Explain in about 150 words why the sky is blue."} {
+		msgs := []Message{{Role: "user", Content: Content{Text: q}}}
+		c, err := e.Complete(ctx, msgs, nil, Options{NoThink: true}, Sampling{}, 400, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tps := float64(c.Generated) / c.Decode.Seconds()
+		t.Logf("run %d: %d tokens at %.1f tokens/s, %d drafted, %d kept, %d calls\n%s", i, c.Generated, tps, c.Drafted, c.Accepted, c.Calls, c.Content)
+	}
+}

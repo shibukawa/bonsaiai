@@ -100,7 +100,17 @@ func loadFLMNH(ctx context.Context, c Config, ex flmdec.F35Export) (*Engine, err
 		e.turnEnd = ids[0]
 	}
 	e.markTurns = true // its recurrent states go back only to marks
-	e.sess = &flmSession{m: m, context: ex.Context}
+	fs := &flmSession{m: m, context: ex.Context}
+	e.sess = fs
+	if d := e.Draft(); d > 0 {
+		// the prompt's drafts (lookup), only where they pay: a check of 8 rows costs about 5 steps
+		// (the rows' routed experts are each their own), so the policy drafts where they match long
+		e.drafter = LookupDraft
+		e.policy = newDraftPolicy()
+		e.policy.cost = fs.checkCost
+		logf("ready: context %d tokens, up to %d tokens per call, drafts of %d checked per call (Powered by FastFlowLM)", e.Context(), e.sess.Q(), d)
+		return e, nil
+	}
 	logf("ready: context %d tokens, up to %d tokens per call (Powered by FastFlowLM)", e.Context(), e.sess.Q())
 	return e, nil
 }

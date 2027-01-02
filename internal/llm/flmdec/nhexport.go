@@ -338,12 +338,8 @@ func (m *NHModel) SetState(pos int, st []byte) error {
 	return nil
 }
 
-// No checks of drafts nor drafter yet.
-func (m *NHModel) CanCheck() bool                       { return false }
-func (m *NHModel) CheckRows() int                       { return 1 }
-func (m *NHModel) Check(context.Context, []int32) error { return errors.New("flmdec: no checks") }
-func (m *NHModel) CheckRow(int) []float32               { return nil }
-func (m *NHModel) Commit(int) error                     { return errors.New("flmdec: no checks") }
+// No drafter of its own (the checks: nhcheck.go).
+
 func (m *NHModel) CanDraft() bool                       { return false }
 func (m *NHModel) Draft(context.Context, int32) ([]int32, error) {
 	return nil, errors.New("flmdec: no drafter")

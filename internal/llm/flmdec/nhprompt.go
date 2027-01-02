@@ -187,10 +187,13 @@ func (m *NHModel) Prompt(ctx context.Context, tokens []int32) ([]float32, error)
 	return lg, nil
 }
 
-// nhChain orders a pass's layers' states after the pass before's.
+// nhChain orders a pass's layers' states after the pass before's; a check's pass keeps its
+// Mamba-2 layers' in_proj rows (keep, by layer) and every row's logits (rows).
 type nhChain struct {
 	prev, done []chan struct{}
 	closed     int
+	keep       [][]float32
+	rows       [][]float32
 }
 
 func (c *nhChain) wait(i int) {
@@ -304,6 +307,9 @@ func (m *NHModel) promptPass(ctx context.Context, p *nhPrompt, tokens []int32, p
 			t0 = m.part("prompt mamba in", t0)
 			ch.wait(i)
 			t0 = m.part("prompt wait", t0)
+			if ch.keep != nil {
+				ch.keep[i] = in // a check's: its rows replayed where fewer are kept (Commit)
+			}
 			y := ly.mamba.rows(in, T)
 			ch.over(i)
 			t0 = m.part("prompt mamba host", t0)
@@ -342,6 +348,22 @@ func (m *NHModel) promptPass(ctx context.Context, p *nhPrompt, tokens []int32, p
 	}
 	if !last {
 		return nil, nil
+	}
+	if ch.rows != nil {
+		// a check: every row's logits (the head on the decode overlay, a row at a time)
+		for t := 0; t < T; t++ {
+			nhRMSNorm(m.xn[:D], x[t*D:(t+1)*D], m.outNorm, eps)
+			lg, err := m.Dense(-1, "lm", m.xn)
+			if err != nil {
+				return nil, err
+			}
+			ch.rows[t] = lg[:c.VocabSize]
+		}
+		if err := m.E.End(ctx); err != nil {
+			return nil, err
+		}
+		m.part("prompt head", t0)
+		return ch.rows[T-1], nil
 	}
 	lastRow := x[(T-1)*D : T*D]
 	nhRMSNorm(m.xn[:D], lastRow, m.outNorm, eps)

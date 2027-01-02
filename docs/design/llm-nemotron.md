@@ -276,6 +276,17 @@ AMD FastFlowLM has no Nemotron-H. The model runs on FastFlowLM's Qwen4-35B-A3B o
   unnormed on the vector unit, its sum dividing the output). Two passes run at once (`NHPromptPasses`, each its own
   runner and buffers, 0.66 GB): a pass takes a layer's Mamba-2 or attention state once the pass before has left it,
   so one pass's host work fills the other's NPU waits; the logits are bit for bit a pass at a time's.
+- **Checks of drafts** (`nhcheck.go`, the prompt's drafts: chat's `LookupDraft` and its policy): the next token and
+  up to 7 drafts as a pass on the prefill overlay, every row's logits by the head on the decode overlay; the Mamba-2
+  windows and states copied aside first, and a check that keeps fewer rows puts them back and runs those layers'
+  convolutions and scans again for the kept rows from the pass's in_proj rows. Against decode steps from the same
+  state (512 tokens in): each of 8 rows KL 0.0005-0.02, the same top token; after keeping 3, the next steps KL at most
+  0.011, the same tokens. A check costs about 5 steps (4 rows 204 ms, 8 rows 276 ms as a pass, the 8 heads 56 ms more;
+  a step 66.6 ms): each row brings its own 6 routed experts, whose weights are read whichever overlay runs them (the
+  8-row pass's experts 195 of its 276 ms), so only the dense products are shared. Chat (greedy, no thinking): a Go
+  function with a variable renamed 15.0 -> 15.8 tokens/s (84 drafted, 52 kept, 49 calls for 101 tokens); 150 words of
+  prose 15.2 / 14.7 (the policy drafted none). A check that shares the experts' reads would need a kernel of several
+  rows an expert on the decode overlay (its cores' 64 KB hold one row's x now).
 - **Export** (`WriteNHExport`, the finish step `flm: nemotronh`): the device images (`nh-layerNN.bin`,
   `nh-upNN.bin`, `nh-dnNN.bin`, `nh-lm.bin`), `host.safetensors` (the norms, Mamba-2's small tensors, the routers
   in float32, the token table's Q8_0 rows), the release's config and tokenizer: 21.05 GB. Written from bartowski's
@@ -327,7 +338,7 @@ products write bf16 (too coarse for the scores), and a head's 128 values fill a 
 - The host's experts: an ungated layout (up only) and relu² in `experts.Host`, `internal/lowbit` and
   IRON's MoE kernels; `HostRouted`, `HostDerived` (the experts to MXFP4 and q2k/q3k a layer at a time).
 - The Neural Engine: the scan's state and its products in fp16, `relu2Div`, the chunk length.
-- AMD: drafts (the overlay takes one row a task: a check costs a step a row).
+- AMD: checks that share the experts' reads (a kernel of several rows an expert).
 - Snapdragon: the package on the hub (its pin in models.yaml); MXFP4 experts; the quality of the
   HTP's decode (a token a step KL 0.070 against the CPU's Q8_0, top-1 flips the CPU does not make).
 

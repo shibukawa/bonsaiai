@@ -496,3 +496,106 @@ func nhCmp(a, b string, V int) {
 	}
 	fmt.Printf("%d positions: KL mean %.4f, top-1 %d/%d\n", n, kl/float64(n), top, n)
 }
+
+// nhPassCost times prompt passes of few rows (a check of drafts' cost) after a prompt of P
+// tokens, against a decode step.
+func nhPassCost(ctx context.Context, dev *bonsaiai.Device, ggPath, dir, text string, P int) {
+	g, m, tok := nhHost(ggPath, dir)
+	ids := nhTokens(tok, text, P+64)
+	nhLoad(ctx, dev, g, m)
+	defer m.Close()
+	if _, err := m.Prompt(ctx, ids[:P]); err != nil {
+		log.Fatal(err)
+	}
+	st, _ := m.State()
+	pos := m.Pos()
+	m.Prof.Parts = nil
+	rowsList := []int{1, 2, 4, 8, 16}
+	if v, err := strconv.Atoi(os.Getenv("NH_PASSROWS")); err == nil {
+		rowsList = []int{v}
+	}
+	for _, R := range rowsList {
+		var best time.Duration
+		for rep := 0; rep < 4; rep++ {
+			if err := m.SetState(pos, st); err != nil {
+				log.Fatal(err)
+			}
+			t := time.Now()
+			var err error
+			if R == 1 {
+				_, err = m.Step(ctx, ids[P])
+			} else {
+				_, err = m.Prompt(ctx, ids[P:P+R])
+			}
+			if err != nil {
+				log.Fatal(err)
+			}
+			if d := time.Since(t); rep == 0 || d < best {
+				best = d
+			}
+		}
+		fmt.Printf("rows %2d: %.1f ms (%.1f ms a row)\n", R, float64(best.Microseconds())/1000, float64(best.Microseconds())/1000/float64(R))
+		if len(rowsList) == 1 {
+			for k, v := range m.Prof.Parts {
+				if strings.Contains(k, "prompt") {
+					fmt.Printf("  %-26s %.1f ms a pass\n", k, float64(v.Microseconds())/1000/4)
+				}
+			}
+		}
+	}
+}
+
+// nhCheckTest compares a check's rows with decode steps from the same state, and steps after a
+// commit of n rows with steps that never checked.
+func nhCheckTest(ctx context.Context, dev *bonsaiai.Device, ggPath, dir, text string, P, n int) {
+	g, m, tok := nhHost(ggPath, dir)
+	ids := nhTokens(tok, text, P+32)
+	nhLoad(ctx, dev, g, m)
+	defer m.Close()
+	if _, err := m.Prompt(ctx, ids[:P]); err != nil {
+		log.Fatal(err)
+	}
+	st, _ := m.State()
+	pos := m.Pos()
+	R := m.CheckRows()
+	kl := func(a, b []float32) float64 {
+		x, y := logSoftmax(a), logSoftmax(b)
+		var s float64
+		for i := range x {
+			s += math.Exp(x[i]) * (x[i] - y[i])
+		}
+		return s
+	}
+	// the steps' logits
+	var steps [][]float32
+	for i := 0; i < R+4; i++ {
+		lg, err := m.Step(ctx, ids[P+i])
+		if err != nil {
+			log.Fatal(err)
+		}
+		steps = append(steps, append([]float32(nil), lg...))
+	}
+	if err := m.SetState(pos, st); err != nil {
+		log.Fatal(err)
+	}
+	t := time.Now()
+	if err := m.Check(ctx, ids[P:P+R]); err != nil {
+		log.Fatal(err)
+	}
+	d := time.Since(t)
+	for i := 0; i < R; i++ {
+		r := m.CheckRow(i)
+		fmt.Printf("row %d: KL against the step %.4f, top %d / %d\n", i, kl(steps[i], r), argmax32(r), argmax32(steps[i]))
+	}
+	fmt.Printf("check of %d rows in %.1f ms\n", R, float64(d.Microseconds())/1000)
+	if err := m.Commit(n); err != nil {
+		log.Fatal(err)
+	}
+	for i := n; i < n+4; i++ {
+		lg, err := m.Step(ctx, ids[P+i])
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("after keeping %d: step %d KL against the plain steps' %.4f, top %d / %d\n", n, i, kl(steps[i], lg), argmax32(lg), argmax32(steps[i]))
+	}
+}

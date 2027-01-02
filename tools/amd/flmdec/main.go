@@ -107,6 +107,14 @@ func main() {
 		nhSynthRun(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 16), arg(4, 4))
 		return
 	}
+	if mode == "nhcheck" {
+		nhCheckTest(ctx, dev, flag.Arg(1), flag.Arg(2), flag.Arg(3), arg(4, 512), arg(5, 3))
+		return
+	}
+	if mode == "nhpass" {
+		nhPassCost(ctx, dev, flag.Arg(1), flag.Arg(2), flag.Arg(3), arg(4, 512))
+		return
+	}
 	if mode == "nhgen" {
 		nhGen(ctx, dev, flag.Arg(1), flag.Arg(2), flag.Arg(3), arg(4, 64))
 		return
