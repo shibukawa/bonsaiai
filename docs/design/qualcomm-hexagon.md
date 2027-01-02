@@ -44,7 +44,7 @@ model: GGUF, one package for all NPU generations (BonsaiAI's own conversions, on
 - Build the host DLLs (windows/arm64) in CI, pinned to the GenieX release's llama.cpp SHA.
 - **Shipping the native files (decided 2026-12-13):** release binaries carry a zip appended after the image (the PE overlay or the ELF tail, never mapped into memory). It holds the host DLLs, the 6 DSP files unchanged, and possibly QnnHtp.dll in place of the bao translation. GitHub Actions appends it before Authenticode signing; the reader finds the zip's end from the PE certificate table, since the signature comes after it. At first use the files are extracted by SHA-256 to `%LOCALAPPDATA%\bonsaiai\native\<sha256>\` (temporary file, then rename), the DLLs are loaded with purego, and the folder becomes `ADSP_LIBRARY_PATH`.
 - **Shipped (2026-12-16):** the release workflow appends the zip to bonsaiaid.exe of the windows/arm64 archive only, the binary that runs the models (8 MB: `go run ./tools/ggml/bundle -append`).
-  - It holds GenieX v0.13.0's prebuilt host DLLs, not ones CI builds: ggml-base, ggml, and the ggml-cpu, ggml-hexagon and ggml-opencl that ggml.dll links. It also holds the DSP side (`libggml-htp-v73`…`v85.so` and the signed `libggml-htp.cat`, unchanged), and GenieX's (BSD-3-Clause) and llama.cpp's (MIT) licenses, which are also in `internal/ggml` for the archive's `licenses/`.
+  - It holds GenieX v0.14.0's prebuilt host DLLs, not ones CI builds: ggml-base, ggml, and the ggml-cpu, ggml-hexagon and ggml-opencl that ggml.dll links. It also holds the DSP side (`libggml-htp-v73`…`v85.so` and the signed `libggml-htp.cat`, unchanged), and GenieX's (BSD-3-Clause) and llama.cpp's (MIT) licenses, which are also in `internal/ggml` for the archive's `licenses/`.
   - The SDK zip is pinned by SHA-256 in the tool.
   - The zip's comment marks it. Its offsets are the file's, so `archive/zip` reads it from the binary as it is.
   - `ggml.Load("")` takes `BONSAIAI_GGML_LIB`, else the zip after its own executable, else after the bonsaiaid beside it. The folder is `native/<key>` under the cache root (`%LOCALAPPDATA%onsaiai` unless `BONSAIAI_CACHE`), the key being SHA-256 over the entries' names, sizes and CRC-32s. Files are extracted into a temporary folder that is then renamed, and a second process reuses the folder.
@@ -255,6 +255,7 @@ The MXFP4 package takes 14.1–14.5 GB of commit at 32768 positions, so 16 GB ma
 - **The graph:** `ggmldec.PLaMo3` ports llama.cpp's `plamo3` graph (`src/models/plamo3.cpp`): the fused `attn_qkv`, q and k normed by head, NeoX rope (the full attention layers' YaRN: base 1e6, factor 256 over 4096 positions, ext_factor 1; the sliding window layers' base 1e4 unscaled; llama.cpp does not read `yarn_truncate`), sliding window layers of 2048 with every 8th layer full, sandwich norms, the SwiGLU of the fused up and gate (`ggml_swiglu`). LFM3's machinery is now `ggmldec.decoder` (the KV cache and the sliding windows' views, the graphs, the state, the checks), each architecture its graph alone.
 - **The packages** hold PLaMo's `tokenizer.jsonl` and `tokenizer_config.json` where a checkpoint has no `tokenizer.json`.
 - **NaN on HTP0 from `inScale` on the MLP:** PLaMo 3's SwiGLU outputs are large, and multiplied by 64 they overflowed fp16 in ggml-hexagon: every logit NaN on HTP0, the CPU device right. `ffn_down`'s inputs are left unscaled (`plamoFFNScale`); the attention's keep the factor. Stepping 60 tokens then matches the CPU device (KL 0.015).
+- **NaN on HTP0 from `inScale` on the attention** (2027-01-02): on a translation's prompt the 0.8B's attention outputs reach about a thousand, and multiplied by 64 they overflowed fp16 in the HMX products of prompts (every logit NaN at the prompt's end: "the model's state was lost at position 25"; right at 32). `attn_output`'s inputs are multiplied by 64 only in calls of up to 4 rows (HVX, the reason for `inScale`) and by 8 in longer ones (`plamoAttnScale`). The logits of a prompt stay as they were with 64 (320 rows, mean KL against the CPU device: 0.8B 0.0213, 2B 0.0157 with either; 1 gave 0.0234 and 0.0177); the steps are unchanged.
 - **Quantization** (KL against the BF16 GGUF, 320 tokens decoded on HTP0): 0.8B Q8_0 0.004 (top-1 316/320), Q4_0 0.38; 2B Q8_0 0.004 (318/320), Q4_0 0.27. The 8B: Q8_0 0.027 on the CPU device, but ggml-hexagon does not take its `ffn_down` in Q8_0 (rows of 4 × the hidden size): the 9.07 GB file ran in 65 parts, the down projections on the CPU, 4.0 tok/s. Q4_0 1.15 (18.5 tok/s), the MLP's up and down in Q4_0 0.68, `ffn_up` alone 0.78, **`ffn_down` alone 0.12** (12.1 tok/s, 8.0 GB, whole on HTP0). The packages: 0.8B and 2B Q8_0, the 8B Q8_0 with `ffn_down` Q4_0, on the NAS (`converted/plamo-3-translate-*/ggml-hexagon/chat/v1`).
 - **A/B against QNN** (2026-12-14, one bonsaiaid a backend, bonsaiai-chat, 2 rounds interleaved; a translation of 77 tokens, a text of about 1660 tokens read): 0.8B 105–109 against 88–89 tok/s (the machine 227–255 against 285–296 mJ a token), the text 0.3 against 2.6 s, the commit charge at its peak 2.0 against 3.2 GB (a cache of 8192 positions, the recipe's `qualcomm.ggml.context`, as AMD's and Apple's; 32768 held 1.2 GB more for the 2B); 2B 33.4–33.8 against 27.3–28.3 tok/s (756–788 against 653–686 mJ: Q8_0 reads more bytes than QNN's int8), 0.8 against 4.9 s, 4.8 against 8.4 GB; 8B 12.4–12.6 against 5.7–5.9 tok/s (1.66–1.72 against 2.6–3.2 J), 1.2 against 39 s (13–14 against about 300 mJ a token), 10.5 against 11.3 GB. Downloads 0.95, 3.07 and 8.00 GB against 1.83, 5.86 and 9.05.
 
@@ -549,3 +550,28 @@ Measured with GenieX's signed bundle (b13041) and `GGML_HEXAGON_PROFILE` (`inter
   | FrogNano-4B | 34.8 | 425.5 / 46.9 / 36.4 / 35.1 | 411.1 / 38.6 / 33.8 / 31.0 | 400.4 / 32.8 / 29.7 / 27.5 |
 
   When a GenieX bundle has the fix: pin it, check that 2 rows cost about a step (`TestLFM3RowCost`), keep the tagged files without the tag and delete their pairs and `tools/ggml/hexpatch` (`grep -rn llamacpp35500`).
+
+### GenieX v0.14.0 = llama.cpp 223a76a1f (2027-01-02, Snapdragon X2 Plus, v81)
+
+The runtime libraries (`tools/ggml/bundle`) moved from v0.13.0 to v0.14.0. The package tools (`internal/llamacpp`, the recipes' `qualcomm.ggml`) stay at b13041, so `GGMLFingerprint` and the packages did not change.
+
+- **Bindings:** the headers from 56354d9 to 223a76a only add things (`ggml_gallocr_new_child`, `ggml_backend_sched_new_child` and their `can_reuse`, the `PTQ1_0` type, `set_compute_type`). `struct ggml_tensor`'s start and the signatures `internal/ggml` binds are the same. The bundle still has the same files (plus `libggml-htp.inf`, not needed), still signed by Microsoft, and no DLL imports libomp.
+- **Checks:** `go test ./internal/ggml ./internal/llm/ggmldec` passes (the tiny tests on HTP0 too). Every ggml package of the catalog ran the same requests on v0.13.0 and v0.14.0 through a daemon: the same passes and failures. Chat answers are equivalent and translations identical; transcriptions identical; d1's probability of yes 0.9775 / 0.9772 (2B), 0.9011 / 0.9003 (Omni); depth 48–57 dB PSNR, SAM masks 40–46 dB; FLUX.2 25.2 dB and Ming 28.8 dB (the same picture to the eye); MOSS's waveform correlates 0.9934; the TTS audio is 52 / 60 frames long, and Whisper transcribes both the same. Anima Turbo and Aesthetic (the DiT on HTP0) and FLUX.3 klein (on QNN) made the same pictures byte for byte; Anima's steps 2.9 → 2.1 s (Turbo) and 3.8 → 3.4 s (Aesthetic). PLaMo 3 Translate 0.8B lost its state on both versions (logits not numbers at position 25): an older bug of our graph, fixed with this change (its section above, `plamoAttnScale`).
+- **Decode** (tok/s, one request each, with drafts as the chat uses them):
+
+  | Model | v0.13.0 | v0.14.0 |
+  |---|---|---|
+  | LFM3-1.7B | 57.3 | 69.3 |
+  | LFM3-VL-2B | 60.7 | 77.8 |
+  | LFM3-Audio-2B | 71.8 | 84.1 |
+  | LFM3-Omni-2B | 55.4 | 66.0 |
+  | FrogNano-4B | 34.7 | 41.0 |
+  | Gemma 4 E2B | 33.0 | 41.6 |
+  | Gemma 4 E4B | 28.6 | 37.8 |
+  | PLaMo 3 Translate 2B | 35.3 | 42.4 |
+  | PLaMo 3 Translate 8B | 12.4 | 16.1 |
+  | gpt-oss-20b | 27.3 | 31.6 |
+  | Qwen4-35B-A3B | 16.8 | 18.0 |
+
+  The others are about the same: Whisper 10.9 → 11.4× real time, Cohere Transcribe 13.1 → 14.1× and 25.2 → 29.2×, MOSS 1.7 → 1.6 s a step, FLUX.2 3.3 → 3.6 s a step.
+- **Calls of a few rows** (`TestLFM3RowCost` and the like; 1 row in ms, then 2 and 4 rows as multiples of it): LFM3 16.1 / 1.33 / 1.72 → 13.0 / 1.37 / 1.95, Gemma 4 E4B 31.6 / 1.44 / 1.94 → 26.0 / 1.47 / 2.31, Qwen4 55 / 1.42 / 1.89 → 48 / 1.63 / 2.07. A step got faster and calls of 2 to 4 rows cost about the same time as before, so v0.14.0 does not have #35500's fix: the `llamacpp35500` tag and the drafts' defaults stay.
